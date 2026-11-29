@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-11-24 @ cc4d9d2
-code: [contexts/CompanyContext.tsx, contexts/FiscalPeriodContext.tsx, lib/journal-save.ts, lib/balance-calculator.ts, lib/opening-balances.ts, lib/csv-import.ts, supabase/schema.sql]
-related: [README.md, ../30-features/README.md, ../20-database/tables.md]
+verified: 2026-11-29 @ d2017b5
+code: [contexts/CompanyContext.tsx, contexts/FiscalPeriodContext.tsx, lib/journal-save.ts, lib/balance-calculator.ts, lib/opening-balances.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, supabase/schema.sql]
+related: [README.md, ../30-features/README.md, ../30-features/csv-import.md, ../20-database/tables.md]
 ---
 
 # 用語集
@@ -16,6 +16,6 @@ related: [README.md, ../30-features/README.md, ../20-database/tables.md]
 | 期首残高・手動期首残高 | 期の開始時点の残高。通常は過去の仕訳などから導出する。手動設定があると、その期は設定値を使う。 [期首残高](../30-features/opening-balances.md) |
 | 繰越先科目 | 期首残高を導出するときに過年度の損益を受ける会社別の科目。個人事業では事業主貸・事業主借の残高の振替にも使う。 [DB関数とRPC](../20-database/functions-rpc.md#期首残高の取得手動設定) |
 | 年度の確定・解除 | 会計期の状態を切り替える操作。確定するとその期の仕訳・期首残高などに変更制限がかかり、解除すると変更できる状態に戻る。 [設定](../30-features/settings.md#年度の確定と解除) |
-| 中間表・本登録 | CSVで読み込んだ確認中の行は中間表（`import_staging`）に置く。本登録するとDBが検証し、対象期の正式な仕訳を作る。 [CSVインポート](../30-features/csv-import.md) |
+| 中間表・本登録 | CSVで読み込んだ確認中の行は中間表（`import_staging`）に置く。弥生形式の複合仕訳は、借方または貸方の1明細を1行にし、同じ仕訳の行をグループIDで結ぶ。本登録ではDBの検証を経て、グループ全体を対象期の仕訳1件にする。 [CSVインポート](../30-features/csv-import.md) |
 | 税区分・事業者タイプ | 税区分は仕訳明細の課税上の分類。設定画面の事業者タイプは会社の課税方式で、仕訳の税区分候補や弥生CSVの変換に使う。 [設定](../30-features/settings.md)・[消費税集計表](../30-features/tax-summary.md) |
 | P/L・B/S | 損益計算書と貸借対照表。会社の区分に合わせて法人用・個人用の様式を使う。 [損益計算書](../30-features/income-statement.md)・[貸借対照表](../30-features/balance-sheet.md) |

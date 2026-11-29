@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-11-29 @ d30668d # 基点と未コミットの作業ツリーを照合
+verified: 2026-11-29 @ d2017b5
 code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, lib/journal-save.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts]
-related: [README.md, triggers-constraints.md, security-rls.md, tables.md]
+related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ADR-0016]
 ---
 
 # DB関数とRPC
@@ -21,7 +21,7 @@ related: [README.md, triggers-constraints.md, security-rls.md, tables.md]
 `import_staging_entries` は指定IDの重複・NULL・欠落・処理済みを拒否し、取り込み行と登録先の期の会社が一致することを確認する。日付は `YYYY-MM-DD` の実在日。全件成功時に `is_processed` を更新し、途中で失敗すると全件を取り消す。段階1のDB変更は2026-11-29にSupabaseの試用環境へ適用済み。
 
 - グループなしは中間表1行を仕訳1件とする。負数は拒否し、片側だけが正ならその金額を両方に使う。両側が正で値が異なる場合も拒否する。複合仕訳は弥生形式で使い、入力配列にグループが最初に現れた位置で仕訳1件として採番する。各明細は `group_seq` 順。仕訳摘要はその順で最初の空でない摘要を採用し、行ごとの摘要は中間表に残す。
-- グループ全行の指定、実際の明細数と全行の予定明細数、連続した明細順、同じ日付、各行が片側だけに科目と正の金額を持つことを検査する。貸借一致と明細の保存は既存関数で処理する。ロックは対象中間行をID順、続いて会計期の採番ロック。
+- グループ全行の指定、実際の明細数と全行の予定明細数、連続した明細順、同じ日付、各行が片側だけに科目と正の金額を持つことを検査する。予定数との比較は、貸借が一致したままの明細欠損も検出する。貸借一致と明細の保存は既存関数で処理する。ロックは対象中間行をID順、続いて会計期の採番ロック。
 - 補助科目の反映は、独自形式を含む全形式と適用前から残る未処理行に及ぶ。指定の親科目と会社が一致する補助科目を、仕訳明細の科目として保存する。
 - 戻り値は登録した仕訳件数。グループなしの行だけなら、これまでと同じ件数を返す。仕訳ごとの検証エラーはDETAILに「n件目の仕訳（摘要）」と必要に応じて行番号を付ける。 [変更SQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.sql)
 

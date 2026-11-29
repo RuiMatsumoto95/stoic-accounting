@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-11-24 @ b69542c
-code: [app, components/layout/NavLinks.tsx, components/layout/CompanySwitcher.tsx, contexts/CompanyContext.tsx, contexts/FiscalPeriodContext.tsx, components/print/PrintButton.tsx, components/pdf/PDFButton.tsx, lib/reports/scope.ts]
+verified: 2026-11-29 @ d2017b5
+code: [app, components/csv-import, components/layout/NavLinks.tsx, components/layout/CompanySwitcher.tsx, contexts/CompanyContext.tsx, contexts/FiscalPeriodContext.tsx, components/print/PrintButton.tsx, components/pdf/PDFButton.tsx, lib/csv-import-yayoi.ts, lib/reports/scope.ts]
 related: [../README.md, ../20-database/README.md, journals.md, ledger.md, trial-balance.md, pl-trial-balance.md, subsidiary-ledger.md, subsidiary-balance.md, tax-summary.md, income-statement.md, balance-sheet.md, csv-import.md, opening-balances.md, settings.md, accounts.md]
 ---
 
@@ -20,7 +20,7 @@ related: [../README.md, ../20-database/README.md, journals.md, ledger.md, trial-
 | [消費税集計表](tax-summary.md) | `/tax-summary` | 指定日付範囲の税区分別・借貸別の金額 |
 | [損益計算書](income-statement.md) | `/income-statement` | 法人・個人別の損益と前期比較 |
 | [貸借対照表](balance-sheet.md) | `/balance-sheet` | 法人・個人別の期末残高と前期比較 |
-| [CSVインポート](csv-import.md) | `/csv-import` | CSVの読み込み・未処理データの確認・本登録 |
+| [CSVインポート](csv-import.md) | `/csv-import` | 独自形式と弥生形式の取込・確認・本登録。弥生の複数行の振替伝票（タイプ3）は仕訳単位で確認・削除 |
 | [期首残高](opening-balances.md) | `/opening-balances` | 期別の自動導出・手動設定・解除 |
 | [設定](settings.md) | `/settings` | 会社・表示・事業者タイプ・会計期間・年度確定 |
 | [勘定科目マスタ](accounts.md) | `/accounts` | 親科目・補助科目・別名の管理 |

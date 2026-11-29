@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-11-26 @ 361f869
+verified: 2026-11-29 @ d2017b5
 code: [supabase/schema.sql, supabase/manual-migrations, .github/workflows/test.yml]
-related: [README.md, ../20-database/migrations.md, ../20-database/triggers-constraints.md, ../50-operations/db-change-procedure.md]
+related: [README.md, manual-verification.md, ../20-database/migrations.md, ../20-database/triggers-constraints.md, ../50-operations/db-change-procedure.md]
 ---
 
 # SQLテスト
 
-`supabase/manual-migrations/` には通常の `.test.sql` が8本、ローカル専用の `.test_local.sql` が1本あります。通常のテストは、仕訳保存と貸借一致、補足、伝票番号、会社の範囲、アーカイブ、期首残高、年度確定を確認します。CIでは実行せず、対象の変更を適用した検証DBで手動実行します。 [変更とテストSQLの一覧](../20-database/migrations.md)
+`supabase/manual-migrations/` には通常の `.test.sql` が9本、ローカル専用の `.test_local.sql` が1本あります。通常のテストは、仕訳保存、貸借一致、補足、伝票番号、会社の範囲、アーカイブ、期首残高、年度確定、複合仕訳のCSV本登録を確認します。CIでは実行せず、対象の変更を適用した検証DBで手動実行します。 [変更とテストSQLの一覧](../20-database/migrations.md)
 
 ## 通常のテスト
 
@@ -32,3 +32,4 @@ related: [README.md, ../20-database/migrations.md, ../20-database/triggers-const
 - 伝票番号の通常テストは本番適用時に45項目が通過しました。本番での同時実行テスト T1〜T5 は、確認できた検証記録では未実施です。 [本番適用履歴](../20-database/migrations.md#変更sqlの順序と本番適用履歴)・[採番の検証手順](../../supabase/manual-migrations/20261110170000_auto_reference_number_apply.md)
 - ローカルのPostgreSQL 17.12では、既存7本の380項目が年度確定の適用前後で通過。年度確定の通常テスト165項目とローカル専用4項目、同時実行の17シナリオとC10、変異テスト5種も確認しました。負荷試験のC6はPostgreSQL 16でのみ実施しました。 [SQL検証報告](../../supabase/manual-migrations/step3-sql-report.md)
 - 2026-11-15の本番適用では、年度確定の165項目に加え、更新版の期首残高66項目、会社対応、アーカイブのテストが通過しました。本番の複数接続の検証は未実施と記録されています。 [本番適用履歴](../20-database/migrations.md#変更sqlの順序と本番適用履歴)
+- 2026-11-29の試用環境のSQL Editorでは、複合仕訳のCSV本登録35項目、仕訳保存88項目、貸借一致18項目、伝票番号45項目、会社の範囲136項目、年度確定165項目がすべて `ALL PASSED`。削除と本登録の同時実行テストは未実施です。 [複合仕訳のテストSQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.test.sql) [DB適用結果](../20-database/migrations.md#変更sqlの順序と本番適用履歴) [同時実行の手順](../../supabase/manual-migrations/20261129120000_import_staging_compound_concurrency.md)

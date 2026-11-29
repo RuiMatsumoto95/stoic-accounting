@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-11-29 @ d30668d # 基点と未コミットの作業ツリーを照合。画面とDBの通し確認は未実施
+verified: 2026-11-29 @ d2017b5
 code: [app/csv-import/page.tsx, components/csv-import/CsvUploader.tsx, components/csv-import/StagingTable.tsx, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-groups.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
-related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md]
+related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md, ../60-testing/manual-verification.md, ADR-0016]
 ---
 
 # CSVインポート
@@ -43,6 +43,8 @@ related: [README.md, settings.md, journals.md, opening-balances.md, ../20-databa
 4. 当期IDと画面の表示順を `import_staging_entries` に渡す。DBは日付・金額・所属会社などを検証し、表示順で採番する。複合仕訳はグループ単位で保存し、登録した仕訳の件数を表示する。1件でも失敗するとRPCは全件を取り消す。画面は失敗理由を表示し、未処理一覧を読み直す。
 
 補助科目は独自形式を含む全形式とDB適用前から残っている未処理行で本登録に反映する。親科目や会社が合わない補助科目は本登録時に拒否する。 [DB本登録RPC](../20-database/functions-rpc.md#csv本登録)
+
+2026-11-29にDB変更をSupabaseの試用環境に適用し、パーサーと確認画面の変更を `main` にマージした。架空CSVの取込から本登録後の仕訳日記帳まで確認した範囲と、画面で未確認の条件は検証文書に記録している。 [ブラウザーでの確認](../60-testing/manual-verification.md#弥生csvの複合仕訳)
 
 ## 制約
 

@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-11-24 @ 2e76288
+verified: 2026-11-29 @ d2017b5
 code: []
-related: [../README.md, ADR-0001, ADR-0002, ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0007, ADR-0008, ADR-0009, ADR-0010, ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0015]
+related: [../README.md, ADR-0001, ADR-0002, ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0007, ADR-0008, ADR-0009, ADR-0010, ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0015, ADR-0016]
 ---
 
 # 設計判断（ADR）
@@ -26,5 +26,6 @@ related: [../README.md, ADR-0001, ADR-0002, ADR-0003, ADR-0004, ADR-0005, ADR-00
 | [ADR-0013](ADR-0013-apache-license.md) | ソースコードにApache-2.0を採用する | 2026-11-18 |
 | [ADR-0014](ADR-0014-clean-public-repository.md) | 公開用リポジトリを新規に作り、旧履歴と内部資料を非公開で保管する | 2026-11-18 |
 | [ADR-0015](ADR-0015-source-before-hosted-demo.md) | ソース公開を先に進め、認証・デモは後の段階に置く | 2026-11-18 |
+| [ADR-0016](ADR-0016-compound-staging-rows.md) | 既存の中間表の行を束ねて複合仕訳を取り込む | 2026-11-29 |
 
 現行の実装仕様は [データベース](../20-database/README.md)、[画面別の機能](../30-features/README.md)、[アーキテクチャ](../10-architecture/README.md) を参照。

@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-11-24 @ 47e0a78
-code: [app/journals/page.tsx, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/api/pdf, components/journals]
-related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../50-operations/self-host.md]
+verified: 2026-11-29 @ d2017b5
+code: [app/journals/page.tsx, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/api/pdf, components/journals, components/csv-import, lib/csv-import-yayoi.ts, lib/csv-import-groups.ts, lib/journal-save.ts, __tests__/csv-import-groups.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
+related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/csv-import.md, ../50-operations/self-host.md]
 ---
 
 # ブラウザーでの確認
@@ -21,3 +21,14 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 結果には、対象コミット、OS・ブラウザー、日本語入力の状態、使った架空データの条件、操作と観察結果を残します。別のブラウザー・入力方式・競合条件は、実行した組み合わせが分かるように記録します。
 
 2026-11-15の利用者による確認では、Windows・Chrome・日本語入力有効の環境で、確定前チェック、確定・解除の順序、確定済みの期での仕訳変更の拒否、期首残高とCSVへの確定済み表示などを確認しています。Edge・Google日本語入力、複数タブでの同時編集、確定済みの期でのCSV本登録の拒否表示は未確認と記録されています。 [年度の確定と解除](../30-features/settings.md#年度の確定と解除)
+
+## 弥生CSVの複合仕訳
+
+1. ローカルの開発サーバーを試用環境のSupabaseに接続し、対象の会社と未確定の会計期を選びます。架空の単純仕訳1件と複数行の振替伝票（タイプ3）2件を用意します。一方の伝票は後続行の日付を空欄にします。
+2. 弥生形式で取り込み、完了表示の仕訳件数と中間行数を照合します。確認画面で複合仕訳ごとに明細がまとまること、金額のある側だけを編集できること、日付の空欄に先頭行の日付が表示されることを確認します。
+3. 一方の複合仕訳を「仕訳ごと削除」で削除し、同じ仕訳の行がすべて消え、ほかの仕訳が残ることを確認します。残った2件を本登録し、登録件数、仕訳日記帳の伝票番号の連番、借方・貸方の金額を照合します。
+4. 終了フラグ `2101` がない伝票、複数行のタイプ2、先頭行と日付が違う後続行、開始フラグ `2110` がない `2101` をそれぞれ試します。取込結果に行・列付きのエラーが出て、中間表にデータが追加されないことを確認します。 [CSVインポートの仕様](../30-features/csv-import.md)
+
+**2026-11-29の確認範囲**。ローカルの開発サーバーから試用環境のSupabaseに接続し、架空CSVで上記4種類のエラー表示を確認しました。単純仕訳1件と複合仕訳2件（中間表7行）の取込、複合仕訳のまとまり表示、日付の引き継ぎ、「仕訳ごと削除」、残り2件の本登録、仕訳日記帳での連番と貸借を確認しました。
+
+**未実施**。補助科目を持つ会社での画面確認、税区分の警告が出るケースの画面確認、1,000件を超えるデータでの画面確認、削除と本登録の同時実行テスト。1,000件を超える取得は模擬データを使った自動テストで確認しています。 [VitestとCI](vitest-and-ci.md#確認している範囲) [同時実行の手順](../../supabase/manual-migrations/20261129120000_import_staging_compound_concurrency.md)

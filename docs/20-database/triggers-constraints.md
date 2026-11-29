@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-24 @ cc4d9d2
+verified: 2026-11-29 @ d2017b5
 code: [supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close_concurrency.md]
 related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 ---
@@ -37,7 +37,7 @@ related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 | 処理 | ロック取得順序 |
 | --- | --- |
 | 仕訳の新規・編集RPC | 会計期単位の採番用アドバイザリロック → 仕訳ヘッダーの書き込み・ロック → トリガーが期の行を `FOR SHARE` で参照。編集は最初の期ID取得をロックなしで行い、仕訳行を `FOR UPDATE` した後に再確認する。 |
-| CSV本登録 | `import_staging` の対象行をID順に `FOR UPDATE` → 会計期単位の採番用アドバイザリロック → 仕訳の書き込み。作成順は入力配列順。 |
+| CSV本登録 | `import_staging` の対象行をID順に `FOR UPDATE` → 会計期単位の採番用アドバイザリロック → 仕訳の書き込み。単純仕訳は入力配列の位置、複合仕訳はグループが最初に現れた位置で採番する。 [CSV本登録RPC](functions-rpc.md#csv本登録) |
 | 仕訳の直接更新・明細の変更 | 仕訳行 → 期の `FOR SHARE`。明細ガードは親仕訳を `FOR NO KEY UPDATE` で取得してから、対象期の確定を確認する。 |
 | 手動期首残高の保存・解除 | 同じ期の期首残高RPCを期単位のアドバイザリロックで直列化。ヘッダー・明細の確定ガードが期を `FOR SHARE` で取得し、明細の科目検査は該当科目を `FOR SHARE` で取得する。 |
 | 年度確定・解除 | 期の更新行 → 会社単位の排他アドバイザリロック。 |
@@ -111,6 +111,8 @@ related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 | トリガー | 実行条件 | 関数 |
 | --- | --- | --- |
 | `trg_import_staging_company_immutable` | `BEFORE UPDATE OF company_id` | `forbid_company_id_change` |
+
+複合仕訳のグループ列には、列の組み合わせと値の範囲を確認するCHECKと、同じグループ内の明細順の重複を防ぐUNIQUEがある。予定明細数と実際の行数の一致は本登録RPCで検査する。 [中間表の定義](tables.md#import_staging) [変更SQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.sql)
 
 ### `journal_entries`（6本）
 
