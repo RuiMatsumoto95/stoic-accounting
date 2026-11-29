@@ -3,6 +3,7 @@ import { getCompanyIdByPeriod } from './company-scope'
 import { supabase } from './supabase'
 import { translateSupabaseError } from './supabase-error-handler'
 import { FiscalPeriod } from './fiscal-period'
+import { readAllPages, readAllPagesByIds } from './report-pagination'
 
 export type AccountType = 'ASSET' | 'LIABILITY' | 'EQUITY' | 'REVENUE' | 'EXPENSE'
 
@@ -33,26 +34,27 @@ export async function getClosingBalance(
   periodId: string,
   accountId: string
 ): Promise<number> {
-  const { data: entries } = await supabase
+  const entries = await readAllPages<{ id: string }>((from, to) => supabase
     .from('journal_entries')
     .select('id')
     .eq('period_id', periodId)
+    .order('id')
+    .range(from, to))
 
-  if (!entries || entries.length === 0) return 0
+  if (entries.length === 0) return 0
 
-  const entryIds = (entries as { id: string }[]).map(e => e.id)
-
-  const { data: lines } = await supabase
-    .from('journal_lines')
-    .select('side, amount')
-    .eq('account_id', accountId)
-    .in('entry_id', entryIds)
-
-  if (!lines || lines.length === 0) return 0
+  const lines = await readAllPagesByIds<{ side: string; amount: number }>(
+    entries.map(e => e.id), (ids, from, to) => supabase
+      .from('journal_lines')
+      .select('side, amount')
+      .eq('account_id', accountId)
+      .in('entry_id', ids)
+      .order('id')
+      .range(from, to))
 
   let debit = 0
   let credit = 0
-  for (const line of lines as { side: string; amount: number }[]) {
+  for (const line of lines) {
     if (line.side === 'DEBIT') debit += Number(line.amount)
     else credit += Number(line.amount)
   }

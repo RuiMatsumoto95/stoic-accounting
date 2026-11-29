@@ -3,7 +3,7 @@ import { StyleSheet } from '@react-pdf/renderer'
 import type { BSReport } from '@/lib/reports/balance-sheet'
 import { PDFHeader } from '../common/PDFHeader'
 import { PDFFooter } from '../common/PDFFooter'
-import { fmt, fmtAmount } from '@/lib/pdf/pdf-utils'
+import { fmt, fmtAmount, negStyle } from '@/lib/pdf/pdf-utils'
 
 const s = StyleSheet.create({
   page: {
@@ -116,15 +116,15 @@ function SectionBlock({ label, items, subtotalLabel, subtotal, prevSubtotal, sho
         <View key={i} style={s.row}>
           <Text style={s.indentLabel}>{item.account_name}</Text>
           {showPrev && (
-            <Text style={s.prevCell}>{item.prev_amount != null ? fmt(item.prev_amount) : '-'}</Text>
+            <Text style={[s.prevCell, ...negStyle(item.prev_amount)]}>{item.prev_amount != null ? fmt(item.prev_amount) : '-'}</Text>
           )}
-          <Text style={s.amountCell}>{fmt(item.amount)}</Text>
+          <Text style={[s.amountCell, ...negStyle(item.amount)]}>{fmt(item.amount)}</Text>
         </View>
       ))}
       <View style={s.subtotalRow}>
         <Text style={[s.labelCell, s.bold]}>{subtotalLabel}</Text>
-        {showPrev && <Text style={[s.prevCell, s.bold]}>{prevSubtotal != null ? fmt(prevSubtotal) : '-'}</Text>}
-        <Text style={[s.amountCell, s.bold]}>{fmt(subtotal)}</Text>
+        {showPrev && <Text style={[s.prevCell, s.bold, ...negStyle(prevSubtotal)]}>{prevSubtotal != null ? fmt(prevSubtotal) : '-'}</Text>}
+        <Text style={[s.amountCell, s.bold, ...negStyle(subtotal)]}>{fmt(subtotal)}</Text>
       </View>
     </View>
   )
@@ -139,8 +139,8 @@ function TotalRow({ label, amount, prevAmount, showPrev }: {
   return (
     <View style={s.totalRow}>
       <Text style={[s.labelCell, s.bold]}>{label}</Text>
-      {showPrev && <Text style={[s.prevCell, s.bold]}>{prevAmount != null ? fmtAmount(prevAmount) : '-'}</Text>}
-      <Text style={[s.amountCell, s.bold]}>{fmtAmount(amount)}</Text>
+      {showPrev && <Text style={[s.prevCell, s.bold, ...negStyle(prevAmount)]}>{prevAmount != null ? fmtAmount(prevAmount) : '-'}</Text>}
+      <Text style={[s.amountCell, s.bold, ...negStyle(amount)]}>{fmtAmount(amount)}</Text>
     </View>
   )
 }
@@ -258,11 +258,11 @@ export function BSDocument({ report, showPrev }: Props) {
           <View style={s.row}>
             <Text style={s.indentLabel}>当期純損益</Text>
             {showPrev && (
-              <Text style={s.prevCell}>
+              <Text style={[s.prevCell, ...negStyle(data.prev?.netIncome)]}>
                 {data.prev?.netIncome != null ? fmtAmount(data.prev.netIncome) : '-'}
               </Text>
             )}
-            <Text style={s.amountCell}>{fmtAmount(data.netIncome)}</Text>
+            <Text style={[s.amountCell, ...negStyle(data.netIncome)]}>{fmtAmount(data.netIncome)}</Text>
           </View>
 
           <TotalRow

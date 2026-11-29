@@ -2,6 +2,7 @@ import { getReportPeriod } from './scope'
 import { getCompanyIdByPeriod } from '@/lib/company-scope'
 import { supabase } from '@/lib/supabase'
 import { getOpeningBalancesByType } from '@/lib/balance-calculator'
+import { readAllPages, readAllPagesByIds } from '@/lib/report-pagination'
 
 export const TYPE_LABELS: Record<string, string> = {
   ASSET: '資産',
@@ -64,14 +65,14 @@ export async function getSubsidiaryBalanceReport({
   periodName = (await getReportPeriod(periodId)).name
   const [
     { data: accounts, error: accountsError },
-    { data: entries, error: entriesError },
+    entries,
   ] = await Promise.all([
     supabase.from('accounts').select('id, code, name, type, parent_id').order('code', { ascending: true }).eq('company_id', companyId),
-    supabase.from('journal_entries').select('id').eq('period_id', periodId),
+    readAllPages<{ id: string }>((from, to) => supabase.from('journal_entries')
+      .select('id').eq('period_id', periodId).order('id').range(from, to)),
   ])
 
   if (accountsError) throw new Error(accountsError.message)
-  if (entriesError) throw new Error(entriesError.message)
 
   const allAccounts = (accounts ?? []) as RawAccount[]
   const parentMap = new Map<string, RawAccount>(
@@ -87,20 +88,18 @@ export async function getSubsidiaryBalanceReport({
   const obMap = await getOpeningBalancesByType(periodId, ['ASSET', 'LIABILITY', 'EQUITY'])
 
   // 当期明細の集計（entryIds が空でも続行 → 期首残高のみの場合に対応）
-  const entryIds = (entries ?? []).map((e: { id: string }) => e.id)
+  const entryIds = entries.map(e => e.id)
   const totals: Record<string, { debit: number; credit: number }> = {}
 
   if (entryIds.length > 0) {
     const subsidiaryIds = subsidiaryAccounts.map(a => a.id)
-    const { data: lines, error: linesError } = await supabase
-      .from('journal_lines')
-      .select('account_id, side, amount')
-      .in('entry_id', entryIds)
-      .in('account_id', subsidiaryIds)
+    // 補助科目IDもURLに載るため、明細側の絞り込みはアプリ側で行う
+    const subsidiaryIdSet = new Set(subsidiaryIds)
+    const lines = await readAllPagesByIds<{ account_id: string; side: string; amount: number }>(
+      entryIds, (ids, from, to) => supabase.from('journal_lines')
+        .select('account_id, side, amount').in('entry_id', ids).order('id').range(from, to))
 
-    if (linesError) throw new Error(linesError.message)
-
-    for (const line of (lines ?? []) as { account_id: string; side: string; amount: number }[]) {
+    for (const line of lines.filter(l => subsidiaryIdSet.has(l.account_id))) {
       if (!totals[line.account_id]) totals[line.account_id] = { debit: 0, credit: 0 }
       if (line.side === 'DEBIT') {
         totals[line.account_id].debit += Number(line.amount)

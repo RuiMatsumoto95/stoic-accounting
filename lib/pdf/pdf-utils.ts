@@ -16,3 +16,7 @@ export const fmtDiff = (current: number, prev: number): string => {
 // 期首残高・期末残高表示：ゼロなら '—'、非ゼロなら絶対値
 export const fmtOb = (n: number): string =>
   n !== 0 ? Math.abs(n).toLocaleString('ja-JP') : '—'
+
+// 負の金額を赤字にする react-pdf 用スタイル。配列の末尾に展開して使う
+export const negStyle = (n: number | null | undefined): { color: string }[] =>
+  n != null && n < 0 ? [{ color: '#c00' }] : []

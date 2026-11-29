@@ -4,7 +4,7 @@ import type { TrialBalanceReport } from '@/lib/reports/trial-balance'
 import { BS_TYPES } from '@/lib/reports/trial-balance'
 import { PDFHeader } from '../common/PDFHeader'
 import { PDFFooter } from '../common/PDFFooter'
-import { fmt } from '@/lib/pdf/pdf-utils'
+import { fmt, fmtAmount } from '@/lib/pdf/pdf-utils'
 
 const s = StyleSheet.create({
   page: {
@@ -55,7 +55,7 @@ const s = StyleSheet.create({
     borderBottomColor: '#bbb',
     alignItems: 'center',
   },
-  grandTotalRow: {
+  summaryRow: {
     flexDirection: 'row',
     paddingVertical: 3,
     paddingHorizontal: 4,
@@ -70,6 +70,7 @@ const s = StyleSheet.create({
   labelCell:   { flex: 1 },
   numCell:     { width: 72, textAlign: 'right' },
   bold: { fontWeight: 'bold' },
+  loss: { color: '#c00' },
 })
 
 function fmtOb(n: number): string {
@@ -124,7 +125,7 @@ export function TrialBalanceDocument({ report, viewMode }: Props) {
                             <Text style={s.numCell}>{isBs ? fmtOb(row.openingBalance) : '-'}</Text>
                             <Text style={s.numCell}>{fmt(row.debitTotal)}</Text>
                             <Text style={s.numCell}>{fmt(row.creditTotal)}</Text>
-                            <Text style={[s.numCell, s.bold]}>{fmtOb(row.closingBalance)}</Text>
+                            <Text style={[s.numCell, s.bold, ...(row.closingBalance < 0 ? [s.loss] : [])]}>{fmtAmount(row.closingBalance)}</Text>
                           </View>
                           {hasChildren && (row.children ?? []).map(child => (
                             <View key={child.accountId} style={s.row}>
@@ -133,7 +134,7 @@ export function TrialBalanceDocument({ report, viewMode }: Props) {
                               <Text style={s.numCell}>{isBs ? fmtOb(child.openingBalance) : '-'}</Text>
                               <Text style={s.numCell}>{fmt(child.debitTotal)}</Text>
                               <Text style={s.numCell}>{fmt(child.creditTotal)}</Text>
-                              <Text style={[s.numCell, s.bold]}>{fmtOb(child.closingBalance)}</Text>
+                              <Text style={[s.numCell, s.bold, ...(child.closingBalance < 0 ? [s.loss] : [])]}>{fmtAmount(child.closingBalance)}</Text>
                             </View>
                           ))}
                         </View>
@@ -146,7 +147,7 @@ export function TrialBalanceDocument({ report, viewMode }: Props) {
                       <Text style={s.numCell}>{isBs ? fmtOb(row.openingBalance) : '-'}</Text>
                       <Text style={s.numCell}>{fmt(row.debitTotal)}</Text>
                       <Text style={s.numCell}>{fmt(row.creditTotal)}</Text>
-                      <Text style={[s.numCell, s.bold]}>{fmtOb(row.closingBalance)}</Text>
+                      <Text style={[s.numCell, s.bold, ...(row.closingBalance < 0 ? [s.loss] : [])]}>{fmtAmount(row.closingBalance)}</Text>
                     </View>
                   ))
                 }
@@ -158,21 +159,22 @@ export function TrialBalanceDocument({ report, viewMode }: Props) {
                   <Text style={[s.numCell, s.bold]}>{isBs ? fmtOb(group.openingSubtotal) : '-'}</Text>
                   <Text style={[s.numCell, s.bold]}>{fmt(group.debitSubtotal)}</Text>
                   <Text style={[s.numCell, s.bold]}>{fmt(group.creditSubtotal)}</Text>
-                  <Text style={[s.numCell, s.bold]}>{fmtOb(group.closingSubtotal)}</Text>
+                  <Text style={[s.numCell, s.bold, ...(group.closingSubtotal < 0 ? [s.loss] : [])]}>{fmtAmount(group.closingSubtotal)}</Text>
                 </View>
               </View>
             )
           })}
 
-          {/* 合計行 */}
-          <View style={s.grandTotalRow}>
-            <Text style={s.codeCell} />
-            <Text style={[s.labelCell, s.bold]}>合計</Text>
-            <Text style={[s.numCell, s.bold]}>{fmtOb(report.grandOpening)}</Text>
-            <Text style={[s.numCell, s.bold]}>{fmt(report.grandDebit)}</Text>
-            <Text style={[s.numCell, s.bold]}>{fmt(report.grandCredit)}</Text>
-            <Text style={[s.numCell, s.bold]}>{fmtOb(report.grandClosing)}</Text>
-          </View>
+          {report.summaryRow && (
+            <View style={s.summaryRow} wrap={false}>
+              <Text style={s.codeCell} />
+              <Text style={[s.labelCell, s.bold]}>{report.summaryRow.label}</Text>
+              <Text style={[s.numCell, s.bold]}>{fmtOb(report.summaryRow.openingBalance)}</Text>
+              <Text style={[s.numCell, s.bold]}>{fmt(report.summaryRow.debitTotal)}</Text>
+              <Text style={[s.numCell, s.bold]}>{fmt(report.summaryRow.creditTotal)}</Text>
+              <Text style={[s.numCell, s.bold, ...(report.summaryRow.closingBalance < 0 ? [s.loss] : [])]}>{fmtAmount(report.summaryRow.closingBalance)}</Text>
+            </View>
+          )}
         </View>
 
         <PDFFooter />

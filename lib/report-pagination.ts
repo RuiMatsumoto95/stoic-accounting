@@ -4,6 +4,21 @@ export function chunkItems<T>(items: readonly T[], size: number): T[][] {
     items.slice(index * size, (index + 1) * size))
 }
 
+// PostgREST の in.(...) はURLに載るため、UUIDを数百件並べると400になる。
+// IDを塊に分け、塊ごとに全ページを安定した順序で読み切る。
+export async function readAllPagesByIds<T>(
+  ids: readonly string[],
+  readPage: (chunk: string[], from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,
+  chunkSize = 100,
+): Promise<T[]> {
+  const rows: T[] = []
+  for (const chunk of chunkItems(ids, chunkSize)) {
+    const page = await readAllPages<T>((from, to) => readPage(chunk, from, to))
+    for (const row of page) rows.push(row)
+  }
+  return rows
+}
+
 /** I/O は注入する。範囲は両端を含み、空ページまで含めて読み切る。 */
 export async function readAllPages<T>(
   readPage: (from: number, to: number) => PromiseLike<{ data: T[] | null; error: unknown }>,

@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-24 @ b69542c
+verified: 2026-11-29 @ 005d30d # 基点と未コミットの試算表の集計・表示を照合
 code: [app/trial-balance/page.tsx, app/api/pdf/trial-balance/route.ts, lib/reports/trial-balance.ts, components/pdf/documents/TrialBalanceDocument.tsx, lib/balance-calculator.ts]
 related: [README.md, pl-trial-balance.md, subsidiary-balance.md, opening-balances.md]
 ---
@@ -14,7 +14,9 @@ related: [README.md, pl-trial-balance.md, subsidiary-balance.md, opening-balance
 - 「科目別」は親科目行を表示する。補助科目の期首残高と当期明細は対応する親科目に合算する。
 - 「補助科目」は同じ親科目行の下に、内訳として補助科目を表示する。内訳はタブを開いた時に取得する。会計期が変わると「科目別」に戻る。小計・合計は親科目行を集計するため、内訳は二重計上しない。
 - コード、勘定科目、期首残高、当期借方、当期貸方、期末残高を表示する。期末残高は期首残高に、資産なら借方－貸方、負債・純資産なら貸方－借方を加えた値。期首残高・当期借方・当期貸方がすべて0の科目は表示しない。
+- 期末残高が負（損失など通常と逆の残高）の行・小計・最下行は「△金額」を赤字で表示する。
+- 最下行の「負債・純資産合計」は、負債と純資産の各列の小計を足す。純資産の小計には、当期損益がある場合に個人の「控除前所得計」または法人の「当期純損益」を含む。負債と純資産の表示行がどちらも空なら、最下行は表示しない。
 
 ## 印刷・PDF
 
-「印刷」は選択中のタブを印刷する。PDFは会計期と選択中のタブに応じて、貸借の区分と補助科目の表示を指定して生成する。
+「印刷」は選択中のタブを印刷する。PDFは会計期と選択中のタブに応じて、貸借の区分と補助科目の表示を指定して生成する。最下行は画面と同じ集計結果を使う。

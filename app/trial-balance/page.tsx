@@ -20,6 +20,7 @@ import {
 } from '@/lib/reports/trial-balance'
 import PrintButton from '@/components/print/PrintButton'
 import PDFButton from '@/components/pdf/PDFButton'
+import { fmtAmount } from '@/lib/pdf/pdf-utils'
 
 const FILTER_TYPES = BS_TYPE_ORDER
 
@@ -81,6 +82,8 @@ export default function TrialBalancePage() {
 
   const fmt   = (n: number) => n.toLocaleString('ja-JP')
   const fmtOb = (n: number) => n !== 0 ? fmt(Math.abs(n)) : '-'
+  // 期末が負（通常と逆の残高・損失）のときは「△金額」を赤字で示す
+  const fmtClosing = (n: number) => n < 0 ? <span className="text-red-600">{fmtAmount(n)}</span> : fmtOb(n)
 
   function renderMainTable(r: TrialBalanceReport) {
     return (
@@ -114,7 +117,7 @@ export default function TrialBalancePage() {
                   <TableCell className="text-right tabular-nums">{fmt(row.debitTotal)}</TableCell>
                   <TableCell className="text-right tabular-nums">{fmt(row.creditTotal)}</TableCell>
                   <TableCell className="text-right tabular-nums font-medium">
-                    {fmtOb(row.closingBalance)}
+                    {fmtClosing(row.closingBalance)}
                   </TableCell>
                 </TableRow>
               )),
@@ -125,20 +128,22 @@ export default function TrialBalancePage() {
                 </TableCell>
                 <TableCell className="text-right font-medium tabular-nums">{fmt(group.debitSubtotal)}</TableCell>
                 <TableCell className="text-right font-medium tabular-nums">{fmt(group.creditSubtotal)}</TableCell>
-                <TableCell className="text-right font-medium tabular-nums">{fmtOb(group.closingSubtotal)}</TableCell>
+                <TableCell className="text-right font-medium tabular-nums">{fmtClosing(group.closingSubtotal)}</TableCell>
               </TableRow>,
             ]
           })}
         </TableBody>
-        <TableFooter>
-          <TableRow>
-            <TableCell colSpan={2} className="font-bold">合計</TableCell>
-            <TableCell className="text-right font-bold tabular-nums">{fmtOb(r.grandOpening)}</TableCell>
-            <TableCell className="text-right font-bold tabular-nums">{fmt(r.grandDebit)}</TableCell>
-            <TableCell className="text-right font-bold tabular-nums">{fmt(r.grandCredit)}</TableCell>
-            <TableCell className="text-right font-bold tabular-nums">{fmtOb(r.grandClosing)}</TableCell>
-          </TableRow>
-        </TableFooter>
+        {r.summaryRow && (
+          <TableFooter>
+            <TableRow>
+              <TableCell colSpan={2} className="font-bold">{r.summaryRow.label}</TableCell>
+              <TableCell className="text-right font-bold tabular-nums">{fmtOb(r.summaryRow.openingBalance)}</TableCell>
+              <TableCell className="text-right font-bold tabular-nums">{fmt(r.summaryRow.debitTotal)}</TableCell>
+              <TableCell className="text-right font-bold tabular-nums">{fmt(r.summaryRow.creditTotal)}</TableCell>
+              <TableCell className={`text-right font-bold tabular-nums${r.summaryRow.closingBalance < 0 ? ' text-red-600' : ''}`}>{fmtAmount(r.summaryRow.closingBalance)}</TableCell>
+            </TableRow>
+          </TableFooter>
+        )}
       </Table>
     )
   }
@@ -180,7 +185,7 @@ export default function TrialBalancePage() {
                     <TableCell className="text-right tabular-nums">{fmt(row.debitTotal)}</TableCell>
                     <TableCell className="text-right tabular-nums">{fmt(row.creditTotal)}</TableCell>
                     <TableCell className="text-right tabular-nums font-medium">
-                      {fmtOb(row.closingBalance)}
+                      {fmtClosing(row.closingBalance)}
                     </TableCell>
                   </TableRow>
                 )
@@ -194,7 +199,7 @@ export default function TrialBalancePage() {
                       </TableCell>
                       <TableCell className="text-right tabular-nums">{fmt(child.debitTotal)}</TableCell>
                       <TableCell className="text-right tabular-nums">{fmt(child.creditTotal)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{fmtOb(child.closingBalance)}</TableCell>
+                      <TableCell className="text-right tabular-nums">{fmtClosing(child.closingBalance)}</TableCell>
                     </TableRow>
                   ))
                   : []
@@ -207,20 +212,22 @@ export default function TrialBalancePage() {
                 </TableCell>
                 <TableCell className="text-right font-medium tabular-nums">{fmt(group.debitSubtotal)}</TableCell>
                 <TableCell className="text-right font-medium tabular-nums">{fmt(group.creditSubtotal)}</TableCell>
-                <TableCell className="text-right font-medium tabular-nums">{fmtOb(group.closingSubtotal)}</TableCell>
+                <TableCell className="text-right font-medium tabular-nums">{fmtClosing(group.closingSubtotal)}</TableCell>
               </TableRow>,
             ]
           })}
         </TableBody>
-        <TableFooter>
-          <TableRow>
-            <TableCell colSpan={2} className="font-bold">合計</TableCell>
-            <TableCell className="text-right font-bold tabular-nums">{fmtOb(r.grandOpening)}</TableCell>
-            <TableCell className="text-right font-bold tabular-nums">{fmt(r.grandDebit)}</TableCell>
-            <TableCell className="text-right font-bold tabular-nums">{fmt(r.grandCredit)}</TableCell>
-            <TableCell className="text-right font-bold tabular-nums">{fmtOb(r.grandClosing)}</TableCell>
-          </TableRow>
-        </TableFooter>
+        {r.summaryRow && (
+          <TableFooter>
+            <TableRow>
+              <TableCell colSpan={2} className="font-bold">{r.summaryRow.label}</TableCell>
+              <TableCell className="text-right font-bold tabular-nums">{fmtOb(r.summaryRow.openingBalance)}</TableCell>
+              <TableCell className="text-right font-bold tabular-nums">{fmt(r.summaryRow.debitTotal)}</TableCell>
+              <TableCell className="text-right font-bold tabular-nums">{fmt(r.summaryRow.creditTotal)}</TableCell>
+              <TableCell className={`text-right font-bold tabular-nums${r.summaryRow.closingBalance < 0 ? ' text-red-600' : ''}`}>{fmtAmount(r.summaryRow.closingBalance)}</TableCell>
+            </TableRow>
+          </TableFooter>
+        )}
       </Table>
     )
   }

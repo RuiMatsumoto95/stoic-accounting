@@ -1,6 +1,6 @@
 import { Document, Page, View, Text, StyleSheet } from '@react-pdf/renderer'
 import type { StatementRow } from '@/lib/individual-statement-rows'
-import { fmtAmount } from '@/lib/pdf/pdf-utils'
+import { fmtAmount, negStyle } from '@/lib/pdf/pdf-utils'
 import { PDFHeader } from '../common/PDFHeader'
 import { PDFFooter } from '../common/PDFFooter'
 
@@ -29,8 +29,8 @@ export function IndividualStatementDocument({ title, periodName, rows, showPrev 
     ]}>
       <Text style={[styles.label, ...(row.kind === 'item' ? [styles.indent] : [])]}>{row.label}</Text>
       {row.kind !== 'header' && <>
-        {showPrev && <Text style={styles.previous}>{row.prevAmount !== null ? fmtAmount(row.prevAmount) : '-'}</Text>}
-        <Text style={styles.amount}>{fmtAmount(row.amount)}</Text>
+        {showPrev && <Text style={[styles.previous, ...negStyle(row.prevAmount)]}>{row.prevAmount !== null ? fmtAmount(row.prevAmount) : '-'}</Text>}
+        <Text style={[styles.amount, ...negStyle(row.amount)]}>{fmtAmount(row.amount)}</Text>
       </>}
     </View>)}
     <PDFFooter />

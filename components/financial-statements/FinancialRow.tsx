@@ -34,13 +34,15 @@ export function FinancialRow({
       <td
         className={`py-1.5 text-right tabular-nums w-36 pr-3 ${
           amountClassName ?? ''
-        }`}
+        }${amount < 0 && !amountClassName?.includes('text-') ? ' text-red-600' : ''}`}
       >
         {formatAmount(amount)}
       </td>
       {showPrev && (
         <>
-          <td className="py-1.5 text-right tabular-nums w-36 pr-3 text-muted-foreground">
+          <td className={`py-1.5 text-right tabular-nums w-36 pr-3 ${
+            prevAmount !== null && prevAmount < 0 ? 'text-red-600' : 'text-muted-foreground'
+          }`}>
             {prevAmount !== null ? formatAmount(prevAmount) : '—'}
           </td>
           <td
