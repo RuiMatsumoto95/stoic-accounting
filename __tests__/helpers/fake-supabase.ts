@@ -57,6 +57,7 @@ type Result = { data: unknown; error: { message: string } | null }
 type FakeQuery = {
   select: () => FakeQuery
   eq: () => FakeQuery
+  insert: (rows: Row[]) => Promise<Result>
   single: () => Promise<Result>
   then: PromiseLike<Result>['then']
 }
@@ -67,6 +68,10 @@ export const fakeSupabase = {
     const query: FakeQuery = {
       select: () => query,
       eq: () => query,
+      insert: (rows) => {
+        fakeDb.tables[table] = [...(fakeDb.tables[table] ?? []), ...rows]
+        return Promise.resolve({ data: null, error: null })
+      },
       single: () =>
         Promise.resolve(
           table === 'companies'
@@ -111,6 +116,8 @@ export function customRow(v: {
 
 export function yayoiRow(v: {
   flag?: string
+  voucherNo?: string
+  type?: string
   date?: string
   debit?: string
   debitSub?: string
@@ -124,6 +131,7 @@ export function yayoiRow(v: {
 }): string[] {
   const cols = Array.from({ length: 27 }, () => 'noise')
   cols[0] = v.flag ?? '2000'
+  cols[1] = v.voucherNo ?? ''
   cols[3] = v.date ?? '2026/4/1'
   cols[4] = v.debit ?? '消耗品費'
   cols[5] = v.debitSub ?? ''
@@ -134,5 +142,6 @@ export function yayoiRow(v: {
   cols[13] = v.creditTax ?? ''
   cols[14] = v.creditAmount ?? '1000'
   cols[16] = v.description ?? ''
+  cols[19] = v.type ?? '3'
   return cols
 }

@@ -53,6 +53,7 @@
 - 新しい表には用途に合うRLSとポリシーを設け、アプリから使うロールで確認する。既定権限と実際に付く権限を照合し、現行手順に従って不要な `TRUNCATE`・`REFERENCES`・`TRIGGER` を取り消す。
 - 関数の `EXECUTE` は必要なロールへの付与を明記する。`SECURITY INVOKER` のRPC・トリガーが呼ぶ補助関数や、行ロックに必要な権限も呼び出し側のロールで確認する。`PUBLIC` への不要な実行権限は残さない。
 - 業務上の拒否を追加する場合はSQLSTATE `P0001` のメッセージに業務コードを割り当てる。アプリ側は `lib/errors.ts` と `translateSupabaseError` を使って理由を表示する。
+- Supabase SQL Editorで個別に確認するSQLは1文ずつ番号を付け、別々のコードブロックに分ける。各ブロックに「1回ずつ実行する」ことと、期待する結果を添える。マイグレーション、ロールバック、単一の `DO` ブロックで行うテストなど、一括実行が必要な箇所はまとめて提示し、ブロック全体を1回で実行するよう明記する。
 - 通常のSQLテストは単一の `DO` ブロック内で検証し、最後の例外でデータを取り消す。コミット時の制約や同時実行は独立した接続を使う。ローカル専用SQLテストは隔離した検証DBで実行する。
 
 [DB変更の手順](docs/50-operations/db-change-procedure.md)・[RLSと権限](docs/20-database/security-rls.md)・[SQLテスト](docs/60-testing/sql-tests.md)

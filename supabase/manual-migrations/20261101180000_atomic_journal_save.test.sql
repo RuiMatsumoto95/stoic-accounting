@@ -39,7 +39,18 @@ declare
   v_total   integer := 0;
   v_fails   text[] := '{}';
   v_role_note text := '';
+  v_import_label_1 text := '1行目';
+  v_import_label_2 text := '2行目';
 begin
+  -- 複合仕訳対応後は、同じ異常を仕訳単位の番号で表示する。
+  if exists (
+    select 1 from information_schema.columns
+     where table_schema = 'public' and table_name = 'import_staging' and column_name = 'entry_group_id'
+  ) then
+    v_import_label_1 := '1件目の仕訳';
+    v_import_label_2 := '2件目の仕訳';
+  end if;
+
   -- 既存会社・当期を使わず、このDOブロック内の架空の会社だけで準備する。
   insert into public.companies (name, kind, tax_method)
   values ('ZZA' || replace(gen_random_uuid()::text, '-', ''), 'CORPORATION', 'EXEMPT')
@@ -357,7 +368,7 @@ begin
 
   v_total := v_total + 1;
   v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s3, v_s_done]),
-             'INVALID_DATE', '2行目（ZZTEST CSV-B）%');
+             'INVALID_DATE', v_import_label_2 || '（ZZTEST CSV-B）%');
   if v_txt is not null then v_fails := v_fails || ('NG-40 不正な日付: ' || v_txt); end if;
   if exists (select 1 from journal_entries where description = 'ZZTEST CSV-A')
      or exists (select 1 from import_staging where id = v_s3 and is_processed)
@@ -370,21 +381,21 @@ begin
   update import_staging set raw_date = '2099-08-02', raw_debit_amount = 0, raw_credit_amount = 0 where id = v_s_done;
   v_total := v_total + 1;
   v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s3, v_s_done]),
-             'INVALID_JOURNAL_LINES', '2行目%');
+             'INVALID_JOURNAL_LINES', v_import_label_2 || '%');
   if v_txt is not null then v_fails := v_fails || ('NG-41 金額0: ' || v_txt); end if;
 
   -- 期間外の日付 → 行番号つきで OUT_OF_PERIOD
   update import_staging set raw_date = '2100-04-01', raw_debit_amount = 100 where id = v_s_done;
   v_total := v_total + 1;
   v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s3, v_s_done]),
-             'OUT_OF_PERIOD', '2行目%');
+             'OUT_OF_PERIOD', v_import_label_2 || '%');
   if v_txt is not null then v_fails := v_fails || ('NG-42 期間外: ' || v_txt); end if;
 
   -- 科目未設定
   update import_staging set raw_date = '2099-08-02', counter_account_id = null where id = v_s_done;
   v_total := v_total + 1;
   v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s_done]),
-             'INVALID_JOURNAL_LINES', '1行目%');
+             'INVALID_JOURNAL_LINES', v_import_label_1 || '%');
   if v_txt is not null then v_fails := v_fails || ('NG-43 科目未設定: ' || v_txt); end if;
 
   -- 日付: NULL・空・YYYY-MM-DD 以外はすべて INVALID_DATE（NOT NULL 違反などの素のエラーにしない）
@@ -404,7 +415,7 @@ begin
       update import_staging set raw_date = d.val where id = v_s_done;
       v_total := v_total + 1;
       v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s_done]),
-                 'INVALID_DATE', '1行目%');
+                 'INVALID_DATE', v_import_label_1 || '%');
       if v_txt is not null then v_fails := v_fails || (d.name || ': ' || v_txt); end if;
     end loop;
   end;
@@ -422,7 +433,7 @@ begin
       update import_staging set raw_debit_amount = m.d, raw_credit_amount = m.c where id = v_s_done;
       v_total := v_total + 1;
       v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s_done]),
-                 m.expected, '1行目%一致しません');
+                 m.expected, v_import_label_1 || '%一致しません');
       if v_txt is not null then v_fails := v_fails || (m.name || ': ' || v_txt); end if;
     end loop;
   end;
@@ -446,7 +457,7 @@ begin
        where id = v_s_done;
       v_total := v_total + 1;
       v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s_done]),
-                 n.expected, '1行目%');
+                 n.expected, v_import_label_1 || '%');
       if v_txt is not null then v_fails := v_fails || (n.name || ': ' || v_txt); end if;
     end loop;
   end;

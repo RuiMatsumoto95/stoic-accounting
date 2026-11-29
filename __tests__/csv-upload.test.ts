@@ -1,14 +1,14 @@
-import { describe, expect, it, vi } from 'vitest'
-import Papa from 'papaparse'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/supabase', async () => {
   const { fakeSupabase } = await import('@/__tests__/helpers/fake-supabase')
   return { supabase: fakeSupabase }
 })
 
-import { decodeCsvText, prepareCsvRows } from '@/lib/csv-upload'
-import { parseYayoiCsvFile } from '@/lib/csv-import-yayoi'
-import { ID, resetFakeDb } from '@/__tests__/helpers/fake-supabase'
+import { decodeCsvText, parseCsvRecords, prepareCsvRows, stageCsvRows } from '@/lib/csv-upload'
+import { countStagingEntries } from '@/lib/csv-import-groups'
+import { registerActiveCompany } from '@/lib/company-guard'
+import { fakeDb, ID, resetFakeDb, yayoiRow } from '@/__tests__/helpers/fake-supabase'
 
 // 弥生の出力 CSV を模した架空データ（Shift-JIS・CRLF・見出し行なし・25列・和暦）。
 // 単純仕訳 2 件と、複合仕訳（2110・2101）1 組。バイト列で持つのは、ソースを UTF-8 のまま Shift-JIS の入力を再現するため
@@ -125,20 +125,36 @@ describe('prepareCsvRows', () => {
   })
 })
 
+describe('parseCsvRecords', () => {
+  it('空行を除き、引用符内の改行を含むCSVでもファイル上の行番号を保つ', () => {
+    expect(parseCsvRecords('2000,A\r\n\r\n2110,"B\r\nC"\r\n2101,D\r\n')).toEqual({
+      rows: [['2000', 'A'], ['2110', 'B\r\nC'], ['2101', 'D']],
+      sourceRows: [1, 3, 5],
+    })
+  })
+})
+
 // アップロード画面（CsvUploader）が行う処理の流れのうち、ブラウザ以外の部分をつなげて確認する
 describe('弥生の出力 CSV（Shift-JIS・見出し行なし・和暦）を取り込む流れ', () => {
-  it('デコード → パース → 前処理 → 弥生パーサーで、仕訳が欠落せず取り込める', async () => {
+  beforeEach(() => {
     resetFakeDb()
+    registerActiveCompany('fixture-company')
+  })
+  afterEach(() => registerActiveCompany(null))
+
+  it('デコード → パース → 前処理 → 弥生パーサーで、仕訳が欠落せず取り込める', async () => {
     const { text } = decodeCsvText(YAYOI_SJIS)
-    const parsed = Papa.parse<string[]>(text, { header: false, skipEmptyLines: true })
-    const prepared = prepareCsvRows('yayoi', parsed.data)
+    const parsed = parseCsvRecords(text)
+    const prepared = prepareCsvRows('yayoi', parsed.rows)
     expect(prepared.ok).toBe(true)
     if (!prepared.ok) return
 
-    const { rows, errors, warnings } = await parseYayoiCsvFile(prepared.rows, 1, 'fixture-company')
+    const { rows, errors, warnings } = await stageCsvRows('yayoi', prepared.rows, 'fixture-company', parsed.sourceRows)
 
     expect(errors).toEqual([])
-    expect(rows).toHaveLength(2) // 先頭の仕訳も含まれる
+    // 複合仕訳を警告でスキップしていた旧仕様から、分割明細3行の挿入に変更した。
+    expect(rows).toHaveLength(5)
+    expect(countStagingEntries(rows)).toBe(3)
     expect(rows[0]).toMatchObject({
       raw_date: '2026-04-01',
       raw_debit_amount: 500000,
@@ -146,17 +162,28 @@ describe('弥生の出力 CSV（Shift-JIS・見出し行なし・和暦）を取
       counter_account_id: ID.sales,
       raw_description: '1月売上入金',
     })
-    expect(rows[1]).toMatchObject({
+    expect(rows[4]).toMatchObject({
       raw_date: '2026-04-01',
       predicted_account_id: ID.supplies,
       counter_account_id: ID.bank,
       credit_sub_account_id: ID.bankA,
       raw_description: '事務用品購入',
     })
-    // 複合仕訳（2110・2101）は警告つきでスキップされる。行番号は見出し行なしの数え方（先頭が 1 行目）
-    expect(warnings).toEqual([
-      { row: 2, message: '複合仕訳のためスキップしました' },
-      { row: 3, message: '複合仕訳のためスキップしました' },
+    expect(warnings).toEqual([])
+    expect(fakeDb.tables.import_staging).toHaveLength(5)
+    const groupId = rows[1].entry_group_id
+    expect(groupId).toMatch(/^[0-9a-f-]{36}$/)
+    expect(fakeDb.tables.import_staging.slice(1, 4)).toMatchObject([
+      { company_id: 'fixture-company', entry_group_id: groupId, group_seq: 1, group_line_count: 3, source_row: 2 },
+      { company_id: 'fixture-company', entry_group_id: groupId, group_seq: 2, group_line_count: 3, source_row: 2 },
+      { company_id: 'fixture-company', entry_group_id: groupId, group_seq: 3, group_line_count: 3, source_row: 3 },
     ])
+  })
+
+  it('グループが閉じていなければ、正常な単純仕訳も含めファイル全体を挿入しない', async () => {
+    const result = await stageCsvRows('yayoi', [yayoiRow({}), yayoiRow({ flag: '2110' })], 'fixture-company')
+    expect(result.rows).toHaveLength(1)
+    expect(result.errors).toMatchObject([{ row: 2, message: expect.stringContaining('2101で閉じていません') }])
+    expect(fakeDb.tables.import_staging).toBeUndefined()
   })
 })

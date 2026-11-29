@@ -1,7 +1,6 @@
 'use client'
 
 import { useRef, useState, useEffect } from 'react'
-import Papa from 'papaparse'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -12,15 +11,16 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog'
-import { parseCsvFile, insertStagingRows, CsvImportError, CsvImportWarning } from '@/lib/csv-import'
-import { parseYayoiCsvFile } from '@/lib/csv-import-yayoi'
-import { decodeCsvText, prepareCsvRows, type CsvFormat } from '@/lib/csv-upload'
+import type { CsvImportError, CsvImportWarning } from '@/lib/csv-import'
+import { countStagingEntries } from '@/lib/csv-import-groups'
+import { decodeCsvText, parseCsvRecords, prepareCsvRows, stageCsvRows, type CsvFormat } from '@/lib/csv-upload'
 import { supabase } from '@/lib/supabase'
 import { useCompany } from '@/contexts/CompanyContext'
 import { createMappingRule } from '@/lib/mapping-rules'
 
 type Props = {
-  onUploaded: (count: number) => void
+  onUploaded: () => void
+  onUploadingChange: (uploading: boolean) => void
 }
 
 const MAPPABLE_COLUMNS = [
@@ -31,9 +31,10 @@ const MAPPABLE_COLUMNS = [
 const isMappableError = (error: CsvImportError): boolean =>
   MAPPABLE_COLUMNS.includes(error.column) && error.value !== '' // 空欄は置換ルールで解決できない
 
-export default function CsvUploader({ onUploaded }: Props) {
+export default function CsvUploader({ onUploaded, onUploadingChange }: Props) {
   const company = useCompany()
   const inputRef = useRef<HTMLInputElement>(null)
+  const uploadingRef = useRef(false)
   const [format, setFormat] = useState<CsvFormat>('custom')
   const [uploading, setUploading] = useState(false)
   const [errors, setErrors] = useState<CsvImportError[]>([])
@@ -94,6 +95,9 @@ export default function CsvUploader({ onUploaded }: Props) {
   }
 
   const handleUpload = async (file: File) => {
+    if (uploadingRef.current) return
+    uploadingRef.current = true
+    onUploadingChange(true)
     setErrors([])
     setWarnings([])
     setParseError('')
@@ -104,10 +108,10 @@ export default function CsvUploader({ onUploaded }: Props) {
     try {
       // 文字コードは UTF-8 / Shift-JIS を自動判定する（弥生の出力 CSV は Shift-JIS）
       const { text } = decodeCsvText(await file.arrayBuffer())
-      const parsed = Papa.parse<string[]>(text, { header: false, skipEmptyLines: true })
+      const parsed = parseCsvRecords(text)
 
       // 独自形式は先頭行を見出し行として捨てる。弥生形式は見出し行なしのため、先頭行も仕訳として扱う
-      const prepared = prepareCsvRows(format, parsed.data)
+      const prepared = prepareCsvRows(format, parsed.rows)
       if (!prepared.ok) {
         setParseError(prepared.message)
         return
@@ -119,9 +123,8 @@ export default function CsvUploader({ onUploaded }: Props) {
         return
       }
 
-      const { rows, errors: parseErrors, warnings: parseWarnings } = format === 'yayoi'
-        ? await parseYayoiCsvFile(dataRows, 1, company.id)
-        : await parseCsvFile(dataRows, company.id)
+      const sourceRows = format === 'custom' ? parsed.sourceRows.slice(1) : parsed.sourceRows
+      const { rows, errors: parseErrors, warnings: parseWarnings } = await stageCsvRows(format, dataRows, company.id, sourceRows)
 
       if (parseErrors.length > 0) {
         setErrors(parseErrors)
@@ -133,14 +136,15 @@ export default function CsvUploader({ onUploaded }: Props) {
         return
       }
 
-      await insertStagingRows(rows, company.id)
       setWarnings(parseWarnings)
-      setSuccessMessage(`${rows.length}件のデータを取り込みました。`)
-      onUploaded(rows.length)
+      setSuccessMessage(`${countStagingEntries(rows)}件の仕訳（${rows.length}行）を取り込みました`)
+      onUploaded()
     } catch (e) {
       console.error(e)
       setParseError('アップロード中にエラーが発生しました。')
     } finally {
+      uploadingRef.current = false
+      onUploadingChange(false)
       setUploading(false)
       if (inputRef.current) inputRef.current.value = ''
     }
@@ -177,7 +181,7 @@ export default function CsvUploader({ onUploaded }: Props) {
       <p className="text-sm text-muted-foreground">
         {format === 'custom'
           ? '列順：日付・借方科目・借方補助・借方税区分・借方金額・貸方科目・貸方補助・貸方税区分・貸方金額・摘要'
-          : '弥生会計のCSVエクスポートデータをインポートします（識別フラグ2000・2111の行を処理。複合仕訳はスキップ）。'}
+          : '弥生会計のCSVを取り込みます。複合仕訳は振替伝票（タイプ3）のみ対応します。'}
       </p>
 
       <div className="flex items-center gap-3">

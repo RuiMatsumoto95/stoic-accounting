@@ -22,6 +22,7 @@ afterEach(() => { registerActiveCompany(null); vi.unstubAllGlobals() })
 
 describe('作成系の会社ID', () => {
   const row: ParsedStagingRow = {
+    entry_group_id: null, group_seq: null, group_line_count: null, source_row: 2,
     raw_date: '2026-01-01', raw_debit_account: '現金', raw_debit_sub_account: '', raw_debit_tax_code: '', raw_debit_amount: 100,
     raw_credit_account: '売上', raw_credit_sub_account: '', raw_credit_tax_code: '', raw_credit_amount: 100,
     raw_description: 'テスト', predicted_account_id: 'a-cash', counter_account_id: 'a-sales', debit_sub_account_id: null,

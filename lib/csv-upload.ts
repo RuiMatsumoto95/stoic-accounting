@@ -1,4 +1,6 @@
-// CSV アップロードの前処理（文字コードの判定と、見出し行の扱い）。画面（CsvUploader）から切り出した純粋関数
+import Papa from 'papaparse'
+import { parseCsvFile, insertStagingRows } from './csv-import'
+import { parseYayoiCsvFile } from './csv-import-yayoi'
 
 export type CsvFormat = 'custom' | 'yayoi'
 
@@ -13,6 +15,27 @@ export function decodeCsvText(input: ArrayBuffer | Uint8Array): { text: string; 
   } catch {
     return { text: new TextDecoder('shift_jis').decode(bytes), encoding: 'shift_jis' }
   }
+}
+
+export function parseCsvRecords(text: string): { rows: string[][]; sourceRows: number[] } {
+  const rows: string[][] = []
+  const sourceRows: number[] = []
+  let cursor = 0
+  let line = 1
+  Papa.parse<string[]>(text, {
+    header: false,
+    skipEmptyLines: true,
+    step({ data, meta }) {
+      // カーソルの差分には、直前に読み飛ばした空行と現在のレコードが含まれる。
+      const consumed = text.slice(cursor, meta.cursor)
+      const leadingEmptyRows = consumed.match(/^(?:(?:""[^\S\r\n]*)?(?:\r\n|\r|\n))+/)?.[0]
+      rows.push(data)
+      sourceRows.push(line + (leadingEmptyRows?.match(/\r\n|\r|\n/g)?.length ?? 0))
+      line += consumed.match(/\r\n|\r|\n/g)?.length ?? 0
+      cursor = meta.cursor
+    },
+  })
+  return { rows, sourceRows }
 }
 
 // 弥生の識別フラグ（2000・2111・2110 など）は 4 桁の数字
@@ -43,4 +66,20 @@ export function prepareCsvRows(
     }
   }
   return { ok: true, rows }
+}
+
+export async function stageCsvRows(
+  format: CsvFormat,
+  dataRows: string[][],
+  companyId: string,
+  sourceRows?: readonly number[],
+) {
+  const result = format === 'yayoi'
+    ? await parseYayoiCsvFile(dataRows, 1, companyId, undefined, sourceRows)
+    : await parseCsvFile(dataRows, companyId, sourceRows)
+
+  if (result.errors.length === 0 && result.rows.length > 0) {
+    await insertStagingRows(result.rows, companyId)
+  }
+  return result
 }
