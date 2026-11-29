@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-11-24 @ faa8f95
-code: [README.md, SECURITY.md, CONTRIBUTING.md, LICENSE, NOTICE, .gitignore, package.json, package-lock.json, .github/workflows/test.yml, scripts/check-docs.mjs]
-related: [README.md, ../40-decisions/ADR-0013-apache-license.md, ../40-decisions/ADR-0014-clean-public-repository.md, ../40-decisions/ADR-0015-source-before-hosted-demo.md, ../60-testing/README.md, ../60-testing/vitest-and-ci.md]
+verified: 2026-11-29 @ d2017b5
+code: [README.md, SECURITY.md, CONTRIBUTING.md, LICENSE, NOTICE, .gitignore, package.json, package-lock.json, .github/workflows/test.yml, scripts/check-docs.mjs, lib/csv-import-yayoi.ts, components/csv-import/StagingTable.tsx, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
+related: [README.md, db-change-procedure.md, ../40-decisions/ADR-0013-apache-license.md, ../40-decisions/ADR-0014-clean-public-repository.md, ../40-decisions/ADR-0015-source-before-hosted-demo.md, ../60-testing/README.md, ../60-testing/vitest-and-ci.md, ../60-testing/manual-verification.md]
 ---
 
 # ソースを公開する手順
@@ -12,9 +12,10 @@ related: [README.md, ../40-decisions/ADR-0013-apache-license.md, ../40-decisions
 ## 公開・更新の準備
 
 1. 公開するコミットを確定し、変更点と既知の制約を整理します。READMEの利用範囲、`LICENSE`・`NOTICE`、同梱フォントのライセンス、報告窓口の案内を確認します。 [利用上の注意](../../README.md)・[セキュリティの連絡方法](../../SECURITY.md)
-2. 対象コミットで `npm test`、`npm run typecheck`、`node scripts/check-docs.mjs` とその `--drift` を実行し、結果を記録します。DB・画面の変更がある場合は、影響した経路のSQLテストとブラウザー確認を追加します。 [テストの考え方](../60-testing/README.md)
+2. 対象コミットで `npm test`、`npm run typecheck`、`node scripts/check-docs.mjs` とその `--drift` を実行し、結果を記録します。アプリの変更時は `npm run build` も実行します。影響した経路のSQLテストとブラウザー操作は、自動テストの結果と区別して実施範囲を記録します。 [テストの考え方](../60-testing/README.md)
 3. 初回公開前には、公開対象の追跡ファイルとGit履歴を点検します。環境設定、接続情報、個人情報、ダンプ、実データを含むCSVや画像、内部の報告書が含まれていないことを確認します。`.gitignore` に設定があっても、既に追跡されたファイルや履歴は別に点検します。 [公開用リポジトリの設計判断](../40-decisions/ADR-0014-clean-public-repository.md)
 4. 公開対象のREADMEやリリースの案内で、現在使える機能と既知の制約を照合します。初回の公開では、架空データでの試用に限ることと、公開URLへの配置を避けることを確認します。 [利用上の注意](../../README.md)
+5. アプリが新しいDB定義に依存する場合は、試用環境でDB変更を先に適用・検証し、その後にアプリを切り替えます。弥生CSVの複合仕訳では、取込パーサーとグループ単位の削除に対応する確認画面を同じ版にそろえます。公開文書には検証環境の種類と確認範囲を記載し、検証に使った会社名や仕訳の内容は記載しません。 [DB変更の手順](db-change-procedure.md) [複合仕訳の適用手順](../../supabase/manual-migrations/20261129120000_import_staging_compound_apply.md)
 
 ## 公開直前の確認
 

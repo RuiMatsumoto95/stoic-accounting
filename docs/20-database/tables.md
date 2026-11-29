@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-11-29 @ d30668d # 基点と未コミットの作業ツリーを照合
+verified: 2026-11-29 @ d2017b5
 code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
-related: [README.md, triggers-constraints.md, security-rls.md]
+related: [README.md, triggers-constraints.md, security-rls.md, ADR-0016]
 ---
 
 # テーブルとビュー
@@ -339,7 +339,7 @@ CSV取り込みの中間データ。元の文字列、科目・税区分の照�
 | `source_row` | `integer` | 可 | — | 元CSVの行番号。同じ行から分割した中間行では同じ値 |
 | `created_at` | `timestamptz` | 可 | `now()` | 並べ替え用の取込時刻。既存行はNULL |
 
-グループ用の最初の3列はすべて指定するか、すべてNULLとする。`(entry_group_id, group_seq)` は一意。予定は2行以上で、明細順は1から予定数まで。元の摘要は各中間行の `raw_description` に保持する。段階1のDB変更は2026-11-29にSupabaseの試用環境へ適用済み。 [変更SQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.sql) [適用記録](migrations.md#変更sqlの順序と本番適用履歴)
+グループ用の最初の3列はすべて指定するか、すべてNULLとする。`(entry_group_id, group_seq)` は一意。予定は2行以上で、明細順は1から予定数まで。複合仕訳の中間行は借方または貸方の1明細を持つ。元の摘要は各中間行の `raw_description` に保持する。本登録では予定数と実際の行数を比較して欠損を検出する。DB変更は2026-11-29にSupabaseの試用環境へ適用済み。 [変更SQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.sql) [適用記録](migrations.md#変更sqlの順序と本番適用履歴)
 
 ### `mapping_rules`
 

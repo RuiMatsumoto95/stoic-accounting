@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-11-24 @ 47e0a78
+verified: 2026-11-29 @ d2017b5
 code: [package.json, package-lock.json, vitest.config.mts, .github/workflows/test.yml, __tests__]
 related: [README.md, sql-tests.md, manual-verification.md]
 ---
 
 # VitestとCI
 
-GitHub Actionsの `test` は、`main` へのプッシュとプルリクエストで実行されます。Ubuntu・Node.js 22 で依存をインストールし、Vitestを実行してから型を検査します。ローカルで同じ手順を実行する場合も、CIと同じNode.jsのメジャー版を使えます。
+GitHub Actionsの `test` は、設定ファイルで `main` へのプッシュと `pull_request` をトリガーに指定しています。Ubuntu・Node.js 22で依存をインストールし、Vitestの実行後に型を検査します。
 
 ```sh
 npm ci
@@ -15,7 +15,9 @@ npm test
 npm run typecheck
 ```
 
-`npm test` は `vitest run`、`npm run typecheck` は `next typegen` に続けて `tsc --noEmit` を実行します。DB接続やアプリ用の環境変数は不要です。2026-11-24にNode.js 24.14.1で再計測し、52ファイル・1,297件の成功と型チェックの完了を確認しました。
+`npm test` は `vitest run`、`npm run typecheck` は `next typegen` に続けて `tsc --noEmit` を実行します。これらにはDB接続やアプリ用の環境変数は不要です。
+
+2026-11-29のローカル検証はWindows・Node.js 24.14.1で実施し、`npm test` は53ファイル・1,326件が成功しました。`npm run typecheck` と `npm run build` も成功しました。SQLと画面の検証範囲は別に記録しています。 [SQLテスト](sql-tests.md#記録にある検証範囲) [ブラウザーでの確認](manual-verification.md#弥生csvの複合仕訳)
 
 ## 確認している範囲
 
@@ -24,7 +26,7 @@ npm run typecheck
 | 観点 | 確認の例 |
 | --- | --- |
 | 入力・操作の判定 | 日付・金額・科目のキー処理、借貸金額のコピー、一覧の並び順と表示範囲。 [キー入力のテスト](../../__tests__/ime-free-input.test.ts) |
-| CSV | 独自形式・弥生形式の解析、金額と税区分、保存用の値、エクスポート。 [独自形式のテスト](../../__tests__/csv-import.test.ts)・[弥生形式のテスト](../../__tests__/csv-import-yayoi.test.ts) |
+| CSV | 独自形式・弥生形式の解析、金額と税区分、保存用の値、エクスポート。複合仕訳は、1,000行を超える模擬の一覧取得と、ページをまたぐ明細のグループ化も確認する。 [独自形式のテスト](../../__tests__/csv-import.test.ts) [弥生形式のテスト](../../__tests__/csv-import-yayoi.test.ts) [複合仕訳の取得テスト](../../__tests__/csv-import-groups.test.ts) |
 | 会社と会計期 | 取得や書き込みの対象会社、帳票の所属会社エラー、確定済みの期の保存エラー。 [会社の書き込みガード](../../__tests__/company-write-guard.test.ts)・[年度確定のエラー](../../__tests__/period-close-write-errors.test.ts) |
 | 帳票とPDF | 法人・個人の損益計算書・貸借対照表の集計と、同梱フォントを使ったNode上のPDF生成。 [集計のテスト](../../__tests__/financial-statements-d.test.ts)・[PDF生成のテスト](../../__tests__/financial-pdf-render-d.test.ts) |
 
