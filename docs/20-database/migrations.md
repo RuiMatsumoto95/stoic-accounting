@@ -32,7 +32,7 @@ related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md,
 ### 弥生CSV複合仕訳のDB適用結果（2026-11-29）
 
 - SQL Editorの結果は、新規テスト35/35、`atomic_journal_save` 88/88、`enforce_journal_balance` 18/18、`auto_reference_number` 45項目、`company_support` 136項目、`period_close` 165項目で、いずれも `ALL PASSED`。
-- 適用後の中間表は42行（未処理2、処理済み40）。既存行の追加5列はすべてNULL。適用前の件数は記録がなく、件数の前後比較は未確認。
+- 適用後の中間表は42行（未処理2、処理済み40）。既存行の追加5列はすべてNULL。適用前の件数は記録がなく、前後比較はできない（検証不可のため対象外とした）。
 - 削除と本登録の同時実行テストと、`schema.sql` の正式な `pg_dump` への置き換えは未実施。架空CSVの画面確認は別途実施した。 [ブラウザーでの確認範囲](../60-testing/manual-verification.md#弥生csvの複合仕訳)
 
 ## 適用順の前提

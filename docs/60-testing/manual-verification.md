@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-11-29 @ f5c68a9 # 負数対応の手順は未コミットの作業ツリーで確認
-code: [app/journals/page.tsx, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
+verified: 2026-11-29 @ 48f33a6 # このコミットを基点に、未コミットの負数対応と登録導線を照合
+code: [app/journals/page.tsx, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
 
@@ -20,7 +20,7 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 
 結果には、対象コミット、OS・ブラウザー、日本語入力の状態、使った架空データの条件、操作と観察結果を残します。別のブラウザー・入力方式・競合条件は、実行した組み合わせが分かるように記録します。
 
-2026-11-15の利用者による確認では、Windows・Chrome・日本語入力有効の環境で、確定前チェック、確定・解除の順序、確定済みの期での仕訳変更の拒否、期首残高とCSVへの確定済み表示などを確認しています。Edge・Google日本語入力、複数タブでの同時編集、確定済みの期でのCSV本登録の拒否表示は未確認と記録されています。 [年度の確定と解除](../30-features/settings.md#年度の確定と解除)
+2026-11-15の利用者による確認では、Windows・Chrome・日本語入力有効の環境で、確定前チェック、確定・解除の順序、確定済みの期での仕訳変更の拒否、期首残高とCSVへの確定済み表示などを確認しています。当時は、Edge・Google日本語入力、複数タブでの同時編集、確定済みの期でのCSV本登録の拒否表示が未確認でした。これらは2026-11-29に利用者が確認し、問題はありませんでした（確認の環境と操作の詳細は未記録）。 [年度の確定と解除](../30-features/settings.md#年度の確定と解除)
 
 ## 弥生CSVの複合仕訳
 
@@ -31,7 +31,21 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 
 **2026-11-29の確認範囲**。ローカルの開発サーバーから試用環境のSupabaseに接続し、架空CSVで上記4種類のエラー表示を確認しました。単純仕訳1件と複合仕訳2件（中間表7行）の取込、複合仕訳のまとまり表示、日付の引き継ぎ、「仕訳ごと削除」、残り2件の本登録、仕訳日記帳での連番と貸借を確認しました。
 
-**未実施**。補助科目を持つ会社での画面確認、税区分の警告が出るケースの画面確認、1,000件を超えるデータでの画面確認、削除と本登録の同時実行テスト。1,000件を超える取得は模擬データを使った自動テストで確認しています。 [VitestとCI](vitest-and-ci.md#確認している範囲) [同時実行の手順](../../supabase/manual-migrations/20261129120000_import_staging_compound_concurrency.md)
+**登録導線の追加前に確認した挙動**。補助科目を持つ会社で、登録のない補助科目を含む弥生CSVを取り込むと、行番号と「補助科目が見つかりません」のエラーが表示された。当時のエラー行には「置換ルールを登録」が表示された。 [現在の登録導線](../30-features/csv-import.md#科目照合エラーの解消)
+
+**未実施**。税区分の警告が出るケースの画面確認、1,000件を超えるデータでの画面確認、削除と本登録の同時実行テスト。現行は1人利用の試用環境で、本登録RPCの明細数の検査もあるため、共同利用・認証の導入、公開デモ、取込まわりのRPCやロック順序の変更のいずれかの前に実施する。1,000件を超える取得は模擬データを使った自動テストで確認しています。 [VitestとCI](vitest-and-ci.md#確認している範囲) [同時実行の手順](../../supabase/manual-migrations/20261129120000_import_staging_compound_concurrency.md)
+
+## CSVの補助科目エラーからの登録
+
+1. Chromeで試用環境を開き、架空データ用の会社とその未確定の当期を選ぶ。共通ナビの「勘定科目」でマスタを開く。
+2. 同じ親科目に対して、存在しない補助科目名を2種類含む架空CSVを取り込む。別の親に補助科目を用意し、「既存の補助科目に変換」を開いても候補に出ないことを確認する。補助科目がまだない親では、ボタンが無効で理由が表示されることを確認する。
+3. 「補助科目を新規作成」を押し、元タブにエラーが残り、別タブで親科目・補助科目名・採番されたコードが表示されることを確認する。保存とキャンセルでURLのクエリが消えること、別会社の親科目IDや補助科目IDを指定すると理由が表示され、クエリが消えることを確認する。
+4. 片方の補助科目だけを新規作成して元タブで再アップロードする。残ったエラーの「既存の補助科目に変換」に、作成した補助科目が表示されることを確認し、置換ルールを登録する。再アップロード後に確認画面で補助科目名を確認する。
+5. 弥生形式の複数行の振替伝票で、補助科目を指定した明細を含む架空CSVを取り込む。確認画面で補助科目を確認し、本登録後に仕訳日記帳の明細にも同じ補助科目が表示されることを確認する。 [CSVインポート](../30-features/csv-import.md#科目照合エラーの解消)
+
+**2026-11-29の確認結果**。WindowsのCodex内蔵ブラウザーで、ローカルの本番ビルドから試用Supabaseに接続し、検証専用の会社と架空CSVを使用した。ナビからマスタへの遷移、2つのエラー行ボタン、候補がないときの無効表示と理由、別タブの初期値と自動採番、保存・キャンセル時のURLの更新を確認した。存在しないID、同じ会社の補助科目ID、別会社の親科目IDを親として指定すると、ダイアログを開かずに理由が表示され、URLのクエリが消えた。片方だけを作成すると再取込後にエラーが1件残り、更新された候補には同じ親の補助科目だけが表示された。置換ルールを登録すると弥生の複合仕訳1件・3明細を取り込め、本登録後の仕訳日記帳でも借方2明細に同じ補助科目が表示された。
+
+**未確認**。Google Chromeでの一連の操作。
 
 ## CSVの負数変換
 
@@ -43,7 +57,7 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 
 ### 画面確認結果
 
-利用者がSupabaseを使って確認した。確認日とアプリの実行形態は未記録。
+利用者がSupabaseを使い、2026-11-29にChromeで確認した（アプリの実行形態は未記録）。
 
 | 項目 | 結果 |
 | --- | --- |
@@ -53,7 +67,7 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 | 完了表示 | 確認済み。「負数を変換したCSV行 N行」が表示された。 |
 | 本登録後の仕訳日記帳 | 確認済み。借方・貸方・金額が期待どおりだった。 |
 | 仕訳摘要 | 確認済み。元CSVの行番号、借貸、負数が追記された。 |
-| 消費税集計表 | 未確認。振替先の税区分と欄の表示は未確認。 |
+| 消費税集計表 | 確認済み。負数を含む取込仕訳で、元の借方の負数（課税対応仕入）が貸方、元の貸方の負数（対象外）が借方に正の300,000として集計され、税区分は元のまま保たれた。同名の税区分の行は画面から区別できない。集計ロジックは別途検討。 |
 | 仕訳CSVの出力 | 確認済み。出力したCSVの摘要に追記が含まれていた。 |
 | 入力エラー | 確認済み。符号の混在、異なる負数、単独の `-`、`- 100` がエラーになった。 |
 
@@ -67,4 +81,4 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 
 **2026-11-29の確認範囲**。最下行の変更時に、試用環境の小規模データで貸借・損益の試算表を開き、科目別・補助科目の両タブで最下行のラベルと金額を照合しました。
 
-**未確認**。試用環境のSupabaseにある数百件規模の仕訳をブラウザーで表示する経路、負数の赤字表示、PDFを開いての目視。350仕訳の集計とPDFの生成自体は自動テストの対象です。 [帳票の自動テスト](vitest-and-ci.md#帳票取得残高試算表のテスト)
+**利用者による確認（2026-11-29、確認環境の詳細は未記録）**。試用環境のSupabaseにある数百件規模の仕訳をブラウザーで表示する経路、負数の赤字表示、PDFを開いての目視を確認し、問題はありませんでした。350仕訳の集計とPDFの生成自体は自動テストの対象です。 [帳票の自動テスト](vitest-and-ci.md#帳票取得残高試算表のテスト)
