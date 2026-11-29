@@ -11,7 +11,7 @@ import {
 } from '@/components/ui/table'
 
 type Props = {
-  rows: { label: string; debit: number; credit: number }[]
+  rows: { id: string; label: string; debit: number; credit: number }[]
   grandDebit: number
   grandCredit: number
   loading: boolean
@@ -34,8 +34,8 @@ export default function TaxSummaryTable({ rows, grandDebit, grandCredit, loading
         </TableRow>
       </TableHeader>
       <TableBody>
-        {rows.map(({ label, debit, credit }) => (
-          <TableRow key={label}>
+        {rows.map(({ id, label, debit, credit }) => (
+          <TableRow key={id}>
             <TableCell>{label}</TableCell>
             <TableCell className="text-right">{fmt(debit)}</TableCell>
             <TableCell className="text-right">{fmt(credit)}</TableCell>

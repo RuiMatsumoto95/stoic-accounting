@@ -79,8 +79,8 @@ export function TaxSummaryDocument({ report }: Props) {
           </View>
 
           {/* 明細行 */}
-          {rows.map(({ label, debit, credit }) => (
-            <View key={label} style={s.row}>
+          {rows.map(({ id, label, debit, credit }) => (
+            <View key={id} style={s.row}>
               <Text style={s.labelCell}>{label}</Text>
               <Text style={s.amountCell}>{fmt(debit)}</Text>
               <Text style={s.amountCell}>{fmt(credit)}</Text>

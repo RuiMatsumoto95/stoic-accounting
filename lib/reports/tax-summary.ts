@@ -7,7 +7,7 @@ export interface TaxSummaryReport {
   periodName: string
   startDate: string
   endDate: string
-  rows: { label: string; debit: number; credit: number }[]
+  rows: { id: string; label: string; debit: number; credit: number }[]
   grandDebit: number
   grandCredit: number
 }
@@ -74,7 +74,7 @@ export async function getTaxSummaryReport(
     const credit = rawData
       .filter((r) => r.tax_code === id && r.side === 'CREDIT')
       .reduce((s, r) => s + r.total_amount, 0)
-    return { label: name, debit, credit }
+    return { id, label: name, debit, credit }
   })
 
   const grandDebit = rows.reduce((s, r) => s + r.debit, 0)

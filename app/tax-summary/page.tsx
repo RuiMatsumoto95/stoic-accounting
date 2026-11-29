@@ -15,7 +15,7 @@ export default function TaxSummaryPage() {
   const { period } = useCurrentPeriod()
   const [startDate, setStartDate] = useState('2024-01-01')
   const [endDate, setEndDate] = useState('2024-12-31')
-  const [rows, setRows] = useState<{ label: string; debit: number; credit: number }[]>([])
+  const [rows, setRows] = useState<{ id: string; label: string; debit: number; credit: number }[]>([])
   const [grandDebit, setGrandDebit] = useState(0)
   const [grandCredit, setGrandCredit] = useState(0)
   const [loading, setLoading] = useState(true)
