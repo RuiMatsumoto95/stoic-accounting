@@ -8,11 +8,14 @@ export function normalizeAmountText(raw: string, fullWidth = false): string {
   return text.trim().replace(/,/g, '')
 }
 
-export function parseCsvAmount(raw: string): { ok: true; value: number } | { ok: false; message: string } {
+type AmountResult = { ok: true; value: number } | { ok: false; message: string }
+
+function parseAmount(raw: string, allowNegative: boolean): AmountResult {
   const normalized = normalizeAmountText(raw)
   if (normalized === '') return { ok: true, value: 0 }
 
-  if (!/^[0-9]{1,13}(\.[0-9]+)?$/.test(normalized)) {
+  if (!/^-?[0-9]{1,13}(\.[0-9]+)?$/.test(normalized)
+    || (normalized.startsWith('-') && (!allowNegative || !/^-[0-9]/.test(raw.trim())))) {
     return { ok: false, message: '金額の形式が正しくありません（半角数字のみ・13桁まで）' }
   }
 
@@ -21,5 +24,13 @@ export function parseCsvAmount(raw: string): { ok: true; value: number } | { ok:
     return { ok: false, message: '小数点以下は指定できません（整数円のみ）' }
   }
 
-  return { ok: true, value: Number(integer) }
+  return { ok: true, value: Number(integer) || 0 }
+}
+
+export function parseCsvAmount(raw: string): AmountResult {
+  return parseAmount(raw, false)
+}
+
+export function parseSignedCsvAmount(raw: string): AmountResult {
+  return parseAmount(raw, true)
 }

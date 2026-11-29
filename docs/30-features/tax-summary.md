@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-11-29 @ 7276fdd
-code: [app/tax-summary/page.tsx, app/api/pdf/tax-summary/route.ts, lib/reports/tax-summary.ts, lib/tax-codes.ts, components/tax-summary/TaxSummaryTable.tsx, lib/report-pagination.ts]
-related: [README.md, journals.md, settings.md, ../20-database/tables.md, ../10-architecture/pdf.md]
+verified: 2026-11-29 @ f5c68a9 # CSVの負数変換は未コミットの作業ツリーで照合
+code: [app/tax-summary/page.tsx, app/api/pdf/tax-summary/route.ts, lib/reports/tax-summary.ts, lib/tax-codes.ts, components/tax-summary/TaxSummaryTable.tsx, lib/report-pagination.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, supabase/schema.sql]
+related: [README.md, journals.md, settings.md, csv-import.md, ../20-database/tables.md, ../10-architecture/pdf.md, ../60-testing/manual-verification.md]
 ---
 
 # 消費税集計表
@@ -16,6 +16,8 @@ related: [README.md, journals.md, settings.md, ../20-database/tables.md, ../10-a
 - 税区分の照合は明細の `tax_code` とマスタのIDで行う。税区分なし・マスタにないIDは表示行や表示合計に含まれない。表の金額は仕訳明細の金額の合計で、税率からの税額計算は行わない。
 
 指定日付範囲の仕訳と、その仕訳の明細を全ページ取得する。 [帳票データの取得](../10-architecture/pdf.md#帳票データの取得)
+
+**CSVの負数変換に関する注意**。取り込んだ負数は、元と同じ税区分で反対側の欄に正の金額として集計される。たとえば、元CSVで貸方にある課税売上の負数は、課税売上の借方欄に載る。借方と貸方は別々に集計する。負数変換後の集計表の画面表示は未確認。 [CSVの負数変換](csv-import.md#負数変換の記録と集計への影響) [画面確認の範囲](../60-testing/manual-verification.md#画面確認結果)
 
 ## 印刷・PDF
 

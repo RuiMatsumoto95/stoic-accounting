@@ -124,6 +124,57 @@ describe('parseYayoiCsvFile: 複合仕訳', () => {
     return yayoiRow({ flag: '2101', debitAmount: '36', credit: '', creditAmount: '0', ...overrides })
   }
 
+  it('元の貸方の負数も借方に移し、同じ行から借方を2明細作る', async () => {
+    const { rows, errors, warnings } = await parseYayoiCsvFile([
+      opening({ debit: '現金', debitAmount: '100', credit: '売上高', creditTax: '課税売上', creditAmount: '-100' }),
+      ending({ debitAmount: '0', credit: '普通預金', creditSub: 'A銀行', creditAmount: '200', description: '採用する摘要' }),
+    ], 1, 'fixture-company', () => 'group-a', [5, 8])
+
+    expect(errors).toEqual([])
+    expect(warnings).toEqual([{
+      kind: 'negative-amount', row: 5, column: '貸方金額', message: '貸方の負数を借方へ振り替えました（元: 貸方 -100）',
+    }])
+    expect(rows).toMatchObject([
+      { group_seq: 1, raw_debit_amount: 100, raw_credit_amount: 0, predicted_account_id: ID.cash, raw_description: '', parse_warnings: [] },
+      {
+        group_seq: 2, raw_debit_amount: 100, raw_credit_amount: 0, predicted_account_id: ID.sales,
+        debit_tax_code_id: 'PROP_SALES_10', raw_description: '', parse_warnings: [warnings[0].message],
+      },
+      {
+        group_seq: 3, raw_debit_amount: 0, raw_credit_amount: 200, counter_account_id: ID.bank,
+        credit_sub_account_id: ID.bankA, raw_description: '採用する摘要 [負数変換 CSV 5行目:貸方-100]',
+      },
+    ])
+    expect(rows.map(row => [row.source_row, row.entry_group_id, row.group_line_count])).toEqual([
+      [5, 'group-a', 3], [5, 'group-a', 3], [8, 'group-a', 3],
+    ])
+  })
+
+  it('摘要がすべて空なら先頭の明細に負数の元の側と金額をまとめる', async () => {
+    const { rows, errors, warnings } = await parseYayoiCsvFile([
+      opening({ debit: '普通預金', debitSub: 'A銀行', debitAmount: '-40', creditAmount: '-40' }),
+      ending({ flag: '2100', debitAmount: '20', credit: '現金', creditAmount: '-0.0' }),
+      ending({ debitAmount: '-20' }),
+    ])
+    expect(errors).toEqual([])
+    expect(rows.map(row => row.raw_description)).toEqual([
+      '[負数変換 CSV 1行目:借方-40 / 1行目:貸方-40 / 3行目:借方-20]', '', '', '',
+    ])
+    expect(rows[0]).toMatchObject({ raw_credit_amount: 40, credit_sub_account_id: ID.bankA })
+    expect(warnings.map(warning => warning.row)).toEqual([1, 3])
+  })
+
+  it('変換後の伝票が貸借不一致なら正の合計を示して拒否する', async () => {
+    const { rows, errors } = await parseYayoiCsvFile([
+      opening({ debit: '現金', debitAmount: '100', creditAmount: '-100' }),
+      ending({ debitAmount: '0', credit: '普通預金', creditAmount: '199' }),
+    ])
+    expect(rows).toEqual([])
+    expect(errors).toMatchObject([{
+      row: 1, column: '借方金額・貸方金額', message: '複合仕訳の借方合計 200 と貸方合計 199 が一致しません',
+    }])
+  })
+
   it('見本の構造を架空データで再現し、31中間行に単純11件と複合4件を保持する', async () => {
     const singleRows = (length: number) => Array.from({ length }, () => yayoiRow({ debitAmount: '29', creditAmount: '29' }))
     const voucher = (lines: number) => [
@@ -335,7 +386,7 @@ describe('parseYayoiCsvFile: エラー', () => {
     expect(errors[0]).toMatchObject({ row: 1, column, message })
   })
 
-  it('金額は parseCsvAmount の判定とメッセージをそのまま返す', async () => {
+  it('金額は parseSignedCsvAmount の判定とメッセージをそのまま返す', async () => {
     const { errors } = await parseYayoiCsvFile([yayoiRow({ debitAmount: '0x10', creditAmount: '100.004' })])
     expect(errors).toEqual([
       {
@@ -360,7 +411,7 @@ describe('parseYayoiCsvFile: エラー', () => {
         row: 1,
         column: '借方金額',
         value: '0',
-        message: '借方金額・貸方金額のどちらかに0より大きい値が必要です',
+        message: '借方金額・貸方金額のどちらかに0以外の値が必要です',
       },
     ])
   })
@@ -379,6 +430,28 @@ describe('parseYayoiCsvFile: エラー', () => {
 })
 
 describe('parseYayoiCsvFile: 識別フラグの扱い', () => {
+  it.each(['2000', '2111'])('%s の単純仕訳は税区分と補助科目ごと振り替え、両側の金額をそろえる', async flag => {
+    const { rows, errors, warnings } = await parseYayoiCsvFile([yayoiRow({
+      flag, debit: '普通預金', debitSub: 'A銀行', debitAmount: '', credit: '売上高', creditTax: '課税売上外10%', creditAmount: '-100',
+    })])
+    expect(errors).toEqual([])
+    expect(warnings).toMatchObject([{ row: 1, column: '貸方税区分' }, { row: 1, column: '貸方金額', kind: 'negative-amount' }])
+    expect(rows).toMatchObject([{
+      entry_group_id: null, predicted_account_id: ID.sales, debit_tax_code_id: 'PROP_SALES_10',
+      counter_account_id: ID.bank, credit_sub_account_id: ID.bankA,
+      raw_debit_amount: 100, raw_credit_amount: 100, raw_description: '[負数変換 CSV 1行目:貸方-100]',
+      parse_warnings: [expect.stringContaining('外税'), warnings[1].message],
+    }])
+  })
+
+  it('振替対象の補助科目が不明なら元CSVの列を指す', async () => {
+    const { rows, errors } = await parseYayoiCsvFile([yayoiRow({
+      credit: '普通預金', creditSub: '不明な補助', debitAmount: '0', creditAmount: '-100',
+    })])
+    expect(rows).toEqual([])
+    expect(errors).toMatchObject([{ row: 1, column: '貸方補助科目', value: '不明な補助' }])
+  })
+
   it('2111（1行の伝票データ）は、2000 と同じ列構成で取り込む', async () => {
     const { rows, errors, warnings } = await parseYayoiCsvFile([
       yayoiRow({ flag: '2111', debit: '消耗品費', credit: '現金', debitAmount: '33', creditAmount: '33', description: '伝票テスト' }),

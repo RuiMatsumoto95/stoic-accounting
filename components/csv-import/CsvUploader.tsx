@@ -12,8 +12,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog'
 import type { CsvImportError, CsvImportWarning } from '@/lib/csv-import'
-import { countStagingEntries } from '@/lib/csv-import-groups'
-import { decodeCsvText, parseCsvRecords, prepareCsvRows, stageCsvRows, type CsvFormat } from '@/lib/csv-upload'
+import { decodeCsvText, formatCsvImportSuccess, parseCsvRecords, prepareCsvRows, stageCsvRows, type CsvFormat } from '@/lib/csv-upload'
 import { supabase } from '@/lib/supabase'
 import { useCompany } from '@/contexts/CompanyContext'
 import { createMappingRule } from '@/lib/mapping-rules'
@@ -137,7 +136,7 @@ export default function CsvUploader({ onUploaded, onUploadingChange }: Props) {
       }
 
       setWarnings(parseWarnings)
-      setSuccessMessage(`${countStagingEntries(rows)}件の仕訳（${rows.length}行）を取り込みました`)
+      setSuccessMessage(formatCsvImportSuccess(rows, parseWarnings))
       onUploaded()
     } catch (e) {
       console.error(e)

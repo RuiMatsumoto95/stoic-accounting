@@ -1,7 +1,8 @@
 import { getRegisteredCompanyId } from './company-guard'
 import { ERROR_CODES, ValidationError } from './errors'
 import { getTaxMethod } from '@/lib/tax-codes'
-import { parseCsvAmount } from '@/lib/csv-amount'
+import { parseSignedCsvAmount } from '@/lib/csv-amount'
+import { appendNegativeAmountDescription, describeNegativeAmountWarning, getOriginalNegativeAmounts, getSingleReversalAmount } from '@/lib/csv-import-negative'
 import { resolveYayoiTaxCode } from '@/lib/yayoi-tax'
 import {
   fetchImportData,
@@ -68,7 +69,7 @@ export async function parseYayoiCsvFile(
 
   function parseAmount({ cols, row }: CsvRow, side: keyof typeof SIDE_COLUMNS) {
     const raw = cols[SIDE_COLUMNS[side].amount] ?? ''
-    const result = parseCsvAmount(raw)
+    const result = parseSignedCsvAmount(raw)
     if (result.ok) return result.value
     errors.push({ row, column: side + '金額', value: raw, message: result.message })
     return 0
@@ -119,16 +120,34 @@ export async function parseYayoiCsvFile(
     const debitAmount = parseAmount(input, '借方')
     const creditAmount = parseAmount(input, '貸方')
     if (errors.length === initialErrors && debitAmount === 0 && creditAmount === 0) {
-      errors.push({ row, column: '借方金額', value: '0', message: '借方金額・貸方金額のどちらかに0より大きい値が必要です' })
+      errors.push({ row, column: '借方金額', value: '0', message: '借方金額・貸方金額のどちらかに0以外の値が必要です' })
     }
 
-    const debit = !compound || debitAmount > 0 ? resolveSide(input, '借方', debitAmount) : EMPTY_SIDE
-    const credit = !compound || creditAmount > 0 ? resolveSide(input, '貸方', creditAmount) : EMPTY_SIDE
-    const lineCount = Number(debitAmount > 0) + Number(creditAmount > 0)
-    if (errors.length !== initialErrors || date === null) return { lines: [], lineCount }
+    let reversalAmount: number | null = null
+    if (!compound && errors.length === initialErrors) {
+      const reversal = getSingleReversalAmount(debitAmount, creditAmount)
+      if (reversal.ok) {
+        reversalAmount = reversal.amount
+      } else {
+        errors.push({
+          row, column: '借方金額・貸方金額',
+          value: `${cols[SIDE_COLUMNS.借方.amount]} / ${cols[SIDE_COLUMNS.貸方.amount]}`,
+          message: reversal.message,
+        })
+      }
+    }
 
-    const rawDescription = cols[16] ?? ''
-    const toStagingRow = (debitSide: Side, creditSide: Side): ParsedStagingRow => ({
+    const debit = !compound || debitAmount !== 0 ? resolveSide(input, '借方', Math.abs(debitAmount)) : EMPTY_SIDE
+    const credit = !compound || creditAmount !== 0 ? resolveSide(input, '貸方', Math.abs(creditAmount)) : EMPTY_SIDE
+    const lineCount = Number(debitAmount !== 0) + Number(creditAmount !== 0)
+    if (errors.length !== initialErrors || date === null) return { lines: [], lineCount, negativeAmounts: [] }
+
+    const negativeAmounts = getOriginalNegativeAmounts(row, debitAmount, creditAmount)
+    const warning = negativeAmounts.length > 0 ? describeNegativeAmountWarning(row, negativeAmounts, compound) : null
+    if (warning) warnings.push(warning)
+
+    const rawDescription = (cols[16] ?? '').trim()
+    const toStagingRow = (debitSide: Side, creditSide: Side, reversed = false): ParsedStagingRow => ({
       entry_group_id: null,
       group_seq: null,
       group_line_count: null,
@@ -142,22 +161,31 @@ export async function parseYayoiCsvFile(
       raw_credit_sub_account: creditSide.rawSubAccount,
       raw_credit_tax_code: creditSide.rawTax,
       raw_credit_amount: creditSide.amount,
-      raw_description: rawDescription.trim(),
+      raw_description: rawDescription,
       predicted_account_id: debitSide.accountId,
       debit_sub_account_id: debitSide.subAccountId,
       debit_tax_code_id: debitSide.taxId,
       counter_account_id: creditSide.accountId,
       credit_sub_account_id: creditSide.subAccountId,
       credit_tax_code_id: creditSide.taxId,
-      parse_warnings: [...debitSide.warnings, ...creditSide.warnings],
+      parse_warnings: [...debitSide.warnings, ...creditSide.warnings, ...(reversed && warning ? [warning.message] : [])],
       is_processed: false,
     })
 
-    if (!compound) return { lines: [toStagingRow(debit, credit)], lineCount }
+    if (!compound) {
+      const line = reversalAmount === null
+        ? toStagingRow(debit, credit)
+        : toStagingRow({ ...credit, amount: reversalAmount }, { ...debit, amount: reversalAmount }, true)
+      line.raw_description = appendNegativeAmountDescription(rawDescription, negativeAmounts)
+      return { lines: [line], lineCount, negativeAmounts }
+    }
     const lines: ParsedStagingRow[] = []
+    // 振替先にかかわらず、同じ元CSV行では元の借方、元の貸方の順に明細を作る。
     if (debitAmount > 0) lines.push(toStagingRow(debit, EMPTY_SIDE))
+    if (debitAmount < 0) lines.push(toStagingRow(EMPTY_SIDE, debit, true))
     if (creditAmount > 0) lines.push(toStagingRow(EMPTY_SIDE, credit))
-    return { lines, lineCount }
+    if (creditAmount < 0) lines.push(toStagingRow(credit, EMPTY_SIDE, true))
+    return { lines, lineCount, negativeAmounts }
   }
 
   function appendCompound(parts: CsvRow[]) {
@@ -181,6 +209,13 @@ export async function parseYayoiCsvFile(
         message: `複合仕訳の借方合計 ${debit} と貸方合計 ${credit} が一致しません`,
       })
       return
+    }
+
+    const negativeAmounts = parsed.flatMap(part => part.negativeAmounts)
+    if (negativeAmounts.length > 0) {
+      // 先に採用行を決め、空の行への追記で元の摘要が押しのけられないようにする。
+      const descriptionLine = lines.find(line => line.raw_description !== '') ?? lines[0]
+      descriptionLine.raw_description = appendNegativeAmountDescription(descriptionLine.raw_description, negativeAmounts)
     }
 
     const groupId = createGroupId()

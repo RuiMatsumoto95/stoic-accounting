@@ -1,7 +1,8 @@
 import { assertActiveCompany, getRegisteredCompanyId } from './company-guard'
 import { supabase } from '@/lib/supabase'
 import { normalizeText } from '@/lib/account-search'
-import { parseCsvAmount } from '@/lib/csv-amount'
+import { parseSignedCsvAmount } from '@/lib/csv-amount'
+import { appendNegativeAmountDescription, describeNegativeAmountWarning, getOriginalNegativeAmounts, getSingleReversalAmount } from '@/lib/csv-import-negative'
 import { readAllPages } from '@/lib/report-pagination'
 
 // --- Public Types ---
@@ -41,6 +42,7 @@ export type CsvImportError = {
 }
 
 export type CsvImportWarning = {
+  kind?: 'negative-amount'
   row: number
   column?: string
   value?: string
@@ -200,7 +202,7 @@ export async function parseCsvFile(
   const warnings: CsvImportWarning[] = []
 
   for (let i = 0; i < data.length; i++) {
-    const rowNum = i + 2 // row 1 is header
+    const rowNum = sourceRows?.[i] ?? i + 2 // row 1 is header
     const cols = data[i]
     let hasError = false
 
@@ -219,8 +221,8 @@ export async function parseCsvFile(
     const rawCreditTaxCode = cleanInput(cols[7] ?? '')
     const rawDescription = cleanInput(cols[9] ?? '')
 
-    const debitResult = parseCsvAmount(cols[4] ?? '')
-    const creditResult = parseCsvAmount(cols[8] ?? '')
+    const debitResult = parseSignedCsvAmount(cols[4] ?? '')
+    const creditResult = parseSignedCsvAmount(cols[8] ?? '')
     let debitAmount = 0
     let creditAmount = 0
 
@@ -241,9 +243,25 @@ export async function parseCsvFile(
         row: rowNum,
         column: '借方金額',
         value: '0',
-        message: '借方金額・貸方金額のどちらかに0より大きい値が必要です',
+        message: '借方金額・貸方金額のどちらかに0以外の値が必要です',
       })
       hasError = true
+    }
+
+    let reversalAmount: number | null = null
+    if (debitResult.ok && creditResult.ok) {
+      const reversal = getSingleReversalAmount(debitAmount, creditAmount)
+      if (reversal.ok) {
+        reversalAmount = reversal.amount
+      } else {
+        errors.push({
+          row: rowNum,
+          column: '借方金額・貸方金額',
+          value: `${cols[4]} / ${cols[8]}`,
+          message: reversal.message,
+        })
+        hasError = true
+      }
     }
 
     // 借方科目
@@ -323,28 +341,43 @@ export async function parseCsvFile(
     }
 
     if (!hasError) {
+      const sourceDebit = {
+        account: rawDebitAccount, subAccount: rawDebitSubAccount, taxCode: rawDebitTaxCode,
+        accountId: debitAccountId, subAccountId: debitSubAccountId, taxCodeId: debitTaxCodeId,
+      }
+      const sourceCredit = {
+        account: rawCreditAccount, subAccount: rawCreditSubAccount, taxCode: rawCreditTaxCode,
+        accountId: creditAccountId, subAccountId: creditSubAccountId, taxCodeId: creditTaxCodeId,
+      }
+      const isReversed = reversalAmount !== null
+      const debit = isReversed ? sourceCredit : sourceDebit
+      const credit = isReversed ? sourceDebit : sourceCredit
+      const negativeAmounts = getOriginalNegativeAmounts(rowNum, debitAmount, creditAmount)
+      const warning = isReversed ? describeNegativeAmountWarning(rowNum, negativeAmounts, false) : null
+      if (warning) warnings.push(warning)
+
       rows.push({
         entry_group_id: null,
         group_seq: null,
         group_line_count: null,
-        source_row: sourceRows?.[i] ?? rowNum,
+        source_row: rowNum,
         raw_date: normalizedDate!,
-        raw_debit_account: rawDebitAccount,
-        raw_debit_sub_account: rawDebitSubAccount,
-        raw_debit_tax_code: rawDebitTaxCode,
-        raw_debit_amount: debitAmount,
-        raw_credit_account: rawCreditAccount,
-        raw_credit_sub_account: rawCreditSubAccount,
-        raw_credit_tax_code: rawCreditTaxCode,
-        raw_credit_amount: creditAmount,
-        raw_description: rawDescription,
-        predicted_account_id: debitAccountId,
-        debit_sub_account_id: debitSubAccountId,
-        debit_tax_code_id: debitTaxCodeId,
-        counter_account_id: creditAccountId,
-        credit_sub_account_id: creditSubAccountId,
-        credit_tax_code_id: creditTaxCodeId,
-        parse_warnings: [],
+        raw_debit_account: debit.account,
+        raw_debit_sub_account: debit.subAccount,
+        raw_debit_tax_code: debit.taxCode,
+        raw_debit_amount: reversalAmount ?? debitAmount,
+        raw_credit_account: credit.account,
+        raw_credit_sub_account: credit.subAccount,
+        raw_credit_tax_code: credit.taxCode,
+        raw_credit_amount: reversalAmount ?? creditAmount,
+        raw_description: appendNegativeAmountDescription(rawDescription, negativeAmounts),
+        predicted_account_id: debit.accountId,
+        debit_sub_account_id: debit.subAccountId,
+        debit_tax_code_id: debit.taxCodeId,
+        counter_account_id: credit.accountId,
+        credit_sub_account_id: credit.subAccountId,
+        credit_tax_code_id: credit.taxCodeId,
+        parse_warnings: warning ? [warning.message] : [],
         is_processed: false,
       })
     }

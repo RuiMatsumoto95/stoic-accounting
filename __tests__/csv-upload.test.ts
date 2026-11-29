@@ -5,10 +5,10 @@ vi.mock('@/lib/supabase', async () => {
   return { supabase: fakeSupabase }
 })
 
-import { decodeCsvText, parseCsvRecords, prepareCsvRows, stageCsvRows } from '@/lib/csv-upload'
+import { decodeCsvText, formatCsvImportSuccess, parseCsvRecords, prepareCsvRows, stageCsvRows } from '@/lib/csv-upload'
 import { countStagingEntries } from '@/lib/csv-import-groups'
 import { registerActiveCompany } from '@/lib/company-guard'
-import { fakeDb, ID, resetFakeDb, yayoiRow } from '@/__tests__/helpers/fake-supabase'
+import { customRow, fakeDb, ID, resetFakeDb, yayoiRow } from '@/__tests__/helpers/fake-supabase'
 
 // 弥生の出力 CSV を模した架空データ（Shift-JIS・CRLF・見出し行なし・25列・和暦）。
 // 単純仕訳 2 件と、複合仕訳（2110・2101）1 組。バイト列で持つのは、ソースを UTF-8 のまま Shift-JIS の入力を再現するため
@@ -184,6 +184,69 @@ describe('弥生の出力 CSV（Shift-JIS・見出し行なし・和暦）を取
     const result = await stageCsvRows('yayoi', [yayoiRow({}), yayoiRow({ flag: '2110' })], 'fixture-company')
     expect(result.rows).toHaveLength(1)
     expect(result.errors).toMatchObject([{ row: 2, message: expect.stringContaining('2101で閉じていません') }])
+    expect(fakeDb.tables.import_staging).toBeUndefined()
+  })
+})
+
+describe('負数CSVのアップロード', () => {
+  beforeEach(() => {
+    resetFakeDb()
+    registerActiveCompany('fixture-company')
+  })
+  afterEach(() => registerActiveCompany(null))
+
+  it('元ファイルの行番号で警告・摘要を作り、明細分割や税区分の警告を完了件数に含めない', async () => {
+    const csv = [
+      yayoiRow({ debitTax: '未知の区分', description: '"先頭の摘要\r\n続き"' }).join(','),
+      '',
+      yayoiRow({ flag: '2110', debitAmount: '100', credit: '売上高', creditTax: '課税売上外10%', creditAmount: '-100' }).join(','),
+      yayoiRow({ flag: '2101', debitAmount: '0', creditAmount: '200', description: '採用する摘要' }).join(','),
+    ].join('\r\n')
+    const parsed = parseCsvRecords(csv)
+    const { rows, errors, warnings } = await stageCsvRows('yayoi', parsed.rows, 'fixture-company', parsed.sourceRows)
+
+    expect(errors).toEqual([])
+    expect(warnings).toMatchObject([
+      { row: 1, column: '借方税区分' },
+      { row: 4, column: '貸方税区分' },
+      { row: 4, column: '貸方金額', kind: 'negative-amount' },
+    ])
+    expect(fakeDb.tables.import_staging.map(row => row.source_row)).toEqual([1, 4, 4, 5])
+    expect(fakeDb.tables.import_staging[3].raw_description).toBe('採用する摘要 [負数変換 CSV 4行目:貸方-100]')
+    const duplicateWarning = warnings[2]
+    expect(formatCsvImportSuccess(rows, [...warnings, duplicateWarning]))
+      .toBe('2件の仕訳（4行）を取り込みました（負数を変換したCSV行 1行）')
+    expect(formatCsvImportSuccess(rows, warnings.slice(0, 2))).toBe('2件の仕訳（4行）を取り込みました')
+  })
+
+  it('独自形式も見出し・空行・セル内改行を含めた元の行番号を使う', async () => {
+    const csv = [
+      '日付,借方科目,借方補助,借方税区分,借方金額,貸方科目,貸方補助,貸方税区分,貸方金額,摘要',
+      customRow({ description: '"1行目\n2行目"' }).join(','),
+      '',
+      customRow({ debitAmount: '-100', creditAmount: '', description: '' }).join(','),
+    ].join('\n')
+    const parsed = parseCsvRecords(csv)
+    const prepared = prepareCsvRows('custom', parsed.rows)
+    if (!prepared.ok) throw new Error(prepared.message)
+    const result = await stageCsvRows('custom', prepared.rows, 'fixture-company', parsed.sourceRows.slice(1))
+
+    expect(result.errors).toEqual([])
+    expect(result.warnings).toMatchObject([{ row: 5, column: '借方金額', kind: 'negative-amount' }])
+    expect(fakeDb.tables.import_staging.map(row => row.source_row)).toEqual([2, 5])
+    expect(fakeDb.tables.import_staging[1].raw_description).toBe('[負数変換 CSV 5行目:借方-100]')
+  })
+
+  it.each([
+    { format: 'custom' as const, makeRow: customRow },
+    { format: 'yayoi' as const, makeRow: yayoiRow },
+  ])('$format は符号の混在行があれば正常な変換行も中間表に追加しない', async ({ format, makeRow }) => {
+    const result = await stageCsvRows(format, [
+      makeRow({ debitAmount: '-100', creditAmount: '-100' }),
+      makeRow({ debitAmount: '100', creditAmount: '-100' }),
+    ], 'fixture-company')
+    expect(result.rows).toHaveLength(1)
+    expect(result.errors[0]?.message).toContain('正数と負数が混在')
     expect(fakeDb.tables.import_staging).toBeUndefined()
   })
 })

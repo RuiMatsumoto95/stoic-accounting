@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-11-29 @ 7276fdd
-code: [package.json, package-lock.json, vitest.config.mts, .github/workflows/test.yml, __tests__, lib/report-pagination.ts, lib/reports/trial-balance.ts, components/pdf/documents/TrialBalanceDocument.tsx]
+verified: 2026-11-29 @ f5c68a9 # 負数変換のテストを含む未コミットの作業ツリーで測定
+code: [package.json, package-lock.json, vitest.config.mts, .github/workflows/test.yml, __tests__, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-upload.ts, lib/report-pagination.ts, lib/reports/trial-balance.ts, components/pdf/documents/TrialBalanceDocument.tsx]
 related: [README.md, sql-tests.md, manual-verification.md, ../10-architecture/pdf.md]
 ---
 
@@ -17,7 +17,9 @@ npm run typecheck
 
 `npm test` は `vitest run`、`npm run typecheck` は `next typegen` に続けて `tsc --noEmit` を実行します。これらにはDB接続やアプリ用の環境変数は不要です。
 
-2026-11-29に `7276fdd` の `npm test` をWindows・Node.js 24.14.1で実行し、55ファイル・1,344件が成功しました。弥生CSVの複合仕訳対応時は、同じ環境で53ファイル・1,326件の `npm test` と `npm run typecheck`、`npm run build` が成功しました。SQLと画面の検証範囲は別に記録しています。 [SQLテスト](sql-tests.md#記録にある検証範囲) [ブラウザーでの確認](manual-verification.md)
+2026-11-29に負数変換の実装を含む作業ツリー（基点 `f5c68a9`）で `npm test` を実行し、55ファイル・1,383件が成功しました。環境はWindows・Node.js 24.14.1です。
+
+同じ環境で、帳票対応時の `7276fdd` では55ファイル・1,344件、弥生CSVの複合仕訳対応時は53ファイル・1,326件の `npm test` が成功しました。複合仕訳対応時は `npm run typecheck` と `npm run build` も成功しています。SQLと画面の検証範囲は別に記録しています。 [SQLテスト](sql-tests.md#記録にある検証範囲) [ブラウザーでの確認](manual-verification.md)
 
 ## 確認している範囲
 
@@ -27,6 +29,7 @@ npm run typecheck
 | --- | --- |
 | 入力・操作の判定 | 日付・金額・科目のキー処理、借貸金額のコピー、一覧の並び順と表示範囲。 [キー入力のテスト](../../__tests__/ime-free-input.test.ts) |
 | CSV | 独自形式・弥生形式の解析、金額と税区分、保存用の値、エクスポート。複合仕訳は、1,000行を超える模擬の一覧取得と、ページをまたぐ明細のグループ化も確認する。 [独自形式のテスト](../../__tests__/csv-import.test.ts) [弥生形式のテスト](../../__tests__/csv-import-yayoi.test.ts) [複合仕訳の取得テスト](../../__tests__/csv-import-groups.test.ts) |
+| CSVの負数変換 | 半角マイナスの書式、両形式の借貸振替と税区分、弥生の複合仕訳の貸借一致、元CSVの行番号、摘要の追記先、変換行数の重複排除、入力エラー時のファイル全体の挿入抑止を確認する。 [金額のテスト](../../__tests__/csv-amount.test.ts) [独自形式のテスト](../../__tests__/csv-import.test.ts) [弥生形式のテスト](../../__tests__/csv-import-yayoi.test.ts) [取込経路のテスト](../../__tests__/csv-upload.test.ts) |
 | 会社と会計期 | 取得や書き込みの対象会社、帳票の所属会社エラー、確定済みの期の保存エラー。 [会社の書き込みガード](../../__tests__/company-write-guard.test.ts)・[年度確定のエラー](../../__tests__/period-close-write-errors.test.ts) |
 | 帳票とPDF | 法人・個人の損益計算書・貸借対照表の集計と、同梱フォントを使ったNode上のPDF生成。 [集計のテスト](../../__tests__/financial-statements-d.test.ts)・[PDF生成のテスト](../../__tests__/financial-pdf-render-d.test.ts) |
 

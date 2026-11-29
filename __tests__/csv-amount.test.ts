@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { parseCsvAmount } from '@/lib/csv-amount'
+import { parseCsvAmount, parseSignedCsvAmount } from '@/lib/csv-amount'
 
 const FORMAT_ERROR = '金額の形式が正しくありません（半角数字のみ・13桁まで）'
 const DECIMAL_ERROR = '小数点以下は指定できません（整数円のみ）'
@@ -60,5 +60,29 @@ describe('parseCsvAmount: カンマの扱い（現行仕様の固定）', () => 
   it('位置に関係なくすべて除去する', () => {
     expect(parseCsvAmount('1,2,3')).toEqual(ok(123))
     expect(parseCsvAmount('12,34')).toEqual(ok(1234))
+  })
+})
+
+describe('parseSignedCsvAmount', () => {
+  it.each([
+    ['', 0],
+    ['-100', -100],
+    ['-1,000', -1000],
+    ['  -100  ', -100],
+    ['-0', 0],
+    ['-0.0', 0],
+    ['-9999999999999.00', -9999999999999],
+    [',1,000.0,0,', 1000],
+  ])('整数円 %j を %s として読む', (input, value) => {
+    expect(parseSignedCsvAmount(input)).toEqual(ok(value))
+  })
+
+  it.each(['-', '- 100', '--1', '△100', '▲100', '(100)', '－100', '-10000000000000', '-,100', ',-100'])(
+    '不正な書式 %j を拒否する',
+    input => expect(parseSignedCsvAmount(input)).toEqual(ng(FORMAT_ERROR)),
+  )
+
+  it('負数でも小数部に0以外があれば拒否する', () => {
+    expect(parseSignedCsvAmount('-1.5')).toEqual(ng(DECIMAL_ERROR))
   })
 })

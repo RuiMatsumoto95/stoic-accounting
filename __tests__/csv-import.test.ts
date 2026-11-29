@@ -89,6 +89,59 @@ describe('parseCsvFile（独自形式）: 正常系', () => {
   })
 })
 
+describe('parseCsvFile（独自形式）: 負数', () => {
+  it.each([
+    ['-100', '-100', '訂正', '訂正 [負数変換 CSV 5行目:借方-100 / 5行目:貸方-100]'],
+    ['-100', '0', '', '[負数変換 CSV 5行目:借方-100]'],
+    ['0', '-100', '', '[負数変換 CSV 5行目:貸方-100]'],
+    ['-100', '', '', '[負数変換 CSV 5行目:借方-100]'],
+    ['', '-100', '', '[負数変換 CSV 5行目:貸方-100]'],
+  ])('借方%s・貸方%sを両側100の仕訳に変換する', async (debitAmount, creditAmount, description, expectedDescription) => {
+    const result = await parseCsvFile([customRow({
+      debit: '普通預金', debitSub: 'A銀行', debitTax: '対象外', debitAmount,
+      credit: '消耗品費', creditTax: '課税仕入10%', creditAmount, description,
+    })], 'fixture-company', [5])
+
+    expect(result.errors).toEqual([])
+    expect(result.warnings).toMatchObject([{ kind: 'negative-amount', row: 5 }])
+    expect(result.rows).toMatchObject([{
+      source_row: 5,
+      raw_debit_account: '消耗品費', raw_debit_sub_account: '', raw_debit_tax_code: '課税仕入10%',
+      predicted_account_id: ID.supplies, debit_sub_account_id: null, debit_tax_code_id: 'PROP_PURCHASE_10', raw_debit_amount: 100,
+      raw_credit_account: '普通預金', raw_credit_sub_account: 'A銀行', raw_credit_tax_code: '対象外',
+      counter_account_id: ID.bank, credit_sub_account_id: ID.bankA, credit_tax_code_id: 'OUT_OF_SCOPE', raw_credit_amount: 100,
+      raw_description: expectedDescription,
+      parse_warnings: [result.warnings[0].message],
+    }])
+  })
+
+  it.each([
+    ['-100', '-200', '金額が異なります'],
+    ['-100', '100', '正数と負数が混在'],
+    ['100', '-100', '正数と負数が混在'],
+  ])('借方%s・貸方%sを拒否する', async (debitAmount, creditAmount, message) => {
+    const { rows, errors, warnings } = await parseCsvFile([customRow({ debitAmount, creditAmount })])
+    expect(rows).toEqual([])
+    expect(warnings).toEqual([])
+    expect(errors).toMatchObject([{ row: 2, column: '借方金額・貸方金額', message: expect.stringContaining(message) }])
+  })
+
+  it('負数行で照合に失敗したら元CSVの列を指し、0側の科目も必須とする', async () => {
+    const { rows, errors } = await parseCsvFile([
+      customRow({ debit: '不明', debitAmount: '-100', credit: '', creditAmount: '0' }),
+    ], 'fixture-company', [8])
+    expect(rows).toEqual([])
+    expect(errors).toMatchObject([{ row: 8, column: '借方科目', value: '不明' }, { row: 8, column: '貸方科目', value: '' }])
+  })
+
+  it('-0を警告や摘要の追記なしで0として扱う', async () => {
+    const { rows, errors, warnings } = await parseCsvFile([customRow({ debitAmount: '-0.0', creditAmount: '100' })])
+    expect(errors).toEqual([])
+    expect(warnings).toEqual([])
+    expect(rows).toMatchObject([{ raw_debit_amount: 0, raw_credit_amount: 100, raw_description: '', parse_warnings: [] }])
+  })
+})
+
 describe('parseCsvFile（独自形式）: エラー', () => {
   it('行番号（見出し行を 1 とする）と列名つきで返し、エラー行は rows に入れない', async () => {
     const { rows, errors } = await parseCsvFile([
@@ -129,7 +182,7 @@ describe('parseCsvFile（独自形式）: エラー', () => {
     expect(errors.map((e) => e.column)).toEqual(['借方補助科目'])
   })
 
-  it('金額は parseCsvAmount の判定とメッセージをそのまま返す（借方・貸方とも）', async () => {
+  it('金額は parseSignedCsvAmount の判定とメッセージをそのまま返す（借方・貸方とも）', async () => {
     const { errors } = await parseCsvFile([customRow({ debitAmount: '1e3', creditAmount: '100.5' })])
     expect(errors).toEqual([
       {
@@ -155,7 +208,7 @@ describe('parseCsvFile（独自形式）: エラー', () => {
         row: 2,
         column: '借方金額',
         value: '0',
-        message: '借方金額・貸方金額のどちらかに0より大きい値が必要です',
+        message: '借方金額・貸方金額のどちらかに0以外の値が必要です',
       },
     ])
   })

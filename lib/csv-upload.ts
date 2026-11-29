@@ -1,8 +1,15 @@
 import Papa from 'papaparse'
-import { parseCsvFile, insertStagingRows } from './csv-import'
+import { parseCsvFile, insertStagingRows, type CsvImportWarning, type ParsedStagingRow } from './csv-import'
 import { parseYayoiCsvFile } from './csv-import-yayoi'
+import { countStagingEntries } from './csv-import-groups'
 
 export type CsvFormat = 'custom' | 'yayoi'
+
+export function formatCsvImportSuccess(rows: readonly ParsedStagingRow[], warnings: readonly CsvImportWarning[]): string {
+  const convertedRows = new Set(warnings.filter(warning => warning.kind === 'negative-amount').map(warning => warning.row))
+  const message = `${countStagingEntries(rows)}件の仕訳（${rows.length}行）を取り込みました`
+  return convertedRows.size > 0 ? `${message}（負数を変換したCSV行 ${convertedRows.size}行）` : message
+}
 
 /**
  * バイト列を文字列にする。UTF-8 として厳密に読めなければ Shift-JIS（Windows-31J）として読み直す。

@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-11-29 @ 7276fdd
-code: [app/journals/page.tsx, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-import-yayoi.ts, lib/csv-import-groups.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
+verified: 2026-11-29 @ f5c68a9 # 負数対応の手順は未コミットの作業ツリーで確認
+code: [app/journals/page.tsx, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
 
@@ -32,6 +32,32 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 **2026-11-29の確認範囲**。ローカルの開発サーバーから試用環境のSupabaseに接続し、架空CSVで上記4種類のエラー表示を確認しました。単純仕訳1件と複合仕訳2件（中間表7行）の取込、複合仕訳のまとまり表示、日付の引き継ぎ、「仕訳ごと削除」、残り2件の本登録、仕訳日記帳での連番と貸借を確認しました。
 
 **未実施**。補助科目を持つ会社での画面確認、税区分の警告が出るケースの画面確認、1,000件を超えるデータでの画面確認、削除と本登録の同時実行テスト。1,000件を超える取得は模擬データを使った自動テストで確認しています。 [VitestとCI](vitest-and-ci.md#確認している範囲) [同時実行の手順](../../supabase/manual-migrations/20261129120000_import_staging_compound_concurrency.md)
+
+## CSVの負数変換
+
+1. 課税方式を設定した架空会社と未確定の会計期を選び、独自形式と弥生形式の単純仕訳、弥生形式の複数行の振替伝票を架空CSVで取り込む。少なくとも片側が `-100` で他方が空欄の単純仕訳と、1行から同じ側に2明細ができる複合仕訳を含める。
+2. 元CSVの行・列を示す警告、変換元のCSV行数、確認一覧の琥珀色の警告を確認する。単純仕訳では入れ替えた科目・補助科目・税区分と両側100の金額を確認する。
+3. 本登録後、仕訳日記帳で借方・貸方・金額と摘要への追記を照合する。仕訳CSVを出力して摘要の追記を確認する。消費税集計表で、元の貸方にあった課税売上の負数が、同じ税区分の借方欄に正数として集計されることを確認する。 [CSVインポート](../30-features/csv-import.md#負数変換の記録と集計への影響) [消費税集計表](../30-features/tax-summary.md)
+
+**自動テストの範囲**。架空データで、金額の書式、両形式の変換とエラー、元の摘要の選択、元CSV行番号、変換元の行数、中間表への書き込みとファイル全体のエラー時の挿入抑止を確認する。 [金額のテスト](../../__tests__/csv-amount.test.ts) [独自形式のテスト](../../__tests__/csv-import.test.ts) [弥生形式のテスト](../../__tests__/csv-import-yayoi.test.ts) [取込経路のテスト](../../__tests__/csv-upload.test.ts)
+
+### 画面確認結果
+
+利用者がSupabaseを使って確認した。確認日とアプリの実行形態は未記録。
+
+| 項目 | 結果 |
+| --- | --- |
+| 独自形式の取込 | 確認済み。元が `-100 / 0` の単純仕訳は確認一覧で `100 / 100` となり、琥珀色の警告が出た。 |
+| 弥生形式の単純仕訳 | 確認済み。負数を含む単純仕訳を取り込めた。 |
+| 弥生形式の複合仕訳 | 確認済み。同じ元CSV行から同じ側に2明細ができるケースも取り込めた。 |
+| 完了表示 | 確認済み。「負数を変換したCSV行 N行」が表示された。 |
+| 本登録後の仕訳日記帳 | 確認済み。借方・貸方・金額が期待どおりだった。 |
+| 仕訳摘要 | 確認済み。元CSVの行番号、借貸、負数が追記された。 |
+| 消費税集計表 | 未確認。振替先の税区分と欄の表示は未確認。 |
+| 仕訳CSVの出力 | 確認済み。出力したCSVの摘要に追記が含まれていた。 |
+| 入力エラー | 確認済み。符号の混在、異なる負数、単独の `-`、`- 100` がエラーになった。 |
+
+画面確認での追加の指摘は報告されていない。
 
 ## 帳票の取得と表示
 
