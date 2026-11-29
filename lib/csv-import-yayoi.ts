@@ -94,7 +94,7 @@ export async function parseYayoiCsvFile(
       ? lookupSubAccount(rawSubAccount, accountId, accounts, mappingRules)
       : null
     if (rawSubAccount && accountId && !subAccountId) {
-      errors.push({ row, column: side + '補助科目', value: rawSubAccount, message: '補助科目が見つかりません' })
+      errors.push({ row, column: side + '補助科目', value: rawSubAccount, message: '補助科目が見つかりません', parentAccountId: accountId })
     }
 
     const tax = resolveYayoiTaxCode(rawTax, taxMethod)

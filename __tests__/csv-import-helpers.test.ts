@@ -111,6 +111,17 @@ describe('lookupAccount', () => {
     expect(lookupAccount('アマゾン', accounts, [{ keyword: 'ｱﾏｿﾞﾝ', account_id: '3' }])).toBe('3')
   })
 
+  it('補助科目へのルールを飛ばし、勘定科目へのルールを照合する', () => {
+    const withSubs = [...accounts, {
+      id: 'sub-1', name: '出張旅費', parent_id: '1', account_aliases: [{ normalized_alias: 'しゅっちょうりょひ' }],
+    }]
+    const subRule = { keyword: '出張', account_id: 'sub-1' }
+    expect(lookupAccount('出張', withSubs, [subRule])).toBeNull()
+    expect(lookupAccount('出張', withSubs, [subRule, { keyword: '出張', account_id: '1' }])).toBe('1')
+    expect(lookupAccount('出張旅費', withSubs, [])).toBe('sub-1')
+    expect(lookupAccount('しゅっちょうりょひ', withSubs, [])).toBe('sub-1')
+  })
+
   it('見つからなければ null', () => {
     expect(lookupAccount('存在しない科目', accounts, [])).toBeNull()
   })
@@ -121,6 +132,7 @@ describe('lookupSubAccount', () => {
     { id: 'p1', name: '普通預金', parent_id: null, account_aliases: [] },
     { id: 'p2', name: '定期預金', parent_id: null, account_aliases: [] },
     { id: 's1', name: 'A銀行', parent_id: 'p1', account_aliases: [{ normalized_alias: 'えーぎんこう' }] },
+    { id: 's2', name: 'B銀行', parent_id: 'p2', account_aliases: [] },
   ]
 
   it('指定した親の配下だけを名前で探す', () => {
@@ -132,6 +144,16 @@ describe('lookupSubAccount', () => {
     const rules = [{ keyword: 'あ銀', account_id: 's1' }]
     expect(lookupSubAccount('あ銀', 'p1', subs, rules)).toBe('s1')
     expect(lookupSubAccount('あ銀', 'p2', subs, rules)).toBeNull()
+  })
+
+  it('同じキーワードのルールを親ごとの補助科目に照合する', () => {
+    const rules = [
+      { keyword: '本店', account_id: 'p1' },
+      { keyword: '本店', account_id: 's1' },
+      { keyword: '本店', account_id: 's2' },
+    ]
+    expect(lookupSubAccount('本店', 'p1', subs, rules)).toBe('s1')
+    expect(lookupSubAccount('本店', 'p2', subs, rules)).toBe('s2')
   })
 
   it('[現行挙動] 補助科目のエイリアスは見ない（lookupAccount とは異なる）', () => {

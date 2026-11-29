@@ -19,13 +19,10 @@ import { createMappingRule } from '@/lib/mapping-rules'
 import OpeningBalanceImpactNotice from '@/components/OpeningBalanceImpactNotice'
 import PeriodClosedNotice from '@/components/PeriodClosedNotice'
 import { isPeriodClosed } from '@/lib/period-close-state'
+import type { Account as MasterAccount } from '@/lib/account-master'
+import { createRequestGeneration } from '@/lib/company'
 
-type Account = {
-  id: string
-  code: string
-  name: string
-  parent_id: string | null
-}
+type Account = Pick<MasterAccount, 'id' | 'code' | 'name' | 'parent_id'>
 
 type TaxCode = {
   id: string
@@ -47,10 +44,12 @@ export default function CsvImportPage() {
   const toast = useToast()
   const notifyError = toast.error
   const [accounts, setAccounts] = useState<Account[]>([])
+  const [accountsStatus, setAccountsStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [accountsRequest] = useState(createRequestGeneration)
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([])
   const [stagingRows, setStagingRows] = useState<StagingRow[]>([])
   const [stagingStatus, setStagingStatus] = useState<'loading' | 'ready' | 'error'>('loading')
-  const stagingRequest = useRef(0)
+  const [stagingRequest] = useState(createRequestGeneration)
   const [stagingWrite, setStagingWrite] = useState<'edit' | 'register' | null>(null)
   const writing = useRef(false)
   const [uploading, setUploading] = useState(false)
@@ -66,14 +65,24 @@ export default function CsvImportPage() {
   const [addingRule, setAddingRule] = useState(false)
 
   const fetchAccounts = useCallback(async () => {
-    const { data, error } = await supabase
-      .from('accounts')
-      .select('id, code, name, parent_id')
-      .eq('company_id', company.id)
-      .order('code', { ascending: true })
-    if (error) { console.error(error); return }
-    setAccounts((data as Account[]) ?? [])
-  }, [company.id])
+    const request = accountsRequest.next()
+    try {
+      const { data, error } = await supabase
+        .from('accounts')
+        .select('id, code, name, parent_id')
+        .eq('company_id', company.id)
+        .order('code', { ascending: true })
+      if (!accountsRequest.isCurrent(request)) return
+      if (error) throw error
+      setAccounts(data ?? [])
+      setAccountsStatus('ready')
+    } catch (error) {
+      if (!accountsRequest.isCurrent(request)) return
+      console.error(error)
+      setAccountsStatus('error')
+      notifyError('科目一覧を取得できませんでした')
+    }
+  }, [accountsRequest, company.id, notifyError])
 
   const fetchTaxCodes = useCallback(async () => {
     const { data, error } = await supabase
@@ -86,20 +95,19 @@ export default function CsvImportPage() {
   }, [])
 
   const fetchStaging = useCallback(async () => {
-    const request = ++stagingRequest.current
-    setStagingStatus('loading')
+    const request = stagingRequest.next()
     try {
       const rows = await fetchStagingRows(company.id)
-      if (request !== stagingRequest.current) return
+      if (!stagingRequest.isCurrent(request)) return
       setStagingRows(rows)
       setStagingStatus('ready')
     } catch (error) {
-      if (request !== stagingRequest.current) return
+      if (!stagingRequest.isCurrent(request)) return
       console.error(error)
       setStagingStatus('error')
       notifyError('取込データを取得できませんでした')
     }
-  }, [company.id, notifyError])
+  }, [company.id, notifyError, stagingRequest])
 
   const fetchMappingRules = useCallback(async () => {
     const { data, error } = await supabase
@@ -116,11 +124,20 @@ export default function CsvImportPage() {
     fetchTaxCodes()
     fetchStaging()
     fetchMappingRules()
-    return () => { stagingRequest.current++ }
-  }, [fetchAccounts, fetchTaxCodes, fetchStaging, fetchMappingRules])
+    return () => {
+      accountsRequest.invalidate()
+      stagingRequest.invalidate()
+    }
+  }, [accountsRequest, fetchAccounts, fetchTaxCodes, fetchStaging, fetchMappingRules, stagingRequest])
+
+  const refreshStaging = () => {
+    setStagingStatus('loading')
+    return fetchStaging()
+  }
 
   const handleUploadingChange = (value: boolean) => {
     uploadInProgress.current = value
+    if (value) setAccountsStatus('loading')
     setUploading(value)
   }
 
@@ -136,7 +153,7 @@ export default function CsvImportPage() {
       await write()
     } finally {
       // 通信結果が不明なときも最新の状態を読み直す。
-      await fetchStaging()
+      await refreshStaging()
       writing.current = false
       setStagingWrite(null)
     }
@@ -207,7 +224,14 @@ export default function CsvImportPage() {
       {/* アップロードエリア */}
       {/* 入力無効化は案内のため。保存時はDBの年度ロックが最終防御となる。 */}
       <fieldset disabled={closed || stagingWrite !== null} className="min-w-0">
-        <CsvUploader onUploaded={fetchStaging} onUploadingChange={handleUploadingChange} />
+        <CsvUploader
+          accounts={accounts}
+          accountsStatus={accountsStatus}
+          onUploaded={refreshStaging}
+          onUploadFinished={fetchAccounts}
+          onUploadingChange={handleUploadingChange}
+          onMappingRuleCreated={fetchMappingRules}
+        />
       </fieldset>
 
       {/* ルール管理エリア */}

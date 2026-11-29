@@ -1,9 +1,10 @@
 import { supabase } from '@/lib/supabase'
 
-export async function getNextSubAccountCode(parentId: string, parentCode: string): Promise<string> {
+export async function getNextSubAccountCode(parentId: string, parentCode: string, companyId: string): Promise<string> {
   const { data, error } = await supabase
     .from('accounts')
     .select('code')
+    .eq('company_id', companyId)
     .eq('parent_id', parentId)
 
   if (error) throw new Error('補助科目の取得に失敗しました: ' + error.message)

@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState, useEffect } from 'react'
+import { useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -13,24 +13,24 @@ import {
 } from '@/components/ui/dialog'
 import type { CsvImportError, CsvImportWarning } from '@/lib/csv-import'
 import { decodeCsvText, formatCsvImportSuccess, parseCsvRecords, prepareCsvRows, stageCsvRows, type CsvFormat } from '@/lib/csv-upload'
-import { supabase } from '@/lib/supabase'
 import { useCompany } from '@/contexts/CompanyContext'
 import { createMappingRule } from '@/lib/mapping-rules'
+import type { Account } from '@/lib/account-master'
 
 type Props = {
+  accounts: Pick<Account, 'id' | 'code' | 'name' | 'parent_id'>[]
+  accountsStatus: 'loading' | 'ready' | 'error'
   onUploaded: () => void
+  onUploadFinished: () => Promise<void>
   onUploadingChange: (uploading: boolean) => void
+  onMappingRuleCreated: () => void
 }
 
-const MAPPABLE_COLUMNS = [
-  '借方科目', '貸方科目', '借方補助科目', '貸方補助科目',
-  '借方勘定科目', '貸方勘定科目', // 弥生形式のパーサーが使う列名
-]
+const ACCOUNT_COLUMNS = ['借方科目', '貸方科目', '借方勘定科目', '貸方勘定科目']
 
-const isMappableError = (error: CsvImportError): boolean =>
-  MAPPABLE_COLUMNS.includes(error.column) && error.value !== '' // 空欄は置換ルールで解決できない
-
-export default function CsvUploader({ onUploaded, onUploadingChange }: Props) {
+export default function CsvUploader({
+  accounts, accountsStatus, onUploaded, onUploadFinished, onUploadingChange, onMappingRuleCreated,
+}: Props) {
   const company = useCompany()
   const inputRef = useRef<HTMLInputElement>(null)
   const uploadingRef = useRef(false)
@@ -41,9 +41,6 @@ export default function CsvUploader({ onUploaded, onUploadingChange }: Props) {
   const [parseError, setParseError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
 
-  // 科目データ（置換ルール登録Dialog用）
-  const [accounts, setAccounts] = useState<{ id: string; code: string; name: string }[]>([])
-
   // 置換ルール登録Dialog
   const [mappingDialogOpen, setMappingDialogOpen] = useState(false)
   const [mappingTargetError, setMappingTargetError] = useState<CsvImportError | null>(null)
@@ -51,14 +48,8 @@ export default function CsvUploader({ onUploaded, onUploadingChange }: Props) {
   const [mappingSubmitting, setMappingSubmitting] = useState(false)
   const [mappingRegisteredMessage, setMappingRegisteredMessage] = useState('')
 
-  useEffect(() => {
-    supabase
-      .from('accounts')
-      .select('id, code, name')
-      .eq('company_id', company.id)
-      .order('code', { ascending: true })
-      .then(({ data }) => setAccounts(data ?? []))
-  }, [company.id])
+  const mappingOptions = accounts.filter(a => a.parent_id === (mappingTargetError?.parentAccountId ?? null))
+  const accountsReady = accountsStatus === 'ready' && !uploading
 
   const openMappingDialog = (error: CsvImportError) => {
     setMappingTargetError(error)
@@ -66,8 +57,14 @@ export default function CsvUploader({ onUploaded, onUploadingChange }: Props) {
     setMappingDialogOpen(true)
   }
 
+  const openSubAccountMaster = (parentAccountId: string, name: string) => {
+    const query = new URLSearchParams({ newSub: parentAccountId, name })
+    window.open(`/accounts?${query}`, '_blank', 'noopener,noreferrer')
+  }
+
   const handleMappingSubmit = async () => {
-    if (!mappingTargetError || !mappingAccountId) return
+    if (!mappingTargetError || !accountsReady || mappingSubmitting ||
+      !mappingOptions.some(a => a.id === mappingAccountId)) return
     setMappingSubmitting(true)
     try {
       await createMappingRule({
@@ -79,6 +76,7 @@ export default function CsvUploader({ onUploaded, onUploadingChange }: Props) {
       setMappingRegisteredMessage(
         '置換ルールを登録しました。CSVを再度アップロードしてください。'
       )
+      onMappingRuleCreated()
     } catch (e) {
       console.error(e)
       setParseError(e instanceof Error ? e.message : '置換ルールの登録に失敗しました')
@@ -142,6 +140,7 @@ export default function CsvUploader({ onUploaded, onUploadingChange }: Props) {
       console.error(e)
       setParseError('アップロード中にエラーが発生しました。')
     } finally {
+      await onUploadFinished()
       uploadingRef.current = false
       onUploadingChange(false)
       setUploading(false)
@@ -213,24 +212,47 @@ export default function CsvUploader({ onUploaded, onUploadingChange }: Props) {
           {mappingRegisteredMessage && (
             <p className="text-sm text-green-600 mb-2">{mappingRegisteredMessage}</p>
           )}
-          <ul className="text-sm text-red-700 space-y-1">
-            {errors.map((e, i) => (
-              <li key={i} className="flex items-center justify-between gap-4">
-                <span>
-                  {e.row}行目 {e.column}「{e.value}」：{e.message}
-                </span>
-                {isMappableError(e) && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="shrink-0"
-                    onClick={() => openMappingDialog(e)}
-                  >
-                    置換ルールを登録
-                  </Button>
-                )}
-              </li>
-            ))}
+          {errors.some(e => e.parentAccountId &&
+            accounts.some(a => a.id === e.parentAccountId && a.parent_id === null)) && (
+            <p className="text-sm text-muted-foreground mb-2">補助科目を作成したらCSVを再アップロードしてください</p>
+          )}
+          <ul className="text-sm text-red-700 space-y-2">
+            {errors.map((e, i) => {
+              const parent = e.parentAccountId
+                ? accounts.find(a => a.id === e.parentAccountId && a.parent_id === null)
+                : undefined
+              const hasSubAccounts = !!parent && accounts.some(a => a.parent_id === parent.id)
+              return (
+                <li key={i} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+                  <span className="wrap-anywhere">
+                    {e.row}行目 {e.column}「{e.value}」：{e.message}
+                  </span>
+                  {e.parentAccountId ? (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button size="sm" variant="outline" disabled={!accountsReady || !hasSubAccounts}
+                        onClick={() => openMappingDialog(e)}>
+                        既存の補助科目に変換
+                      </Button>
+                      {accountsReady && parent && (
+                        <Button size="sm" variant="outline" aria-label="補助科目を新規作成（別タブ）"
+                          onClick={() => openSubAccountMaster(parent.id, e.value)}>
+                          補助科目を新規作成
+                        </Button>
+                      )}
+                      {accountsReady && !hasSubAccounts && (
+                        <span className="text-muted-foreground">
+                          {parent ? 'この親科目に登録済みの補助科目がありません' : 'CSVの勘定科目欄に親科目を指定してください'}
+                        </span>
+                      )}
+                    </div>
+                  ) : ACCOUNT_COLUMNS.includes(e.column) && e.value !== '' && (
+                    <Button size="sm" variant="outline" disabled={!accountsReady} onClick={() => openMappingDialog(e)}>
+                      置換ルールを登録
+                    </Button>
+                  )}
+                </li>
+              )
+            })}
           </ul>
         </div>
       )}
@@ -266,14 +288,17 @@ export default function CsvUploader({ onUploaded, onUploadingChange }: Props) {
               <Input value={mappingTargetError?.value ?? ''} readOnly className="bg-muted" />
             </div>
             <div className="space-y-1">
-              <Label className="text-sm">正しい科目</Label>
+              <Label htmlFor="csv-mapping-account" className="text-sm">
+                {mappingTargetError?.parentAccountId ? '正しい補助科目' : '正しい科目'}
+              </Label>
               <select
+                id="csv-mapping-account"
                 className="block w-full border rounded px-3 py-2 text-sm bg-background"
                 value={mappingAccountId}
                 onChange={(e) => setMappingAccountId(e.target.value)}
               >
                 <option value="">科目を選択</option>
-                {accounts.map((a) => (
+                {mappingOptions.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.code}：{a.name}
                   </option>
@@ -287,7 +312,7 @@ export default function CsvUploader({ onUploaded, onUploadingChange }: Props) {
             </Button>
             <Button
               onClick={handleMappingSubmit}
-              disabled={!mappingAccountId || mappingSubmitting}
+              disabled={!accountsReady || !mappingAccountId || mappingSubmitting}
             >
               {mappingSubmitting ? '登録中...' : '登録'}
             </Button>

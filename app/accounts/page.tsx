@@ -84,11 +84,18 @@ function sortAccountsHierarchically(accounts: AccountWithAliases[]): AccountWith
   return result
 }
 
+function clearSubAccountQuery() {
+  if (new URLSearchParams(window.location.search).has('newSub')) {
+    window.history.replaceState(null, '', '/accounts')
+  }
+}
+
 export default function AccountsPage() {
   const company = useCompany()
   const showCategoryColumn = company.kind === 'INDIVIDUAL'
   const [accounts, setAccounts] = useState<AccountWithAliases[]>([])
   const [loading, setLoading] = useState(true)
+  const [loadError, setLoadError] = useState('')
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editTarget, setEditTarget] = useState<AccountWithAliases | null>(null)
   const [form, setForm] = useState(EMPTY_FORM)
@@ -111,30 +118,74 @@ export default function AccountsPage() {
   // 新規登録で親科目が選択されている状態
   const isCreatingSubAccount = editTarget === null && !!form.parent_id
 
-  const fetchAccounts = useCallback(async () => {
-    setLoading(true)
+  const fetchAccounts = useCallback(() => fetchAccountMaster(company.id)
+    .then(data => {
+      const loadedAccounts = sortAccountsHierarchically(data)
+      setAccounts(loadedAccounts)
+      setLoadError('')
+      return loadedAccounts
+    })
+    .catch(error => {
+      setLoadError(error instanceof Error ? error.message : '科目を取得できませんでした')
+      return null
+    })
+    .finally(() => setLoading(false)), [company.id])
+
+  const loadAutoCode = useCallback(async (parent?: AccountWithAliases) => {
+    const request = ++parentRequest.current
+    setAutoCode('')
+    setAutoCodeLoading(!!parent)
+    if (!parent) return
+    setError('')
     try {
-      setAccounts(sortAccountsHierarchically(await fetchAccountMaster(company.id)))
+      const code = await getNextSubAccountCode(parent.id, parent.code, company.id)
+      if (request === parentRequest.current) setAutoCode(code)
     } catch (error) {
-      setError(error instanceof Error ? error.message : '科目を取得できませんでした')
+      if (request === parentRequest.current) {
+        setError(error instanceof Error ? error.message : '科目コードを取得できませんでした')
+      }
+    } finally {
+      if (request === parentRequest.current) setAutoCodeLoading(false)
     }
-    setLoading(false)
   }, [company.id])
 
-  useEffect(() => {
-    fetchAccounts()
-  }, [fetchAccounts])
-
-  const openCreateDialog = () => {
-    parentRequest.current += 1
+  const openCreateDialog = useCallback((parent?: AccountWithAliases, name = '') => {
     setEditTarget(null)
-    setForm(EMPTY_FORM)
+    setForm({ ...EMPTY_FORM, parent_id: parent?.id ?? '', name })
     setAliasesDraft([])
     setError('')
-    setAutoCode('')
-    setAutoCodeLoading(false)
     setSubSuffix('')
     setDialogOpen(true)
+    void loadAutoCode(parent)
+  }, [loadAutoCode])
+
+  useEffect(() => {
+    let active = true
+    void fetchAccounts().then(loadedAccounts => {
+      if (!active) return
+      const query = new URLSearchParams(window.location.search)
+      const parentId = query.get('newSub')
+      if (parentId === null) return
+      if (!loadedAccounts) {
+        clearSubAccountQuery()
+        return
+      }
+      const parent = loadedAccounts.find(account => account.id === parentId && account.parent_id === null)
+      if (!parent) {
+        setError('補助科目を新規登録できません。作業中の会社の親科目を確認してください。')
+        clearSubAccountQuery()
+        return
+      }
+      openCreateDialog(parent, query.get('name') ?? '')
+    })
+    return () => { active = false }
+  }, [fetchAccounts, openCreateDialog])
+
+  const closeDialog = () => {
+    parentRequest.current += 1
+    setDialogOpen(false)
+    setError('')
+    clearSubAccountQuery()
   }
 
   const openEditDialog = (account: AccountWithAliases) => {
@@ -169,32 +220,14 @@ export default function AccountsPage() {
     setDialogOpen(true)
   }
 
-  const handleParentChange = async (value: string) => {
-    const request = ++parentRequest.current
-    setAutoCodeLoading(false)
+  const handleParentChange = (value: string) => {
     const newParentId = value === 'none' ? '' : value
     setForm(f => ({ ...f, parent_id: newParentId }))
-    if (newParentId) {
-      const parent = accounts.find(a => a.id === newParentId)
-      if (parent) {
-        setAutoCodeLoading(true)
-        setAutoCode('')
-        setError('')
-        try {
-          const code = await getNextSubAccountCode(newParentId, parent.code)
-          if (request === parentRequest.current) setAutoCode(code)
-        } catch (e) {
-          if (request === parentRequest.current) setError((e as Error).message)
-        } finally {
-          if (request === parentRequest.current) setAutoCodeLoading(false)
-        }
-      }
-    } else {
-      setAutoCode('')
-    }
+    void loadAutoCode(accounts.find(a => a.id === newParentId))
   }
 
   const handleSave = async () => {
+    if (saving) return
     let codeToSave: string
 
     if (isCreatingSubAccount) {
@@ -231,7 +264,8 @@ export default function AccountsPage() {
 
     try {
       await saveAccountMaster({ company, form, code: codeToSave, editTarget, aliases: aliasesDraft })
-      setDialogOpen(false)
+      closeDialog()
+      setLoading(true)
       await fetchAccounts()
     } catch (error) {
       setError(error instanceof Error ? error.message : '保存に失敗しました')
@@ -244,6 +278,7 @@ export default function AccountsPage() {
     if (!confirm(`「${account.name}」を削除しますか？`)) return
     try {
       await deleteAccountMaster(account.id, company.id)
+      setLoading(true)
       await fetchAccounts()
     } catch (error) {
       alert(error instanceof Error ? error.message : '削除に失敗しました')
@@ -264,10 +299,11 @@ export default function AccountsPage() {
     <div className="p-6 max-w-5xl mx-auto">
       <div className="flex items-center justify-between mb-6">
         <h1 className="text-2xl font-bold">勘定科目マスタ</h1>
-        <Button onClick={openCreateDialog}>＋ 新規登録</Button>
+        <Button disabled={loading} onClick={() => openCreateDialog()}>＋ 新規登録</Button>
       </div>
 
       {error && !dialogOpen && <p role="alert" className="text-destructive mb-4">{error}</p>}
+      {loadError && <p role="alert" className="text-destructive mb-4">{loadError}</p>}
       {loading ? (
         <p className="text-muted-foreground">読み込み中...</p>
       ) : (
@@ -333,10 +369,12 @@ export default function AccountsPage() {
       )}
 
       {/* 登録・編集ダイアログ */}
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
+      <Dialog open={dialogOpen} onOpenChange={open => { if (!open && !saving) closeDialog() }}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>{editTarget ? '勘定科目を編集' : '勘定科目を新規登録'}</DialogTitle>
+            <DialogTitle>
+              {editTarget ? '勘定科目を編集' : isCreatingSubAccount ? '補助科目を新規登録' : '勘定科目を新規登録'}
+            </DialogTitle>
           </DialogHeader>
 
           <div className="space-y-4 py-2">
@@ -597,7 +635,7 @@ export default function AccountsPage() {
           </div>
 
           <DialogFooter>
-            <Button variant="outline" onClick={() => setDialogOpen(false)}>
+            <Button variant="outline" disabled={saving} onClick={closeDialog}>
               キャンセル
             </Button>
             <Button onClick={handleSave} disabled={saving || autoCodeLoading}>

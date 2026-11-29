@@ -1,15 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import { canStartNavDrag, getNavDragScroll, links } from '@/components/layout/NavLinks'
 
-it('期首残高を追加し、既存ナビの順序とラベルを保つ', () => {
-  expect(links.filter(link => link.href !== '/opening-balances')).toEqual([
+it('勘定科目を設定の直前に表示し、ナビの順序とラベルを保つ', () => {
+  expect(links).toEqual([
     { href: '/journals', label: '仕訳日記帳' }, { href: '/ledger', label: '総勘定元帳' },
     { href: '/trial-balance', label: '残高試算表（貸借）' }, { href: '/pl-trial-balance', label: '残高試算表（損益）' },
     { href: '/subsidiary-ledger', label: '補助元帳' }, { href: '/subsidiary-balance', label: '補助残高一覧' },
     { href: '/tax-summary', label: '消費税集計表' }, { href: '/income-statement', label: '損益計算書' },
-    { href: '/balance-sheet', label: '貸借対照表' }, { href: '/csv-import', label: 'CSVインポート' }, { href: '/settings', label: '設定' },
+    { href: '/balance-sheet', label: '貸借対照表' }, { href: '/csv-import', label: 'CSVインポート' },
+    { href: '/opening-balances', label: '期首残高' }, { href: '/accounts', label: '勘定科目' }, { href: '/settings', label: '設定' },
   ])
-  expect(links).toContainEqual({ href: '/opening-balances', label: '期首残高' })
 })
 
 describe('ナビのドラッグ開始条件', () => {

@@ -39,6 +39,7 @@ export type CsvImportError = {
   column: string
   value: string
   message: string
+  parentAccountId?: string
 }
 
 export type CsvImportWarning = {
@@ -119,7 +120,8 @@ export function lookupAccount(
     if (acc.account_aliases.some((al) => al.normalized_alias === normalized)) return acc.id
   }
 
-  const byRule = mappingRules.find((r) => normalizeText(r.keyword) === normalized)
+  const parentIds = new Set(accounts.filter((account) => account.parent_id === null).map((account) => account.id))
+  const byRule = mappingRules.find((r) => parentIds.has(r.account_id) && normalizeText(r.keyword) === normalized)
   if (byRule) return byRule.account_id
 
   return null
@@ -137,13 +139,9 @@ export function lookupSubAccount(
   const byName = subs.find((a) => normalizeText(a.name) === normalized)
   if (byName) return byName.id
 
-  const byRule = mappingRules.find((r) => normalizeText(r.keyword) === normalized)
-  if (byRule) {
-    const matched = subs.find((a) => a.id === byRule.account_id)
-    if (matched) return matched.id
-  }
-
-  return null
+  const subIds = new Set(subs.map((account) => account.id))
+  const byRule = mappingRules.find((r) => subIds.has(r.account_id) && normalizeText(r.keyword) === normalized)
+  return byRule?.account_id ?? null
 }
 
 export function lookupTaxCode(name: string, taxCodes: TaxCodeRow[]): string | null {
@@ -287,7 +285,7 @@ export async function parseCsvFile(
     if (rawDebitSubAccount && debitAccountId) {
       debitSubAccountId = lookupSubAccount(rawDebitSubAccount, debitAccountId, accounts, mappingRules)
       if (!debitSubAccountId) {
-        errors.push({ row: rowNum, column: '借方補助科目', value: rawDebitSubAccount, message: '補助科目が見つかりません' })
+        errors.push({ row: rowNum, column: '借方補助科目', value: rawDebitSubAccount, message: '補助科目が見つかりません', parentAccountId: debitAccountId })
         hasError = true
       }
     }
@@ -325,7 +323,7 @@ export async function parseCsvFile(
     if (rawCreditSubAccount && creditAccountId) {
       creditSubAccountId = lookupSubAccount(rawCreditSubAccount, creditAccountId, accounts, mappingRules)
       if (!creditSubAccountId) {
-        errors.push({ row: rowNum, column: '貸方補助科目', value: rawCreditSubAccount, message: '補助科目が見つかりません' })
+        errors.push({ row: rowNum, column: '貸方補助科目', value: rawCreditSubAccount, message: '補助科目が見つかりません', parentAccountId: creditAccountId })
         hasError = true
       }
     }

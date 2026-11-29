@@ -33,6 +33,7 @@ export const links = [
   { href: "/balance-sheet", label: "貸借対照表" },
   { href: "/csv-import", label: "CSVインポート" },
   { href: "/opening-balances", label: "期首残高" },
+  { href: "/accounts", label: "勘定科目" },
   { href: "/settings", label: "設定" },
 ];
 

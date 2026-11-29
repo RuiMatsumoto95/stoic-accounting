@@ -182,6 +182,17 @@ describe('parseCsvFile（独自形式）: エラー', () => {
     expect(errors.map((e) => e.column)).toEqual(['借方補助科目'])
   })
 
+  it('借方と貸方の補助科目エラーにそれぞれの親科目IDを付ける', async () => {
+    const { rows, errors } = await parseCsvFile([
+      customRow({ debit: '普通預金', debitSub: '未登録A', credit: '現金', creditSub: '未登録B' }),
+    ])
+    expect(rows).toEqual([])
+    expect(errors).toMatchObject([
+      { column: '借方補助科目', value: '未登録A', parentAccountId: ID.bank },
+      { column: '貸方補助科目', value: '未登録B', parentAccountId: ID.cash },
+    ])
+  })
+
   it('金額は parseSignedCsvAmount の判定とメッセージをそのまま返す（借方・貸方とも）', async () => {
     const { errors } = await parseCsvFile([customRow({ debitAmount: '1e3', creditAmount: '100.5' })])
     expect(errors).toEqual([

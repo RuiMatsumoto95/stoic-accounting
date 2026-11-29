@@ -386,6 +386,17 @@ describe('parseYayoiCsvFile: エラー', () => {
     expect(errors[0]).toMatchObject({ row: 1, column, message })
   })
 
+  it('借方と貸方の補助科目エラーにそれぞれの親科目IDを付ける', async () => {
+    const { rows, errors } = await parseYayoiCsvFile([
+      yayoiRow({ debit: '普通預金', debitSub: '未登録A', credit: '現金', creditSub: '未登録B' }),
+    ])
+    expect(rows).toEqual([])
+    expect(errors).toMatchObject([
+      { column: '借方補助科目', value: '未登録A', parentAccountId: ID.bank },
+      { column: '貸方補助科目', value: '未登録B', parentAccountId: ID.cash },
+    ])
+  })
+
   it('金額は parseSignedCsvAmount の判定とメッセージをそのまま返す', async () => {
     const { errors } = await parseYayoiCsvFile([yayoiRow({ debitAmount: '0x10', creditAmount: '100.004' })])
     expect(errors).toEqual([
