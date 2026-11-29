@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-29 @ d2017b5
+verified: 2026-11-29 @ c2d0f87
 code: [supabase/schema.sql, supabase/manual-migrations]
 related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md, ../60-testing/manual-verification.md, ../60-testing/sql-tests.md]
 ---
@@ -9,7 +9,7 @@ related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md,
 
 [手動マイグレーション](../../supabase/manual-migrations/) には32ファイルがある。変更SQLが11本、テストSQLが10本（うち1本はローカル専用）、適用手順・同時実行手順・検証報告が11本。
 
-変更SQLは既存DBに対してSupabase SQL Editorで手動適用し、Supabase CLIのマイグレーション履歴には登録しない。[スキーマ](../../supabase/schema.sql) は2026-11-15に取得した `public` の定義ダンプを基に、2026-11-29に適用した弥生CSVの複合仕訳対応のDB定義を手作業で反映したもの。次回の正式なダンプで置き換える。スキーマファイルを読み込んだDBでは、反映済みの変更SQLを再実行しない。 [定義ダンプの更新手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する)
+変更SQLは既存DBに対してSupabase SQL Editorで手動適用し、Supabase CLIのマイグレーション履歴には登録しない。[スキーマ](../../supabase/schema.sql) は2026-11-29に弥生CSVの複合仕訳対応を適用した後のDBから取得した `public` の定義ダンプ。旧版は同日の変更を手作業で反映していたが、取得したダンプとの差は `pg_dump` のバージョン表記とCHECK制約の整形だけだった。スキーマファイルを読み込んだDBでは、反映済みの変更SQLを再実行しない。 [定義ダンプの更新手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する)
 
 ## 変更SQLの順序と本番適用履歴
 
@@ -33,7 +33,7 @@ related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md,
 
 - SQL Editorの結果は、新規テスト35/35、`atomic_journal_save` 88/88、`enforce_journal_balance` 18/18、`auto_reference_number` 45項目、`company_support` 136項目、`period_close` 165項目で、いずれも `ALL PASSED`。
 - 適用後の中間表は42行（未処理2、処理済み40）。既存行の追加5列はすべてNULL。適用前の件数は記録がなく、前後比較はできない（検証不可のため対象外とした）。
-- 削除と本登録の同時実行テストと、`schema.sql` の正式な `pg_dump` への置き換えは未実施。架空CSVの画面確認は別途実施した。 [ブラウザーでの確認範囲](../60-testing/manual-verification.md#弥生csvの複合仕訳)
+- `schema.sql` は適用後のDBの `pg_dump` に置き換え済み。削除と本登録の同時実行テストは未実施。架空CSVの画面確認は別途実施した。 [ブラウザーでの確認範囲](../60-testing/manual-verification.md#弥生csvの複合仕訳)
 
 ## 適用順の前提
 

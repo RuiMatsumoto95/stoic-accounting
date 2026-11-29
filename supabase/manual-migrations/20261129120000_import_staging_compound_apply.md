@@ -1,6 +1,6 @@
 # 弥生CSVの複合仕訳対応（段階1）の適用手順
 
-2026-11-29にSupabaseの試用環境へ適用し、対象のSQLテスト6本が成功しました。パーサーと確認画面は同日 `main`（`d2017b5`）にマージ済みです。同時実行テストと正式な定義ダンプへの置き換えは未実施です。 [適用結果](../../docs/20-database/migrations.md#変更sqlの順序と本番適用履歴)
+2026-11-29にSupabaseの試用環境へ適用し、対象のSQLテスト6本が成功しました。パーサーと確認画面は同日 `main`（`d2017b5`）にマージ済みです。定義ダンプへの置き換えは同日に完了し、同時実行テストは未実施です。 [適用結果](../../docs/20-database/migrations.md#変更sqlの順序と本番適用履歴)
 
 この変更は中間表の列・制約と本登録RPCを追加・更新します。別の環境への導入では、先にDB変更を適用・検証し、その後、弥生形式のパーサーと確認画面を同じ版で切り替えます。旧画面で複合仕訳の中間行を1行ずつ削除すると、そのグループを本登録できなくなります。
 
@@ -110,7 +110,7 @@ from public.import_staging;
 | [会社スコープ](20261112120000_company_support.test.sql) | `TEST RESULT: ALL PASSED` |
 | [年度確定](20261115120000_period_close.test.sql) | `TEST RESULT: ALL PASSED`（165項目） |
 
-検証結果を記録した後、適用済みDBの定義ダンプで `supabase/schema.sql` を更新し、文書の適用状況と `verified` を更新します。同時実行テストは未実施です。実施する場合は独立した2接続を用意してください。 [定義ダンプの更新手順](../../docs/50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する) [同時実行の手順](20261129120000_import_staging_compound_concurrency.md)
+検証結果を記録した後、適用済みDBの定義ダンプで `supabase/schema.sql` を更新します（実施済み）。同時実行テストは未実施です。実施する場合は独立した2接続を用意してください。 [定義ダンプの更新手順](../../docs/50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する) [同時実行の手順](20261129120000_import_staging_compound_concurrency.md)
 
 ### 6. 不具合があった場合の復旧
 

@@ -3,7 +3,7 @@
 --
 
 -- Dumped from database version 17.6
--- Dumped by pg_dump version 17.12
+-- Dumped by pg_dump version 17.11
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -2596,11 +2596,7 @@ CREATE TABLE public.import_staging (
     group_line_count integer,
     source_row integer,
     created_at timestamp with time zone DEFAULT now(),
-    CONSTRAINT import_staging_group_fields_check CHECK (
-        (entry_group_id IS NULL AND group_seq IS NULL AND group_line_count IS NULL)
-        OR (entry_group_id IS NOT NULL AND group_seq IS NOT NULL AND group_line_count IS NOT NULL
-            AND group_seq >= 1 AND group_line_count >= 2 AND group_seq <= group_line_count)
-    )
+    CONSTRAINT import_staging_group_fields_check CHECK ((((entry_group_id IS NULL) AND (group_seq IS NULL) AND (group_line_count IS NULL)) OR ((entry_group_id IS NOT NULL) AND (group_seq IS NOT NULL) AND (group_line_count IS NOT NULL) AND (group_seq >= 1) AND (group_line_count >= 2) AND (group_seq <= group_line_count))))
 );
 
 

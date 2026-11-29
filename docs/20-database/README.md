@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-11-29 @ d2017b5
+verified: 2026-11-29 @ c2d0f87
 code: [supabase/schema.sql, supabase/manual-migrations]
 related: [../README.md, tables.md, functions-rpc.md, triggers-constraints.md, security-rls.md, migrations.md]
 ---
 
 # データベース
 
-[スキーマ](../../supabase/schema.sql) は2026-11-15に取得した `public` の定義ダンプを基に、2026-11-29に適用した弥生CSVの複合仕訳対応を手で反映したもの。17表、1ビュー、57関数、45の行トリガー、15のRLSポリシーを収録する。正式な定義ダンプへの置き換えは未実施。下の各ページは、このスキーマとアプリの実装をもとに仕様を記載する。 [適用記録](migrations.md#変更sqlの順序と本番適用履歴)
+[スキーマ](../../supabase/schema.sql) は2026-11-29に弥生CSVの複合仕訳対応を適用した試用DBから取得した `public` の定義ダンプ（`pg_dump` 17.11、`--schema=public --schema-only --no-owner`）。17表、1ビュー、57関数、45の行トリガー、15のRLSポリシーを収録する。下の各ページは、このスキーマとアプリの実装をもとに仕様を記載する。 [適用記録](migrations.md#変更sqlの順序と本番適用履歴)
 
 | ページ | 内容 |
 | --- | --- |

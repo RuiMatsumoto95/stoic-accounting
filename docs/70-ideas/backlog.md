@@ -61,7 +61,6 @@
 | 大量データ時の集計と出力 | 要検証 | 損益計算書・貸借対照表はページを分けて明細を取得する。元帳・試算表・仕訳一覧や出力にも、件数が増えたときに集計対象がそろうかを確認する。 |
 | CSV確認画面の検証 | 要検証 | 補助科目の選択と本登録後の仕訳明細、税区分の警告、1,000件を超える一覧の画面表示を確認する。 [ブラウザーでの確認](../60-testing/manual-verification.md#弥生csvの複合仕訳) |
 | 複合仕訳の削除と本登録の同時実行 | 要検証 | 手順は作成済み。独立した2接続で両方の実行順を試し、待機・拒否や最終状態を確認する。 [同時実行の手順](../../supabase/manual-migrations/20261129120000_import_staging_compound_concurrency.md) |
-| `schema.sql` を正式な定義ダンプへ置き換える | 要検証 | 適用済みSQLから手で反映した5列、制約、本登録RPCを、対象DBの `pg_dump` と照合して置き換える。 [定義ダンプの更新手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する) |
 
 現行の制約と公開順序は [ソース公開とデモの設計判断](../40-decisions/ADR-0015-source-before-hosted-demo.md)、[履歴の設計判断](../40-decisions/ADR-0012-journal-change-history.md)、[セキュリティの現状](../10-architecture/security.md)、[現在の構築条件](../../README.md#動かし方) を参照。
 
