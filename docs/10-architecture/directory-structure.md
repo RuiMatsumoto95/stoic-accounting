@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-29 @ d2017b5
+verified: 2026-11-29 @ 7276fdd
 code: [app, actions, contexts, components, lib, public, supabase, __tests__, scripts, next.config.ts, tsconfig.json, vitest.config.mts, .github/workflows/test.yml]
 related: [README.md, tech-stack.md, company-scope.md, pdf.md, ../30-features/README.md, ../20-database/README.md]
 ---
@@ -26,6 +26,7 @@ components/
 lib/
   reports/                     帳票の取得・集計と所属確認
   pdf/                         フォント登録とPDF向け表示関数
+  report-pagination.ts        帳票などの取得結果のページ分割と仕訳IDの分割
   csv-import-groups.ts         CSV中間行の仕訳単位の集約と本登録可否
   直下のモジュール               DB接続、業務ロジック、入力処理など
 public/fonts/                  PDF用の同梱フォントとライセンス
@@ -46,7 +47,7 @@ docs/                          仕様・設計・運用などの文書
 | ブラウザーで共有する状態 | [app/layout.tsx](../../app/layout.tsx) が、表示設定 → 会社 → 会計期 → トースト通知の順でProviderを組み立てる。 |
 | 書き込み | `actions/` は会社選択・作成・アーカイブと会計期間管理のServer Actions。仕訳保存・CSV本登録・期首残高の処理は `lib/` の関数からSupabaseのRPCを呼ぶ。保存の制約は [データベース](../20-database/README.md)。 |
 | CSV取込 | [csv-import-yayoi.ts](../../lib/csv-import-yayoi.ts) が弥生形式を解析し、[csv-import.ts](../../lib/csv-import.ts) が中間行を書き込み・取得する。[csv-import-groups.ts](../../lib/csv-import-groups.ts) が確認画面のグループ順・明細順、仕訳件数と本登録の事前判定を扱う。 |
-| 帳票とPDF | `lib/reports/` の取得・集計処理、`app/api/pdf/` のルート、`components/pdf/` の文書定義を追う。画面ごとの入口は [画面別の機能](../30-features/README.md)。 |
+| 帳票とPDF | `lib/reports/` の取得・集計処理、`app/api/pdf/` のルート、`components/pdf/` の文書定義を追う。 [帳票データの取得](pdf.md#帳票データの取得) [画面別の機能](../30-features/README.md) |
 | テンプレート | DB定義と [journal-templates.ts](../../lib/journal-templates.ts) が残る。現在の仕訳入力と設定にテンプレート画面はない。 |
 
 ルートの `package.json` と `package-lock.json` が実行コマンドと依存関係を定義する。`next.config.ts`、`tsconfig.json`、`postcss.config.mjs`、`eslint.config.mjs`、`vitest.config.mts` はそれぞれの実行・開発設定。

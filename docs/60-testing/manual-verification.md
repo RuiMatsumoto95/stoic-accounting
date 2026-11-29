@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-11-29 @ d2017b5
-code: [app/journals/page.tsx, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/api/pdf, components/journals, components/csv-import, lib/csv-import-yayoi.ts, lib/csv-import-groups.ts, lib/journal-save.ts, __tests__/csv-import-groups.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
-related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/csv-import.md, ../50-operations/self-host.md]
+verified: 2026-11-29 @ 7276fdd
+code: [app/journals/page.tsx, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-import-yayoi.ts, lib/csv-import-groups.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
+related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
 
 # ブラウザーでの確認
@@ -32,3 +32,13 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 **2026-11-29の確認範囲**。ローカルの開発サーバーから試用環境のSupabaseに接続し、架空CSVで上記4種類のエラー表示を確認しました。単純仕訳1件と複合仕訳2件（中間表7行）の取込、複合仕訳のまとまり表示、日付の引き継ぎ、「仕訳ごと削除」、残り2件の本登録、仕訳日記帳での連番と貸借を確認しました。
 
 **未実施**。補助科目を持つ会社での画面確認、税区分の警告が出るケースの画面確認、1,000件を超えるデータでの画面確認、削除と本登録の同時実行テスト。1,000件を超える取得は模擬データを使った自動テストで確認しています。 [VitestとCI](vitest-and-ci.md#確認している範囲) [同時実行の手順](../../supabase/manual-migrations/20261129120000_import_staging_compound_concurrency.md)
+
+## 帳票の取得と表示
+
+1. 試用環境の対象期に数百件の架空仕訳を用意する。残高試算表（貸借・損益）、補助残高一覧、消費税集計表を開き、取得エラーが出ず、同じ期間の仕訳と集計結果が一致することを確認する。
+2. 残高試算表では科目別・補助科目の両タブで、貸借の当期損益の行と、貸借・損益それぞれの最下行を照合する。損失のある期では、当期借方と赤字の「△金額」が出る期末欄を確認する。 [貸借の仕様](../30-features/trial-balance.md) [損益の仕様](../30-features/pl-trial-balance.md)
+3. 両方のタブから出力したPDFをPDFビューアーで開き、最下行・赤字・内訳を画面と照合する。損益計算書と貸借対照表は、法人・個人の当期と前期の負数表示を画面とPDFで確認する。
+
+**2026-11-29の確認範囲**。最下行の変更時に、試用環境の小規模データで貸借・損益の試算表を開き、科目別・補助科目の両タブで最下行のラベルと金額を照合しました。
+
+**未確認**。試用環境のSupabaseにある数百件規模の仕訳をブラウザーで表示する経路、負数の赤字表示、PDFを開いての目視。350仕訳の集計とPDFの生成自体は自動テストの対象です。 [帳票の自動テスト](vitest-and-ci.md#帳票取得残高試算表のテスト)

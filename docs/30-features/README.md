@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-29 @ d2017b5
+verified: 2026-11-29 @ 7276fdd
 code: [app, components/csv-import, components/layout/NavLinks.tsx, components/layout/CompanySwitcher.tsx, contexts/CompanyContext.tsx, contexts/FiscalPeriodContext.tsx, components/print/PrintButton.tsx, components/pdf/PDFButton.tsx, lib/csv-import-yayoi.ts, lib/reports/scope.ts]
 related: [../README.md, ../20-database/README.md, journals.md, ledger.md, trial-balance.md, pl-trial-balance.md, subsidiary-ledger.md, subsidiary-balance.md, tax-summary.md, income-statement.md, balance-sheet.md, csv-import.md, opening-balances.md, settings.md, accounts.md]
 ---
@@ -13,8 +13,8 @@ related: [../README.md, ../20-database/README.md, journals.md, ledger.md, trial-
 | --- | --- | --- |
 | [仕訳日記帳](journals.md) | `/journals` | 入力・検索・訂正・複製・一括操作・出力 |
 | [総勘定元帳](ledger.md) | `/ledger` | 親と補助科目を合わせた明細・残高 |
-| [残高試算表（貸借）](trial-balance.md) | `/trial-balance` | 資産・負債・純資産の残高 |
-| [残高試算表（損益）](pl-trial-balance.md) | `/pl-trial-balance` | 収益・費用の残高 |
+| [残高試算表（貸借）](trial-balance.md) | `/trial-balance` | 資産・負債・純資産の残高と、当期損益が連動する負債・純資産合計 |
+| [残高試算表（損益）](pl-trial-balance.md) | `/pl-trial-balance` | 収益・費用の残高と、控除前所得または当期純損益 |
 | [補助元帳](subsidiary-ledger.md) | `/subsidiary-ledger` | 指定した補助科目の明細・残高 |
 | [補助残高一覧表](subsidiary-balance.md) | `/subsidiary-balance` | 補助科目別の残高と親科目別の小計 |
 | [消費税集計表](tax-summary.md) | `/tax-summary` | 指定日付範囲の税区分別・借貸別の金額 |

@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-26 @ 361f869
+verified: 2026-11-29 @ 7276fdd
 code: [package.json, vitest.config.mts, .github/workflows/test.yml, __tests__, supabase/manual-migrations, scripts/check-docs.mjs]
 related: [vitest-and-ci.md, sql-tests.md, manual-verification.md, ../50-operations/db-change-procedure.md]
 ---
@@ -12,6 +12,7 @@ related: [vitest-and-ci.md, sql-tests.md, manual-verification.md, ../50-operatio
 | 確かめたいこと | 検証 |
 | --- | --- |
 | 入力値の解釈、集計、保存の引数、エラー変換、会社の範囲 | [VitestとCI](vitest-and-ci.md) |
+| 大量の仕訳の分割取得、残高試算表の集計、PDF生成 | [帳票の自動テスト](vitest-and-ci.md#帳票取得残高試算表のテスト) |
 | 貸借一致、参照制約、権限、失敗時の取り消し、ロック | [SQLテスト](sql-tests.md) |
 | キー入力、フォーカス、会社・会計期の切り替え、画面と出力 | [ブラウザーでの確認](manual-verification.md) |
 | ドキュメントのヘッダー・参照と、確認以降のコード更新 | [ドキュメントの確認](../README.md#書き方の約束) |

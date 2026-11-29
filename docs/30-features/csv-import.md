@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-29 @ d2017b5
+verified: 2026-11-29 @ 7276fdd
 code: [app/csv-import/page.tsx, components/csv-import/CsvUploader.tsx, components/csv-import/StagingTable.tsx, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-groups.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
 related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md, ../60-testing/manual-verification.md, ADR-0016]
 ---

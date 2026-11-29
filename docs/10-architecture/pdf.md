@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-11-24 @ 95645b1
-code: [app/api/pdf, lib/reports, lib/financial-statements.ts, lib/report-pagination.ts, lib/individual-statement-rows.ts, lib/pdf, components/pdf, components/print/PrintButton.tsx, app/globals.css, public/fonts, __tests__/report-scope-pdf-d.test.ts, __tests__/financial-pdf-render-d.test.ts]
-related: [README.md, tech-stack.md, company-scope.md, error-handling.md, security.md, ../30-features/README.md]
+verified: 2026-11-29 @ 7276fdd
+code: [app/api/pdf, lib/reports, lib/financial-statements.ts, lib/report-pagination.ts, lib/balance-calculator.ts, lib/individual-statement-rows.ts, lib/pdf, components/pdf, components/print/PrintButton.tsx, app/globals.css, public/fonts, __tests__/report-scope-pdf-d.test.ts, __tests__/financial-pdf-render-d.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts]
+related: [README.md, tech-stack.md, company-scope.md, error-handling.md, security.md, ../30-features/README.md, ../60-testing/vitest-and-ci.md]
 ---
 
 # PDF生成
@@ -16,6 +16,16 @@ PDFは帳票の条件をもとにサーバーで仕訳などを取得し、Node.
 3. `lib/reports/` の処理が帳票のデータを組み立てる。損益計算書・貸借対照表は、対象期の会社が法人か個人かで計算と文書定義を切り替える。個人の財務諸表は見出し・科目行・小計を画面とPDFで共用する。
 4. `lib/pdf/fonts.ts` が同梱のNoto Sans CJK JP Regular 2.004を登録する。フォントは `public/fonts/NotoSansJP-Regular.otf` から読み込み、モジュール内で重複登録を防ぐ。ライセンスは [SIL Open Font License 1.1](../../public/fonts/OFL.txt)。
 5. `components/pdf/documents/` の文書を `renderToBuffer()` でPDFに変換し、`application/pdf` と `Content-Disposition: attachment` を返す。`PDFButton` は応答をBlobにしてブラウザーでダウンロードし、ページから渡されたファイル名を使う。
+
+## 帳票データの取得
+
+残高試算表（貸借・損益）、補助残高一覧、消費税集計表は、画面とPDFで同じ取得・集計処理を使う。これらの帳票と `getClosingBalance()` は、次の手順で仕訳と明細を取得する。
+
+1. 対象期の `journal_entries` のIDを `order('id')` で並べ、`readAllPages` で1ページ1,000件ずつ取得する。消費税集計表はここで指定の日付範囲に絞る。
+2. `readAllPagesByIds` は仕訳IDを既定で100件ずつに分ける。取得側はその単位で `journal_lines.entry_id` を絞り、`order('id')` で並べた全ページを読む。これにより、仕訳IDを1リクエストのURLに並べたときのHTTP 400と、1ページ分だけを集計したときの漏れを防ぐ。
+3. 補助残高一覧は取得した明細をアプリ側で補助科目IDに照合する。これでURLに補助科目IDの一覧を加えずに済む。
+
+損益計算書・貸借対照表の仕訳取得は、従来から `lib/financial-statements.ts` で仕訳IDを100件ずつに分けて全ページを取得している。取得処理と集計のテスト範囲は検証文書に記載する。 [ページ分割の実装](../../lib/report-pagination.ts) [期末残高の取得](../../lib/balance-calculator.ts) [帳票の自動テスト](../60-testing/vitest-and-ci.md#帳票取得残高試算表のテスト)
 
 ## ルート一覧
 
@@ -36,6 +46,7 @@ PDFは帳票の条件をもとにサーバーで仕訳などを取得し、Node.
 ## 表示と制約
 
 - 文書はA4。仕訳日記帳・総勘定元帳・補助元帳は横向き。共通ヘッダーは表題と期名を、共通フッターはページ番号と総ページ数を表示する。
+- 残高試算表（貸借・損益）の画面とPDFは、`TrialBalanceReport.summaryRow` を最下行に使う。従来の `grandOpening`・`grandDebit`・`grandCredit`・`grandClosing` はこの型から外した。補助残高一覧と消費税集計表はそれぞれの帳票の合計値を引き続き使う。
 - 仕訳日記帳は表題・期名・検索条件・列見出しを各ページに繰り返し、各表示行を改ページで分断しない。金額範囲は検索に適用するが、検索条件欄には印字しない。補足もPDFには含まない。
 - 総勘定元帳と補助元帳は、レスポンスヘッダーのファイル名に使う科目名を `encodeURIComponent` でエンコードする。他のルートは固定ファイル名を返す。
 - 仕訳日記帳の金額範囲は `Number()` で変換する。ルートと集計処理には、その値が有限かを明示的に検証する処理がない。元帳2ルートの `accountType` は、必須確認後にクエリの値を集計へ渡す。
