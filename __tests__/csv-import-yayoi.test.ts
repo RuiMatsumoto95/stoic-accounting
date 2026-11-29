@@ -6,6 +6,7 @@ vi.mock('@/lib/supabase', async () => {
 })
 
 import { parseYayoiCsvFile } from '@/lib/csv-import-yayoi'
+import { countStagingEntries } from '@/lib/csv-import-groups'
 import { ID, resetFakeDb, setTaxMethod, yayoiRow } from '@/__tests__/helpers/fake-supabase'
 import type { TaxMethod } from '@/lib/tax-codes'
 import { registerActiveCompany } from '@/lib/company-guard'
@@ -34,6 +35,10 @@ describe('parseYayoiCsvFile: 正常系（識別フラグ 2000）', () => {
     expect(warnings).toEqual([])
     expect(rows).toEqual([
       {
+        entry_group_id: null,
+        group_seq: null,
+        group_line_count: null,
+        source_row: 1,
         raw_date: '2026-04-01',
         raw_debit_account: '消耗品費',
         raw_debit_sub_account: '',
@@ -87,8 +92,8 @@ describe('parseYayoiCsvFile: 実際の出力形式（25列・和暦）と行番�
   it('25列の行（末尾の列が無い）と和暦の日付を読める', async () => {
     const data = [
       yayoiRow({ date: 'R.08/04/01', debit: '現金', credit: '売上高', debitTax: '対象外', creditTax: '対象外', description: '1月売上入金' }),
-      yayoiRow({ flag: '2110', date: 'R.08/04/01' }),
-      yayoiRow({ flag: '2101', date: 'R.08/04/01' }),
+      yayoiRow({ flag: '2110', date: 'R.08/04/01', debit: '', debitAmount: '0', description: '先頭明細' }),
+      yayoiRow({ flag: '2101', date: 'R.08/04/01', credit: '', creditAmount: '0', description: '末尾明細' }),
       yayoiRow({ date: 'R.08/04/01', debit: '消耗品費', credit: '普通預金', creditSub: 'A銀行', description: '事務用品購入' }),
     ].map((r) => r.slice(0, 25))
     expect(data[0]).toHaveLength(25)
@@ -97,9 +102,11 @@ describe('parseYayoiCsvFile: 実際の出力形式（25列・和暦）と行番�
     expect(errors).toEqual([])
     expect(rows.map((r) => [r.raw_date, r.raw_description, r.debit_tax_code_id])).toEqual([
       ['2026-04-01', '1月売上入金', 'OUT_OF_SCOPE'],
+      ['2026-04-01', '先頭明細', null],
+      ['2026-04-01', '末尾明細', null],
       ['2026-04-01', '事務用品購入', null],
     ])
-    expect(warnings.map((w) => w.row)).toEqual([2, 3])
+    expect(warnings).toEqual([])
   })
 
   it('第2引数で行番号の起点を変えられる（見出し行を除いて渡す場合は 2）', async () => {
@@ -109,11 +116,140 @@ describe('parseYayoiCsvFile: 実際の出力形式（25列・和暦）と行番�
 })
 
 describe('parseYayoiCsvFile: 複合仕訳', () => {
-  it.each(['2110', '2100', '2101'])('識別フラグ %s は警告を出してスキップする（行番号つき）', async (flag) => {
-    const { rows, errors, warnings } = await parseYayoiCsvFile([yayoiRow({}), yayoiRow({ flag })])
-    expect(rows).toHaveLength(1)
+  // 旧仕様では複合仕訳を警告付きでスキップ。現在は正しい振替伝票を取り込み、壊れたグループをエラーにする。
+  function opening(overrides: Parameters<typeof yayoiRow>[0] = {}) {
+    return yayoiRow({ flag: '2110', debit: '', debitAmount: '0', creditAmount: '36', ...overrides })
+  }
+  function ending(overrides: Parameters<typeof yayoiRow>[0] = {}) {
+    return yayoiRow({ flag: '2101', debitAmount: '36', credit: '', creditAmount: '0', ...overrides })
+  }
+
+  it('見本の構造を架空データで再現し、31中間行に単純11件と複合4件を保持する', async () => {
+    const singleRows = (length: number) => Array.from({ length }, () => yayoiRow({ debitAmount: '29', creditAmount: '29' }))
+    const voucher = (lines: number) => [
+      opening({ creditAmount: String(17 * (lines - 1)) }),
+      ...Array.from({ length: lines - 2 }, () => ending({ flag: '2100', debitAmount: '17' })),
+      ending({ debitAmount: '17' }),
+    ]
+    const input = [...singleRows(7), ...voucher(6), ...voucher(8), ...singleRows(4), ...voucher(3), ...voucher(3)]
+    let groupNumber = 0
+    const { rows, errors, warnings } = await parseYayoiCsvFile(input, 1, 'fixture-company', () => String(++groupNumber))
+    expect({ errors, warnings }).toEqual({ errors: [], warnings: [] })
+    expect(rows).toHaveLength(31)
+    expect(countStagingEntries(rows)).toBe(15)
+    expect(rows.filter(row => row.entry_group_id === null)).toHaveLength(11)
+    expect(rows.filter(row => row.group_seq === 1).map(row => [row.source_row, row.group_line_count, row.predicted_account_id]))
+      .toEqual([[8, 6, null], [14, 8, null], [26, 3, null], [29, 3, null]])
+  })
+
+  // 摘要の前後の空白は単純仕訳と同じく削る（仕訳の摘要に空白が残らないようにするため）
+  it('両側に金額があれば借方・貸方に分け、行番号と元の摘要（前後の空白なし）を両行に残す', async () => {
+    const { rows, errors, warnings } = await parseYayoiCsvFile([
+      opening({
+        debit: '普通預金', debitSub: 'A銀行', debitAmount: '11', debitTax: '架空税区分',
+        creditAmount: '36', description: ' 元の摘要 ',
+      }),
+      ending({ debitAmount: '25', creditTax: '使わない税区分' }),
+    ], 7, 'fixture-company', () => 'fixed-group')
     expect(errors).toEqual([])
-    expect(warnings).toEqual([{ row: 2, message: '複合仕訳のためスキップしました' }])
+    expect(warnings).toMatchObject([{ row: 7, column: '借方税区分' }])
+    expect(rows.map(row => [row.group_seq, row.source_row, row.raw_debit_amount, row.raw_credit_amount, row.raw_description]))
+      .toEqual([[1, 7, 11, 0, '元の摘要'], [2, 7, 0, 36, '元の摘要'], [3, 8, 25, 0, '']])
+    expect(rows.every(row => row.entry_group_id === 'fixed-group' && row.group_line_count === 3)).toBe(true)
+    expect(rows[0]).toMatchObject({
+      predicted_account_id: ID.bank, debit_sub_account_id: ID.bankA, debit_tax_code_id: 'OUT_OF_SCOPE',
+      counter_account_id: null, credit_sub_account_id: null, credit_tax_code_id: null,
+      raw_credit_account: '', raw_credit_sub_account: '', raw_credit_tax_code: '',
+    })
+    expect(rows[0].parse_warnings).toHaveLength(1)
+    expect(rows[1]).toMatchObject({
+      predicted_account_id: null, debit_sub_account_id: null, debit_tax_code_id: null,
+      raw_debit_account: '', raw_debit_sub_account: '', raw_debit_tax_code: '', parse_warnings: [],
+    })
+  })
+
+  it('後続行の日付が空なら先頭を引き継ぎ、表記違いの同一日を許容する。伝票No.と後続のタイプは見ない', async () => {
+    const { rows, errors, warnings } = await parseYayoiCsvFile([
+      opening({ date: 'R.08/4/1', voucherNo: '12', debitTax: '無視' }),
+      ending({ flag: '2100', date: '', type: '', voucherNo: '34', debitAmount: '19', credit: '科目マスタにない科目', creditTax: '無視' }),
+      ending({ date: '20260401', type: '2', voucherNo: '56', debitAmount: '17' }),
+    ])
+    expect({ errors, warnings }).toEqual({ errors: [], warnings: [] })
+    expect(rows.map(row => row.raw_date)).toEqual(['2026-04-01', '2026-04-01', '2026-04-01'])
+  })
+
+  it('先頭と異なる日付を後続の行・列付きで拒否する', async () => {
+    const { rows, errors } = await parseYayoiCsvFile([opening(), ending({ date: '2026-04-02' })], 4)
+    expect(rows).toEqual([])
+    expect(errors).toMatchObject([{ row: 5, column: '取引日付', message: expect.stringContaining('一致しません') }])
+  })
+
+  it('先頭の日付は必須で、後続も空欄の場合は先頭を示す', async () => {
+    const { errors } = await parseYayoiCsvFile([opening({ date: '' }), ending({ date: '' })])
+    expect(errors).toMatchObject([{ row: 1, column: '取引日付' }])
+  })
+
+  it.each(['2100', '2101'])('開始なしの %s はエラーにする', async flag => {
+    const { rows, errors, warnings } = await parseYayoiCsvFile([yayoiRow({ flag })], 5)
+    expect(rows).toEqual([])
+    expect(errors).toMatchObject([{ row: 5, column: '識別フラグ', value: flag, message: expect.stringContaining('開始行') }])
+    expect(warnings).toEqual([])
+  })
+
+  it.each([undefined, '2110', '2000', '2111', '9999'])('次の %s より先に閉じていなければ開始行を示す', async flag => {
+    const { errors, warnings } = await parseYayoiCsvFile([opening(), ...(flag ? [yayoiRow({ flag })] : [])], 7)
+    expect(errors[0]).toMatchObject({ row: 7, column: '識別フラグ', message: expect.stringContaining('2101で閉じていません') })
+    expect(warnings).toEqual([])
+  })
+
+  it('貸借が一致しなければ両方の合計を示す', async () => {
+    const { rows, errors } = await parseYayoiCsvFile([opening(), ending({ debitAmount: '31' })])
+    expect(rows).toEqual([])
+    expect(errors).toMatchObject([{ row: 1, message: expect.stringMatching(/借方合計 31 と貸方合計 36/) }])
+  })
+
+  it('安全整数を超える合計でも1円の差を検出する', async () => {
+    const input = Array.from({ length: 901 }, (_, index) => yayoiRow({
+      flag: index === 0 ? '2110' : index === 900 ? '2101' : '2100',
+      debitAmount: '9999999999999',
+      creditAmount: index === 900 ? '9999999999998' : '9999999999999',
+    }))
+    const { errors } = await parseYayoiCsvFile(input)
+    expect(errors).toMatchObject([{ row: 1, message: expect.stringContaining('一致しません') }])
+  })
+
+  it('空の行と2明細未満の伝票を拒否する', async () => {
+    const { rows, errors } = await parseYayoiCsvFile([opening(), ending({ debitAmount: '0' })])
+    expect(rows).toEqual([])
+    expect(errors).toMatchObject([
+      { row: 2, column: '借方金額' },
+      { row: 1, message: expect.stringContaining('2明細以上') },
+    ])
+  })
+
+  it.each(['1', '2'])('タイプ %s は科目が揃っていても伝票単位で拒否する', async type => {
+    const { rows, errors, warnings } = await parseYayoiCsvFile([
+      yayoiRow({ flag: '2110', type }), yayoiRow({ flag: '2100' }), yayoiRow({ flag: '2101' }),
+    ])
+    expect({ rows, errors, warnings }).toEqual({
+      rows: [], errors: [{
+        row: 1, column: 'タイプ', value: type, message: '複数行の入金・出金伝票は未対応です（振替伝票のみ対応）',
+      }], warnings: [],
+    })
+  })
+
+  it.each(['0', '', '9'])('先頭のタイプ %s は受け付けない', async type => {
+    const { errors } = await parseYayoiCsvFile([opening({ type }), ending()])
+    expect(errors).toMatchObject([{ row: 1, column: 'タイプ', value: type }])
+  })
+
+  it.each(['借方', '貸方'])('%sの科目が空なら金額を捨てずにエラーにする', async side => {
+    const { rows, errors } = await parseYayoiCsvFile([
+      opening(side === '貸方' ? { credit: '' } : undefined),
+      ending(side === '借方' ? { debit: '' } : undefined),
+    ])
+    expect(rows).toEqual([])
+    expect(errors).toMatchObject([{ row: side === '貸方' ? 1 : 2, column: side + '勘定科目', value: '' }])
   })
 })
 
@@ -237,8 +373,8 @@ describe('parseYayoiCsvFile: エラー', () => {
       yayoiRow({ description: '4' }),
     ])
     expect(rows.map((r) => r.raw_description)).toEqual(['1', '4'])
-    expect(errors.map((e) => [e.row, e.column])).toEqual([[3, '取引日付']])
-    expect(warnings).toEqual([{ row: 2, message: '複合仕訳のためスキップしました' }])
+    expect(errors.map((e) => [e.row, e.column])).toEqual([[2, '識別フラグ'], [3, '取引日付']])
+    expect(warnings).toEqual([])
   })
 })
 
@@ -252,6 +388,7 @@ describe('parseYayoiCsvFile: 識別フラグの扱い', () => {
     expect(rows.map((r) => [r.raw_debit_account, r.raw_credit_account, r.raw_debit_amount, r.raw_description])).toEqual([
       ['消耗品費', '現金', 33, '伝票テスト'],
     ])
+    expect(rows[0]).toMatchObject({ entry_group_id: null, group_seq: null, group_line_count: null, source_row: 1 })
   })
 
   it('未知の識別フラグは、行番号つきの警告を出してスキップする', async () => {

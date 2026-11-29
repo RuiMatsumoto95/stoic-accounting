@@ -30,6 +30,10 @@ describe('parseCsvFile（独自形式）: 正常系', () => {
     expect(warnings).toEqual([])
     expect(rows).toEqual([
       {
+        entry_group_id: null,
+        group_seq: null,
+        group_line_count: null,
+        source_row: 2,
         raw_date: '2026-04-01',
         raw_debit_account: '消耗品費',
         raw_debit_sub_account: '',
@@ -50,6 +54,11 @@ describe('parseCsvFile（独自形式）: 正常系', () => {
         is_processed: false,
       },
     ])
+  })
+
+  it('見出しを含めた元の行番号を持つ', async () => {
+    const { rows } = await parseCsvFile([customRow({}), customRow({ date: '不正' }), customRow({})])
+    expect(rows.map(row => row.source_row)).toEqual([2, 4])
   })
 
   it('補助科目・エイリアス・置換ルールを解決する', async () => {

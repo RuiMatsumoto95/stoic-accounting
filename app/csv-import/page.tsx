@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useCompany } from '@/contexts/CompanyContext'
 import { assertActiveCompany } from '@/lib/company-guard'
@@ -9,7 +9,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import CsvUploader from '@/components/csv-import/CsvUploader'
 import StagingTable from '@/components/csv-import/StagingTable'
-import { StagingRow } from '@/lib/csv-import'
+import { fetchStagingRows, type StagingRow } from '@/lib/csv-import'
+import { getStagingRegistrationIssue, groupStagingRows } from '@/lib/csv-import-groups'
 import { useCurrentPeriod } from '@/contexts/FiscalPeriodContext'
 import { useToast } from '@/lib/toast'
 import { isAppError } from '@/lib/errors'
@@ -44,12 +45,17 @@ export default function CsvImportPage() {
   const { period } = useCurrentPeriod()
   const closed = isPeriodClosed(period)
   const toast = useToast()
+  const notifyError = toast.error
   const [accounts, setAccounts] = useState<Account[]>([])
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([])
   const [stagingRows, setStagingRows] = useState<StagingRow[]>([])
+  const [stagingStatus, setStagingStatus] = useState<'loading' | 'ready' | 'error'>('loading')
+  const stagingRequest = useRef(0)
+  const [stagingWrite, setStagingWrite] = useState<'edit' | 'register' | null>(null)
+  const writing = useRef(false)
+  const [uploading, setUploading] = useState(false)
+  const uploadInProgress = useRef(false)
   const [mappingRules, setMappingRules] = useState<MappingRule[]>([])
-  const [registering, setRegistering] = useState(false)
-  const [registerMessage, setRegisterMessage] = useState('')
   const [registerError, setRegisterError] = useState('')
   const [registerReason, setRegisterReason] = useState('')
 
@@ -80,15 +86,20 @@ export default function CsvImportPage() {
   }, [])
 
   const fetchStaging = useCallback(async () => {
-    const { data, error } = await supabase
-      .from('import_staging')
-      .select('*')
-      .eq('company_id', company.id)
-      .eq('is_processed', false)
-      .order('raw_date', { ascending: true })
-    if (error) { console.error(error); return }
-    setStagingRows((data as StagingRow[]) ?? [])
-  }, [company.id])
+    const request = ++stagingRequest.current
+    setStagingStatus('loading')
+    try {
+      const rows = await fetchStagingRows(company.id)
+      if (request !== stagingRequest.current) return
+      setStagingRows(rows)
+      setStagingStatus('ready')
+    } catch (error) {
+      if (request !== stagingRequest.current) return
+      console.error(error)
+      setStagingStatus('error')
+      notifyError('取込データを取得できませんでした')
+    }
+  }, [company.id, notifyError])
 
   const fetchMappingRules = useCallback(async () => {
     const { data, error } = await supabase
@@ -105,45 +116,49 @@ export default function CsvImportPage() {
     fetchTaxCodes()
     fetchStaging()
     fetchMappingRules()
+    return () => { stagingRequest.current++ }
   }, [fetchAccounts, fetchTaxCodes, fetchStaging, fetchMappingRules])
 
-  const handleUploaded = () => {
-    fetchStaging()
+  const handleUploadingChange = (value: boolean) => {
+    uploadInProgress.current = value
+    setUploading(value)
   }
 
-  const handleStagingChanged = () => {
-    fetchStaging()
-  }
+  const entries = useMemo(() => groupStagingRows(stagingRows), [stagingRows])
+  const registrationIssue = getStagingRegistrationIssue(entries)
 
-  // 借方科目・貸方科目が全行設定済みであれば本登録可能（税区分NULLは許容）
-  const canRegister =
-    stagingRows.length > 0 &&
-    stagingRows.every((row) => !!row.predicted_account_id && !!row.counter_account_id)
-
-  const handleRegister = async () => {
-    if (closed) { setRegisterError('この期は確定済みです。設定画面で確定を解除してください。'); return }
-    setRegisterError('')
-    setRegisterMessage('')
-    setRegisterReason('')
-    if (!period) { setRegisterError('現在の会計期間が設定されていません。'); return }
-    setRegistering(true)
+  const runStagingWrite = async (kind: 'edit' | 'register', write: () => Promise<void>) => {
+    if (closed || stagingStatus !== 'ready' || writing.current || uploadInProgress.current) return
+    writing.current = true
+    setStagingWrite(kind)
 
     try {
-      // 全件を DB 関数で1トランザクションに登録する（日付・借貸・金額・会計期間は DB 側で検証。
-      // 登録済み・存在しない取込データも拒否される）。処理順は画面に表示している順 = エラーの「n行目」と一致
-      // 補助科目（debit_sub_account_id / credit_sub_account_id）は従来どおり未対応
-      const count = await importStagingEntries(period.id, stagingRows.map((r) => r.id), company.id)
-      toast.success(`${count}件の仕訳を登録しました。`)
-      fetchStaging()
-    } catch (e) {
-      console.error(e)
-      setRegisterError('本登録に失敗しました。登録はすべて取り消されました。')
-      setRegisterReason(isAppError(e) ? e.message : 'データベースとの通信に失敗しました。')
-      // 通信エラーで結果が分からない場合に備えて、取込データの最新状態を読み直す
-      fetchStaging()
+      await write()
     } finally {
-      setRegistering(false)
+      // 通信結果が不明なときも最新の状態を読み直す。
+      await fetchStaging()
+      writing.current = false
+      setStagingWrite(null)
     }
+  }
+
+  const handleRegister = () => {
+    if (registrationIssue !== null) return
+    if (!period) { setRegisterError('現在の会計期間が設定されていません。'); return }
+    void runStagingWrite('register', async () => {
+      setRegisterError('')
+      setRegisterReason('')
+      try {
+        // 表示順を使い、RPCのエラーの「n件目の仕訳」と画面を揃える。補助科目もRPCで反映する。
+        const ids = entries.flatMap(entry => entry.rows.map(row => row.id))
+        const count = await importStagingEntries(period.id, ids, company.id)
+        toast.success(`${count}件の仕訳を登録しました。`)
+      } catch (e) {
+        console.error(e)
+        setRegisterError('本登録に失敗しました。')
+        setRegisterReason(isAppError(e) ? e.message : 'データベースとの通信に失敗しました。')
+      }
+    })
   }
 
   const handleAddRule = async () => {
@@ -191,7 +206,9 @@ export default function CsvImportPage() {
 
       {/* アップロードエリア */}
       {/* 入力無効化は案内のため。保存時はDBの年度ロックが最終防御となる。 */}
-      <fieldset disabled={closed} className="min-w-0"><CsvUploader onUploaded={handleUploaded} /></fieldset>
+      <fieldset disabled={closed || stagingWrite !== null} className="min-w-0">
+        <CsvUploader onUploaded={fetchStaging} onUploadingChange={handleUploadingChange} />
+      </fieldset>
 
       {/* ルール管理エリア */}
       <div className="border rounded-lg p-4 space-y-4">
@@ -283,43 +300,54 @@ export default function CsvImportPage() {
       </div>
 
       {/* 確認・修正テーブル */}
-      <fieldset disabled={closed} className="min-w-0 border rounded-lg p-4 space-y-4">
+      <section className="min-w-0 border rounded-lg p-4 space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">
-            取込データ確認{stagingRows.length > 0 && `（${stagingRows.length}件）`}
+            取込データ確認{entries.length > 0 && `（${entries.length}件）`}
           </h2>
         </div>
 
-        <StagingTable
-          rows={stagingRows}
-          accounts={accounts}
-          taxCodes={taxCodes}
-          onChanged={handleStagingChanged}
-          onError={(msg) => toast.error(msg)}
-        />
-
-        {stagingRows.length > 0 && (
-          <div className="pt-2">
-            {registerError && (
-              <div className="text-sm text-red-500 mb-3">{registerError}</div>
-            )}
-            {registerReason && (
-              <p className="text-sm text-red-500 mb-3">{registerReason}</p>
-            )}
-            {registerMessage && (
-              <div className="text-sm text-green-600 mb-3">{registerMessage}</div>
-            )}
-            {!canRegister && (
-              <p className="text-sm text-amber-600 mb-3">
-                すべての行に借方科目と貸方科目を設定してください。
-              </p>
-            )}
-            <Button onClick={handleRegister} disabled={closed || !canRegister || registering}>
-              {registering ? '登録中...' : '本登録'}
-            </Button>
+        {stagingStatus === 'loading' && <p role="status" className="text-sm">取込データを読み込み中です</p>}
+        {stagingStatus === 'error' && (
+          <div className="flex flex-wrap items-center gap-3">
+            <p role="alert" className="text-sm text-destructive">取込データを取得できませんでした。</p>
+            <Button variant="outline" onClick={fetchStaging}>再読み込み</Button>
           </div>
         )}
-      </fieldset>
+        <fieldset disabled={closed || uploading || stagingWrite !== null || stagingStatus !== 'ready'} className="min-w-0">
+          {(stagingStatus === 'ready' || entries.length > 0) && (
+            <StagingTable
+              entries={entries}
+              accounts={accounts}
+              taxCodes={taxCodes}
+              onWrite={write => { void runStagingWrite('edit', write) }}
+              onError={notifyError}
+            />
+          )}
+
+          {entries.length > 0 && (
+            <div className="pt-2">
+              {registerError && (
+                <div className="text-sm text-red-500 mb-3">{registerError}</div>
+              )}
+              {registerReason && (
+                <p className="text-sm text-red-500 mb-3">{registerReason}</p>
+              )}
+              {stagingStatus === 'ready' && registrationIssue === 'missing-lines' && (
+                <p role="alert" className="text-sm text-amber-700 mb-3">複合仕訳の明細が不足しています。</p>
+              )}
+              {stagingStatus === 'ready' && registrationIssue === 'missing-accounts' && (
+                <p className="text-sm text-amber-600 mb-3">
+                  単純仕訳は借方・貸方の両方、複合仕訳は金額のある側に科目を設定してください。
+                </p>
+              )}
+              <Button onClick={handleRegister} disabled={registrationIssue !== null}>
+                {stagingWrite === 'register' ? '登録中...' : '本登録'}
+              </Button>
+            </div>
+          )}
+        </fieldset>
+      </section>
     </div>
   )
 }

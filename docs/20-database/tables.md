@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-11-24 @ cc4d9d2
-code: [supabase/schema.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
+verified: 2026-11-29 @ d30668d # 基点と未コミットの作業ツリーを照合
+code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
 related: [README.md, triggers-constraints.md, security-rls.md]
 ---
 
@@ -328,6 +328,18 @@ CSV取り込みの中間データ。元の文字列、科目・税区分の照�
 - 外部キー `(debit_sub_account_id, company_id)` → `accounts(id, company_id)`、削除時 `SET NULL (debit_sub_account_id)`
 - 外部キー `(debit_tax_code_id)` → `tax_codes(id)`、削除時 `SET NULL`
 - 外部キー `(predicted_account_id, company_id)` → `accounts(id, company_id)`
+
+#### 複合仕訳の取込列
+
+| 列 | 型 | NULL | 既定値 | 用途 |
+| --- | --- | --- | --- | --- |
+| `entry_group_id` | `uuid` | 可 | — | 弥生形式の複合仕訳をまとめるID |
+| `group_seq` | `integer` | 可 | — | グループ内の明細順。1始まり |
+| `group_line_count` | `integer` | 可 | — | 借方・貸方を分割した後の予定中間行数 |
+| `source_row` | `integer` | 可 | — | 元CSVの行番号。同じ行から分割した中間行では同じ値 |
+| `created_at` | `timestamptz` | 可 | `now()` | 並べ替え用の取込時刻。既存行はNULL |
+
+グループ用の最初の3列はすべて指定するか、すべてNULLとする。`(entry_group_id, group_seq)` は一意。予定は2行以上で、明細順は1から予定数まで。元の摘要は各中間行の `raw_description` に保持する。段階1のDB変更は2026-11-29にSupabaseの試用環境へ適用済み。 [変更SQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.sql) [適用記録](migrations.md#変更sqlの順序と本番適用履歴)
 
 ### `mapping_rules`
 

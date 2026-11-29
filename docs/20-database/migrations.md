@@ -1,19 +1,19 @@
 ---
 status: 現行
-verified: 2026-11-26 @ 361f869
+verified: 2026-11-29 @ d30668d # 基点と未コミットの作業ツリーを照合。DB適用とSQLテストは利用者の報告
 code: [supabase/schema.sql, supabase/manual-migrations]
 related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md]
 ---
 
 # 手動マイグレーション
 
-[手動マイグレーション](../../supabase/manual-migrations/) には28ファイルがある。変更SQLが10本、テストSQLが9本（うち1本はローカル専用）、適用手順・同時実行手順・検証報告が9本。
+[手動マイグレーション](../../supabase/manual-migrations/) には32ファイルがある。変更SQLが11本、テストSQLが10本（うち1本はローカル専用）、適用手順・同時実行手順・検証報告が11本。
 
-変更SQLは既存DBに対して Supabase SQL Editor で手動適用した履歴で、Supabase CLI のマイグレーション履歴には登録されない。[スキーマ](../../supabase/schema.sql) は2026-11-15の年度確定適用後に取得した `public` の定義のみの `pg_dump` 出力で、psqlの制限開始・解除のメタコマンド2行を除いて収録する。psqlで定義ダンプを読み込んだDBでは、反映済みの変更SQLを再実行しない。 [定義ダンプの更新手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する)
+変更SQLは既存DBに対してSupabase SQL Editorで手動適用し、Supabase CLIのマイグレーション履歴には登録しない。[スキーマ](../../supabase/schema.sql) は2026-11-15に取得した `public` の定義ダンプを基に、2026-11-29に適用した弥生CSVの複合仕訳対応のDB定義を手作業で反映したもの。次回の正式なダンプで置き換える。スキーマファイルを読み込んだDBでは、反映済みの変更SQLを再実行しない。 [定義ダンプの更新手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する)
 
 ## 変更SQLの順序と本番適用履歴
 
-変更SQLを適用順に並べる。テスト・手順・検証報告を含め、格納されている全28ファイルを掲載する。適用日と結果は下の表に記録する。変更内容や検証方法は各SQL・適用手順・検証報告を参照。ファイル名の時刻は適用日時の証跡としては扱わない。 [DB変更の手順](../50-operations/db-change-procedure.md)
+変更SQLを適用順に並べる。テスト・手順・検証報告を含め、格納されている全32ファイルを掲載する。適用日と結果は下の表に記録する。変更内容や検証方法は各SQL・適用手順・検証報告を参照。ファイル名の時刻は適用日時の証跡としては扱わない。 [DB変更の手順](../50-operations/db-change-procedure.md)
 
 | 順 | 変更SQL | 変更内容 | 本番での適用・確認 | 関連ファイル |
 | --- | --- | --- | --- | --- |
@@ -27,12 +27,20 @@ related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md]
 | 8 | [20261114180000_opening_balances.sql](../../supabase/manual-migrations/20261114180000_opening_balances.sql) | 手動期首残高3表、導出・繰越・手動設定のRPCを追加。 | 2026-11-14。本番適用時のテスト52項目が通過。 | [テストSQL](../../supabase/manual-migrations/20261114180000_opening_balances.test.sql)・[適用](../../supabase/manual-migrations/20261114180000_opening_balances_apply.md)・[同時実行](../../supabase/manual-migrations/20261114180000_opening_balances_concurrency.md) |
 | 9 | [20261114190000_grant_opening_balance_account_ok.sql](../../supabase/manual-migrations/20261114190000_grant_opening_balance_account_ok.sql) | 明細トリガーから呼ぶ `opening_balance_account_ok` の `EXECUTE` を `anon`／`authenticated` に付与。 | 2026-11-14。付与漏れの修正として本番へ手動適用。本体の変更SQLにも反映済み。 | — |
 | 10 | [20261115120000_period_close.sql](../../supabase/manual-migrations/20261115120000_period_close.sql) | 年度確定・解除、確定前チェック、変更ガードと確定履歴を追加。 | 2026-11-15。本番テスト165項目が通過し、同日の本番ダンプで定義を確認。 | [テストSQL](../../supabase/manual-migrations/20261115120000_period_close.test.sql)・[ローカル専用テストSQL](../../supabase/manual-migrations/20261115120000_period_close.test_local.sql)・[適用](../../supabase/manual-migrations/20261115120000_period_close_apply.md)・[同時実行](../../supabase/manual-migrations/20261115120000_period_close_concurrency.md)・[SQL検証報告](../../supabase/manual-migrations/step3-sql-report.md) |
+| 11 | [20261129120000_import_staging_compound.sql](../../supabase/manual-migrations/20261129120000_import_staging_compound.sql) | 弥生形式の複合仕訳を本登録するための中間表とRPCを変更し、補助科目の本登録を全形式で反映する。 | 2026-11-29に利用者がSupabaseの試用環境（テストデータのみ）に適用。結果は下記。 | [テストSQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.test.sql)・[適用](../../supabase/manual-migrations/20261129120000_import_staging_compound_apply.md)・[同時実行](../../supabase/manual-migrations/20261129120000_import_staging_compound_concurrency.md) |
+
+### 弥生CSV複合仕訳のDB適用結果（2026-11-29、利用者報告）
+
+- SQL Editorの結果は、新規テスト35/35、`atomic_journal_save` 88/88、`enforce_journal_balance` 18/18、`auto_reference_number` 45項目、`company_support` 136項目、`period_close` 165項目で、いずれも `ALL PASSED`。
+- 適用後の中間表は42行（未処理2、処理済み40）。追加5列に値が入った既存行は0行。適用前はSQL Editorの複数文実行で最後の結果だけが表示されたため件数記録がなく、前後の比較は未確認。
+- 削除と本登録の同時実行テストは実施しない判断。ブラウザーでの画面操作と、CSV取込からDB本登録までの通し確認は未実施。
 
 ## 適用順の前提
 
 - 仕訳の変更は、連鎖UPDATEのログ除外 → 原子化（A） → アプリの全保存経路をRPCに切り替えて確認 → 借貸一致の遅延制約（B）の順。Bの適用後、ヘッダーだけの挿入はコミットできない。
 - 会社のアーカイブは会社対応の後、期首残高は繰越先を持つ会社対応後のスキーマに適用する。初回の期首残高適用後、補助関数の実行権限不足で `anon` の保存に失敗したため、同日に追加の `GRANT` を適用した。期首残高の更新版テスト66項目は、11-15の年度確定適用後にも本番で通過した。
 - 年度確定は期首残高と繰越の導入後に適用する。11-15の記録では適用前後の件数を照合し、年度確定に加えて会社対応・アーカイブ・期首残高のテストが通過した。SQL検証報告にある本番適用保留の記載は、適用前の検証段階の記録。
+- 弥生CSVの複合仕訳対応は、段階1のDB変更の適用と確認を済ませ、段階2のパーサーと段階3の確認画面を同時に公開する。補助科目の反映は段階1の適用後から全形式に及ぶ。 [適用手順](../../supabase/manual-migrations/20261129120000_import_staging_compound_apply.md)
 
 ## テストSQLと同時実行確認
 

@@ -2,21 +2,27 @@ import { assertActiveCompany, getRegisteredCompanyId } from './company-guard'
 import { supabase } from '@/lib/supabase'
 import { normalizeText } from '@/lib/account-search'
 import { parseCsvAmount } from '@/lib/csv-amount'
+import { readAllPages } from '@/lib/report-pagination'
 
 // --- Public Types ---
 
 export type StagingRow = {
   id: string
-  raw_date: string
+  created_at: string | null
+  entry_group_id: string | null
+  group_seq: number | null
+  group_line_count: number | null
+  source_row: number | null
+  raw_date: string | null
   raw_debit_account: string | null
   raw_debit_sub_account: string | null
   raw_debit_tax_code: string | null
-  raw_debit_amount: number
+  raw_debit_amount: number | null
   raw_credit_account: string | null
   raw_credit_sub_account: string | null
   raw_credit_tax_code: string | null
-  raw_credit_amount: number
-  raw_description: string
+  raw_credit_amount: number | null
+  raw_description: string | null
   predicted_account_id: string | null
   debit_sub_account_id: string | null
   debit_tax_code_id: string | null
@@ -24,7 +30,7 @@ export type StagingRow = {
   credit_sub_account_id: string | null
   credit_tax_code_id: string | null
   parse_warnings: string[] | null
-  is_processed: boolean
+  is_processed: boolean | null
 }
 
 export type CsvImportError = {
@@ -41,8 +47,12 @@ export type CsvImportWarning = {
   message: string
 }
 
-// Shape inserted into import_staging (excludes generated 'id')
-export type ParsedStagingRow = Omit<StagingRow, 'id'>
+export type ParsedStagingRow = Omit<StagingRow, 'id' | 'created_at' | 'raw_date' | 'raw_description' | 'raw_debit_amount' | 'raw_credit_amount'> & {
+  raw_date: string
+  raw_description: string
+  raw_debit_amount: number
+  raw_credit_amount: number
+}
 
 // --- Internal DB row types ---
 
@@ -174,7 +184,11 @@ export async function fetchImportData(companyId = getRegisteredCompanyId()): Pro
 // --- Main parser: 独自形式 ---
 // Column order: 日付|借方科目|借方補助|借方税区分|借方金額|貸方科目|貸方補助|貸方税区分|貸方金額|摘要
 
-export async function parseCsvFile(data: string[][], companyId = getRegisteredCompanyId()): Promise<{
+export async function parseCsvFile(
+  data: string[][],
+  companyId = getRegisteredCompanyId(),
+  sourceRows?: readonly number[],
+): Promise<{
   rows: ParsedStagingRow[]
   errors: CsvImportError[]
   warnings: CsvImportWarning[]
@@ -310,6 +324,10 @@ export async function parseCsvFile(data: string[][], companyId = getRegisteredCo
 
     if (!hasError) {
       rows.push({
+        entry_group_id: null,
+        group_seq: null,
+        group_line_count: null,
+        source_row: sourceRows?.[i] ?? rowNum,
         raw_date: normalizedDate!,
         raw_debit_account: rawDebitAccount,
         raw_debit_sub_account: rawDebitSubAccount,
@@ -340,13 +358,29 @@ function cleanInput(text: string): string {
   return text.replace(/　/g, ' ').replace(/\s+/g, ' ').trim()
 }
 
-// --- DB insert ---
+// --- Staging ---
+
+export function fetchStagingRows(companyId: string): Promise<StagingRow[]> {
+  return readAllPages<StagingRow>((from, to) => supabase.from('import_staging')
+    .select('*')
+    .eq('company_id', companyId)
+    .eq('is_processed', false)
+    .order('raw_date', { ascending: true })
+    .order('created_at', { ascending: true, nullsFirst: true })
+    .order('source_row', { ascending: true, nullsFirst: false })
+    .order('id', { ascending: true })
+    .range(from, to))
+}
 
 export async function insertStagingRows(rows: ParsedStagingRow[], companyId: string): Promise<void> {
   assertActiveCompany(companyId)
   const { error } = await supabase.from('import_staging').insert(
     rows.map((r) => ({
       company_id: companyId,
+      entry_group_id: r.entry_group_id,
+      group_seq: r.group_seq,
+      group_line_count: r.group_line_count,
+      source_row: r.source_row,
       raw_date: r.raw_date,
       raw_debit_account: r.raw_debit_account,
       raw_debit_sub_account: r.raw_debit_sub_account,
