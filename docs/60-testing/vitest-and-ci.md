@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-11-29 @ f5c68a9 # 負数変換のテストを含む未コミットの作業ツリーで測定
-code: [package.json, package-lock.json, vitest.config.mts, .github/workflows/test.yml, __tests__, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-upload.ts, lib/report-pagination.ts, lib/reports/trial-balance.ts, components/pdf/documents/TrialBalanceDocument.tsx]
+verified: 2026-11-30 @ 32b7220
+code: [package.json, package-lock.json, vitest.config.mts, .github/workflows/test.yml, __tests__, lib/journal-lines.ts, components/journals/InlineCompoundEditRow.tsx, components/journals/JournalForm.tsx, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-upload.ts, lib/report-pagination.ts, lib/reports/trial-balance.ts, components/pdf/documents/TrialBalanceDocument.tsx]
 related: [README.md, sql-tests.md, manual-verification.md, ../10-architecture/pdf.md]
 ---
 
@@ -17,9 +17,9 @@ npm run typecheck
 
 `npm test` は `vitest run`、`npm run typecheck` は `next typegen` に続けて `tsc --noEmit` を実行します。これらにはDB接続やアプリ用の環境変数は不要です。
 
-2026-11-29に負数変換の実装を含む作業ツリー（基点 `f5c68a9`）で `npm test` を実行し、55ファイル・1,383件が成功しました。環境はWindows・Node.js 24.14.1です。
+2026-11-30に `32b7220` のコードで `npm test` を実行し、57ファイル・1,399件が成功しました。環境はWindows・Node.js 24.14.1です。
 
-同じ環境で、帳票対応時の `7276fdd` では55ファイル・1,344件、弥生CSVの複合仕訳対応時は53ファイル・1,326件の `npm test` が成功しました。複合仕訳対応時は `npm run typecheck` と `npm run build` も成功しています。SQLと画面の検証範囲は別に記録しています。 [SQLテスト](sql-tests.md#記録にある検証範囲) [ブラウザーでの確認](manual-verification.md)
+同じ環境で、2026-11-29の負数変換を含む作業ツリー（基点 `f5c68a9`）では55ファイル・1,383件、帳票対応時の `7276fdd` では55ファイル・1,344件、弥生CSVの複合仕訳対応時は53ファイル・1,326件の `npm test` が成功しました。弥生CSVの複合仕訳対応時は `npm run typecheck` と `npm run build` も成功しています。 [SQLテスト](sql-tests.md#記録にある検証範囲) [ブラウザーでの確認](manual-verification.md)
 
 ## 確認している範囲
 
@@ -34,6 +34,15 @@ npm run typecheck
 | 帳票とPDF | 法人・個人の損益計算書・貸借対照表の集計と、同梱フォントを使ったNode上のPDF生成。 [集計のテスト](../../__tests__/financial-statements-d.test.ts)・[PDF生成のテスト](../../__tests__/financial-pdf-render-d.test.ts) |
 
 `現行挙動・要改善` などの名前が付いたテストは、変更前の挙動を記録するものです。改善時は、修正する範囲の期待結果とテスト名を新しい仕様に合わせます。 [CSVの日付・照合テスト](../../__tests__/csv-import-helpers.test.ts)
+
+## 複合仕訳編集のテスト
+
+| テスト | 確認範囲 |
+| --- | --- |
+| [journal-lines.test.ts](../../__tests__/journal-lines.test.ts) | 各側の順序を保った借方、貸方の保存順、小数第2位までの合計、各側の必要明細数、科目と金額の入力、貸借一致を確認する。 |
+| [journal-compound-inline-ui.test.ts](../../__tests__/journal-compound-inline-ui.test.ts) | 行内編集の保存コールバックに渡す明細順、貸借不一致の拒否、空の明細の追加後の検査、Escと変換中のEscの扱い、保存失敗時のメッセージと再試行を確認する。行内編集と上部フォームで各側の最後の1明細を削除できないこと、上部フォームで明細が借方・貸方に分かれることも確認する。 |
+
+UIの自動テストはDOMを使わず、コンポーネントのハンドラーと描画データを調べる。実際のフォーカス、IME、見た目、税区分プルダウンの確認範囲は画面確認の記録を参照。 [仕訳日記帳の行内編集](manual-verification.md#仕訳日記帳の行内編集)
 
 ## 帳票取得・残高試算表のテスト
 

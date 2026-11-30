@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-11-29 @ 48f33a6 # このコミットを基点に、未コミットの負数対応と登録導線を照合
+verified: 2026-11-30 @ 32b7220
 code: [app/journals/page.tsx, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
-related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
+related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
 
 # ブラウザーでの確認
@@ -21,6 +21,24 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 結果には、対象コミット、OS・ブラウザー、日本語入力の状態、使った架空データの条件、操作と観察結果を残します。別のブラウザー・入力方式・競合条件は、実行した組み合わせが分かるように記録します。
 
 2026-11-15の利用者による確認では、Windows・Chrome・日本語入力有効の環境で、確定前チェック、確定・解除の順序、確定済みの期での仕訳変更の拒否、期首残高とCSVへの確定済み表示などを確認しています。当時は、Edge・Google日本語入力、複数タブでの同時編集、確定済みの期でのCSV本登録の拒否表示が未確認でした。これらは2026-11-29に利用者が確認し、問題はありませんでした（確認の環境と操作の詳細は未記録）。 [年度の確定と解除](../30-features/settings.md#年度の確定と解除)
+
+## 仕訳日記帳の行内編集
+
+`81ab835` と `32b7220` に関する画面確認の記録です。 [仕訳日記帳の訂正・複製・削除](../30-features/journals.md#訂正複製削除)
+
+**確認済み**
+
+- 借方2明細・貸方1明細の複合仕訳で、一覧の行内に借方を左、貸方を右に並べて編集できた。貸借が一致しない場合は保存が拒否され、差額が表示された。貸借を一致させた金額変更は保存できた。
+- F2で行内編集を開始し、Escで取り消せた。
+- 複合仕訳を複製すると上部フォームが開き、借方が左、貸方が右に表示された。
+- 単純仕訳の行内編集で税区分プルダウンを開くと、プルダウンと行内編集が開いたままになった。
+
+**未確認**
+
+- 実際の日本語入力での変換の確定・取消、候補表示。
+- 補助科目や税区分を選んだ複合仕訳の保存、明細行の追加・削除。
+- 13行以上の仕訳、狭い画面幅での表示、確定済みの期での編集の無効化。
+- 税区分プルダウンで候補を選んで確定する操作。
 
 ## 弥生CSVの複合仕訳
 
