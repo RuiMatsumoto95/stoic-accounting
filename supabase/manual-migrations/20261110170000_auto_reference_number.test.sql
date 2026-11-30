@@ -99,7 +99,9 @@ begin
     'public.next_reference_number(uuid)',
     'public.check_reference_number(uuid, integer, uuid)',
     'public.create_journal_entry(uuid, date, text, integer, jsonb, text)',
-    'public.update_journal_entry(uuid, date, text, integer, jsonb, text)',
+    case when to_regprocedure('public.update_journal_entry(uuid,date,text,integer,jsonb,text,timestamptz)') is null
+      then 'public.update_journal_entry(uuid,date,text,integer,jsonb,text)'
+      else 'public.update_journal_entry(uuid,date,text,integer,jsonb,text,timestamptz)' end,
     'public.import_staging_entries(uuid, uuid[])'
   ] loop
     v_total := v_total + 1;

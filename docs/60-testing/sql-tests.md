@@ -1,19 +1,19 @@
 ---
 status: 現行
-verified: 2026-11-29 @ d2017b5
+verified: 2026-11-30 @ 0c18bfe # 版照合のテストを含む作業ツリーで照合
 code: [supabase/schema.sql, supabase/manual-migrations, .github/workflows/test.yml]
 related: [README.md, manual-verification.md, ../20-database/migrations.md, ../20-database/triggers-constraints.md, ../50-operations/db-change-procedure.md]
 ---
 
 # SQLテスト
 
-`supabase/manual-migrations/` には通常の `.test.sql` が9本、ローカル専用の `.test_local.sql` が1本あります。通常のテストは、仕訳保存、貸借一致、補足、伝票番号、会社の範囲、アーカイブ、期首残高、年度確定、複合仕訳のCSV本登録を確認します。CIでは実行せず、対象の変更を適用した検証DBで手動実行します。 [変更とテストSQLの一覧](../20-database/migrations.md)
+`supabase/manual-migrations/` には通常の `.test.sql` が10本、ローカル専用の `.test_local.sql` が1本あります。通常のテストは、仕訳保存と版照合、貸借一致、補足、伝票番号、会社の範囲、アーカイブ、期首残高、年度確定、複合仕訳のCSV本登録を確認します。CIでは実行せず、対象の変更を適用した検証DBで手動実行します。 [変更とテストSQLの一覧](../20-database/migrations.md)
 
 ## 通常のテスト
 
 1. 架空データを使える検証DBを用意し、対象テストの冒頭に記された前提を確認します。現行スキーマを使う場合は、ダンプに含まれる変更の再適用は不要です。
 2. `.test.sql` のファイル全体を一度に実行します。検証に `DO` ブロックを使い、意図的な例外でテストの変更を取り消します。年度確定のテストでは `BEGIN` で開始し、記録用の表と関数も同じトランザクションで作成します。
-3. 結果に `TEST RESULT: ALL PASSED` が含まれ、チェック数が対象の版と一致すれば成功です。`FAILED` や途中のエラーが出た場合は、項目名とエラーを確認します。成功時にも例外を返す形式なので、SQLクライアントの終了コードだけでは判定できません。
+3. 結果に `TEST RESULT: ALL PASSED` が含まれれば成功です。チェック数が出るテストは、対象の版と一致することも確認します。`FAILED` や途中のエラーが出た場合は、項目名とエラーを確認します。成功時にも例外を返す形式なので、SQLクライアントの終了コードだけでは判定できません。
 4. 年度確定の `.test_local.sql` は `session_replication_role = replica` を使うローカル専用テストです。本番DBでは通常の `.test.sql` を使用します。 [年度確定のテスト](../../supabase/manual-migrations/20261115120000_period_close.test.sql)・[ローカル専用テスト](../../supabase/manual-migrations/20261115120000_period_close.test_local.sql)
 
 ### RLSの自動有効化と記録用テーブル
@@ -29,6 +29,7 @@ related: [README.md, manual-verification.md, ../20-database/migrations.md, ../20
 
 ## 記録にある検証範囲
 
+- 2026-11-30に隔離したローカルのPostgreSQL 17.12で、仕訳の版照合テストと既存の仕訳保存88項目、貸借一致18項目、伝票番号45項目、年度確定165項目が成功しました。2接続で一括変更との競合を確認し、先行した変更が保持されました。ロールバックで旧RPCのシグネチャに戻ることも確認しました。PostgREST 16.6では、版を省略した現行アプリと同じ引数と、版が一致する引数でHTTP 204になり、古い版では `P0001 / ENTRY_MODIFIED` が返りました。試用DBでの動作とブラウザー操作は未確認です。 [版照合の適用・検証手順](../../supabase/manual-migrations/20261130223000_journal_edit_version_apply.md)
 - 伝票番号の通常テストは本番適用時に45項目が通過しました。本番での同時実行テスト T1〜T5 は、確認できた検証記録では未実施です。 [本番適用履歴](../20-database/migrations.md#変更sqlの順序と本番適用履歴)・[採番の検証手順](../../supabase/manual-migrations/20261110170000_auto_reference_number_apply.md)
 - ローカルのPostgreSQL 17.12では、既存7本の380項目が年度確定の適用前後で通過。年度確定の通常テスト165項目とローカル専用4項目、同時実行の17シナリオとC10、変異テスト5種も確認しました。負荷試験のC6はPostgreSQL 16でのみ実施しました。 [SQL検証報告](../../supabase/manual-migrations/step3-sql-report.md)
 - 2026-11-15の本番適用では、年度確定の165項目に加え、更新版の期首残高66項目、会社対応、アーカイブのテストが通過しました。本番の複数接続の検証は未実施と記録されています。 [本番適用履歴](../20-database/migrations.md#変更sqlの順序と本番適用履歴)

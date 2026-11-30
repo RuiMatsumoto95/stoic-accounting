@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-29 @ f5c68a9 # CSV読み込み側の注記は未コミットの作業ツリーで確認
+verified: 2026-11-30 @ 0c18bfe # 版照合の変更SQLを含む作業ツリーで照合
 code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, lib/journal-save.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts]
 related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017]
 ---
@@ -15,6 +15,12 @@ related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-
 - `update_journal_entry` は仕訳を行ロックした後に所属期を再確認し、`is_opening_balance = true` の仕訳を拒否する。ヘッダー更新 → 既存明細削除 → 新明細挿入の順で処理する。`p_reference_number = NULL` は番号を維持する。補足はNULLで維持、空文字で削除、その他で上書きする。
 - `p_lines` は明細オブジェクトのJSON配列。`side` は `DEBIT`／`CREDIT`、`account_id` はUUID文字列、`amount` は正の数の文字列（整数部1〜13桁、小数部は最大2桁）。任意の `tax_code` は文字列またはNULL。2行以上かつ借方・貸方各1行以上を要求し、合計の一致を確認する。明細の `line_number` は配列順の1始まり。
 - 自動採番は、同じ期の非NULLの最大番号に1を足す（番号がなければ1）。途中の欠番は埋めず、最大番号の仕訳を削除すると番号を再利用し得る。手入力の範囲は1〜999999999。直接INSERTではNULLを許し、非NULL番号の重複と範囲外は一意インデックス・CHECKが拒否する。取得順は [ロック取得順序](triggers-constraints.md#ロック取得順序) を参照。
+
+### 仕訳の版照合（試用DBへの適用待ち）
+
+- 変更SQLの適用後、`update_journal_entry` は末尾に `p_expected_updated_at timestamptz DEFAULT NULL` を受け取る。アプリは取得した版を文字列のまま渡す。版を省略するかNULLを渡した場合は従来どおり保存する。
+- 採番用ロックと仕訳行の `FOR UPDATE` の後で、指定された版と `journal_entries.updated_at` を `IS DISTINCT FROM` で照合する。不一致は `P0001 / ENTRY_MODIFIED` を返し、ヘッダー・明細を変更しない。
+- 仕訳の明細は保存時に挿入し直す。元帳の編集処理はクリック時の明細IDを再取得時に照合し、保存後の行は仕訳IDと最終の明細配列における1始まりの位置で特定する。版がNULLの仕訳と明細固有の摘要を持つ仕訳は、元帳の編集用処理で拒否する。 [適用前の調査と検証](../../supabase/manual-migrations/20261130223000_journal_edit_version_apply.md)
 
 ### CSV本登録
 

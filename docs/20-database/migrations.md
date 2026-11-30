@@ -1,19 +1,19 @@
 ---
 status: 現行
-verified: 2026-11-29 @ c2d0f87
+verified: 2026-11-30 @ 0c18bfe # 今回追加したファイルを含む作業ツリーで照合
 code: [supabase/schema.sql, supabase/manual-migrations]
 related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md, ../60-testing/manual-verification.md, ../60-testing/sql-tests.md]
 ---
 
 # 手動マイグレーション
 
-[手動マイグレーション](../../supabase/manual-migrations/) には32ファイルがある。変更SQLが11本、テストSQLが10本（うち1本はローカル専用）、適用手順・同時実行手順・検証報告が11本。
+[手動マイグレーション](../../supabase/manual-migrations/) には36ファイルがある。変更SQLが12本、テストSQLが11本（うち1本はローカル専用）、ロールバック専用SQLが1本、適用手順・同時実行手順・検証報告が12本。
 
 変更SQLは既存DBに対してSupabase SQL Editorで手動適用し、Supabase CLIのマイグレーション履歴には登録しない。[スキーマ](../../supabase/schema.sql) は2026-11-29に弥生CSVの複合仕訳対応を適用した後のDBから取得した `public` の定義ダンプ。旧版は同日の変更を手作業で反映していたが、取得したダンプとの差は `pg_dump` のバージョン表記とCHECK制約の整形だけだった。スキーマファイルを読み込んだDBでは、反映済みの変更SQLを再実行しない。 [定義ダンプの更新手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する)
 
 ## 変更SQLの順序と本番適用履歴
 
-変更SQLを適用順に並べる。テスト・手順・検証報告を含め、格納されている全32ファイルを掲載する。適用日と結果は下の表に記録する。変更内容や検証方法は各SQL・適用手順・検証報告を参照。ファイル名の時刻は適用日時の証跡としては扱わない。 [DB変更の手順](../50-operations/db-change-procedure.md)
+変更SQLを適用順に並べる。適用日と結果は下の表に記録する。変更内容や検証方法は各SQL・適用手順・検証報告を参照。ファイル名の時刻は適用日時の証跡としては扱わない。 [DB変更の手順](../50-operations/db-change-procedure.md)
 
 | 順 | 変更SQL | 変更内容 | 適用・確認 | 関連ファイル |
 | --- | --- | --- | --- | --- |
@@ -28,6 +28,7 @@ related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md,
 | 9 | [20261114190000_grant_opening_balance_account_ok.sql](../../supabase/manual-migrations/20261114190000_grant_opening_balance_account_ok.sql) | 明細トリガーから呼ぶ `opening_balance_account_ok` の `EXECUTE` を `anon`／`authenticated` に付与。 | 2026-11-14。付与漏れの修正として本番へ手動適用。本体の変更SQLにも反映済み。 | — |
 | 10 | [20261115120000_period_close.sql](../../supabase/manual-migrations/20261115120000_period_close.sql) | 年度確定・解除、確定前チェック、変更ガードと確定履歴を追加。 | 2026-11-15。本番テスト165項目が通過し、同日の本番ダンプで定義を確認。 | [テストSQL](../../supabase/manual-migrations/20261115120000_period_close.test.sql)・[ローカル専用テストSQL](../../supabase/manual-migrations/20261115120000_period_close.test_local.sql)・[適用](../../supabase/manual-migrations/20261115120000_period_close_apply.md)・[同時実行](../../supabase/manual-migrations/20261115120000_period_close_concurrency.md)・[SQL検証報告](../../supabase/manual-migrations/step3-sql-report.md) |
 | 11 | [20261129120000_import_staging_compound.sql](../../supabase/manual-migrations/20261129120000_import_staging_compound.sql) | 弥生形式の複合仕訳を本登録するための中間表とRPCを変更し、補助科目の本登録を全形式で反映する。 | 2026-11-29にSupabaseの試用環境（テストデータのみ）に適用。結果は下記。 | [テストSQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.test.sql)・[適用](../../supabase/manual-migrations/20261129120000_import_staging_compound_apply.md)・[同時実行](../../supabase/manual-migrations/20261129120000_import_staging_compound_concurrency.md) |
+| 12 | [20261130223000_journal_edit_version.sql](../../supabase/manual-migrations/20261130223000_journal_edit_version.sql) | 編集時の版照合を追加し、ヘッダーの一括変更でも版を更新する。 | ローカルの検証DBで確認済み。2026-11-30に試用DBへ適用し、7引数の関数と権限、検証SQLの通過、日記帳の保存・一括変更を確認。`schema.sql` への収録は未実施（[引継ぎメモ](../90-notes/ledger-edit-handoff.md#2-schemasql-の更新手順pg_dump-が使える環境で)）。 | [テストSQL](../../supabase/manual-migrations/20261130223000_journal_edit_version.test.sql)・[適用、事前調査、同時実行](../../supabase/manual-migrations/20261130223000_journal_edit_version_apply.md)・[ロールバックSQL](../../supabase/manual-migrations/20261130223000_journal_edit_version_rollback.sql)・[ローカルでの結果](../60-testing/sql-tests.md#記録にある検証範囲) |
 
 ### 弥生CSV複合仕訳のDB適用結果（2026-11-29）
 

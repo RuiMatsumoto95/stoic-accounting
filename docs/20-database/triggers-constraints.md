@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-29 @ d2017b5
+verified: 2026-11-30 @ 0c18bfe # 版照合の変更SQLを含む作業ツリーで照合
 code: [supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close_concurrency.md]
 related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 ---
@@ -16,6 +16,8 @@ related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 - `trg_journal_entries_balance`（ヘッダーの挿入）と `trg_journal_lines_balance`（明細の挿入・更新・削除）は、既定ではコミット時に明細2行以上、借方・貸方各1行以上、借貸合計の一致を検査する。削除済みの仕訳は検査対象外。ヘッダーと明細の新規保存には同一トランザクションが必要。
 - `trg_journal_entry_changes` はヘッダー更新・削除の直前に、ヘッダーと全明細を `before_data` に記録する。明細を変更すると `trg_lines_changes_bump_parent` が親の `updated_at` を更新する。`log_journal_entry_changes` は `pg_trigger_depth() > 1` の連鎖UPDATEを除外するため、明細だけの変更からは訂正履歴が作られない。編集RPCは明細を置き換える前にヘッダーを更新する。
 - `is_opening_balance = true` の仕訳を編集RPCは拒否する。このフラグ単独で削除や一括変更を拒否するDB制約はなく、年度確定のガードは該当する期に対して働く。
+
+仕訳の版照合の変更SQLを適用すると、`trg_journal_entries_touch_updated_at` が `journal_entries` の全UPDATEで版を進める。日記帳の一括変更や明細経由の親更新も対象になる。行の更新時刻と旧版に1マイクロ秒足した時刻のうち新しい方を使い、同じトランザクション内で続けて更新しても版を進める。既存の訂正履歴の記録条件とロック順序は維持する。試用DBへの適用は未実施。 [適用と検証](../../supabase/manual-migrations/20261130223000_journal_edit_version_apply.md)
 
 ## 会社・科目・期首残高
 

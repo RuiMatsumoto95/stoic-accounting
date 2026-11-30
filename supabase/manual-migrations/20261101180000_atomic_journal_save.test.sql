@@ -497,7 +497,9 @@ begin
       'validate_journal_lines(jsonb)',
       'insert_journal_lines(uuid,jsonb)',
       'create_journal_entry(uuid,date,text,integer,jsonb,text)',
-      'update_journal_entry(uuid,date,text,integer,jsonb,text)',
+      case when to_regprocedure('public.update_journal_entry(uuid,date,text,integer,jsonb,text,timestamptz)') is null
+        then 'update_journal_entry(uuid,date,text,integer,jsonb,text)'
+        else 'update_journal_entry(uuid,date,text,integer,jsonb,text,timestamptz)' end,
       'import_staging_entries(uuid,uuid[])'
     ] loop
       foreach r in array array['anon', 'authenticated'] loop
