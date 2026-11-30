@@ -95,7 +95,7 @@ export async function createJournalEntry(input: EntryFields & { periodId: string
 }
 
 /** 既存仕訳を更新する。referenceNumber の null は「変更しない」（NULL には戻せない）。期首残高は DB が拒否する。 */
-export async function updateJournalEntry(input: EntryFields & { entryId: string }): Promise<void> {
+export async function updateJournalEntry(input: EntryFields & { entryId: string; expectedUpdatedAt?: string | null }): Promise<void> {
   assertActiveCompany(input.companyId)
   assertTargetCompany(input.companyId, await getCompanyIdByEntry(input.entryId))
   assertActiveCompany(input.companyId)
@@ -106,6 +106,8 @@ export async function updateJournalEntry(input: EntryFields & { entryId: string 
     p_reference_number: input.referenceNumber ?? null,
     p_lines: toRpcLines(input.lines),
     p_supplement: input.supplement ?? null,
+    // 省略時は旧RPCへも同じ引数で送る。DBのタイムスタンプは精度を保つため文字列のまま渡す。
+    ...(input.expectedUpdatedAt === undefined ? {} : { p_expected_updated_at: input.expectedUpdatedAt }),
   })
   if (error) throw translateSupabaseError(error)
 }

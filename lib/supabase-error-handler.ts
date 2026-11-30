@@ -13,7 +13,7 @@ import {
 // kind: 例外クラスの種類。showDetail: DETAIL が利用者向けの日本語（「2行目: …」など）なので画面に出してよい
 const DOMAIN_ERRORS: Record<
   string,
-  { def: { code: string; message: string }; kind: 'accounting' | 'validation' | 'notfound'; showDetail: boolean }
+  { def: { code: string; message: string }; kind: 'accounting' | 'validation' | 'notfound' | 'conflict'; showDetail: boolean }
 > = {
   PERIOD_CLOSED: { def: ERROR_CODES.PERIOD_CLOSED, kind: 'accounting', showDetail: true },
   PERIOD_CLOSE_PREVIOUS_OPEN: { def: ERROR_CODES.PERIOD_CLOSE_PREVIOUS_OPEN, kind: 'accounting', showDetail: true },
@@ -40,6 +40,7 @@ const DOMAIN_ERRORS: Record<
   DUPLICATE_REFERENCE_NUMBER: { def: ERROR_CODES.DUPLICATE_REFERENCE_NUMBER, kind: 'validation', showDetail: true },
   INVALID_REFERENCE_NUMBER: { def: ERROR_CODES.INVALID_REFERENCE_NUMBER, kind: 'validation', showDetail: true },
   ENTRY_PERIOD_CHANGED: { def: ERROR_CODES.ENTRY_PERIOD_CHANGED, kind: 'validation', showDetail: true },
+  ENTRY_MODIFIED: { def: ERROR_CODES.ENTRY_MODIFIED, kind: 'conflict', showDetail: false },
   DEBIT_CREDIT_MISMATCH:          { def: ERROR_CODES.DEBIT_CREDIT_MISMATCH,          kind: 'accounting', showDetail: true },
   OUT_OF_PERIOD:                  { def: ERROR_CODES.OUT_OF_PERIOD,                  kind: 'accounting', showDetail: true },
   OPENING_BALANCE_EDIT_FORBIDDEN: { def: ERROR_CODES.OPENING_BALANCE_EDIT_FORBIDDEN, kind: 'accounting', showDetail: false },
@@ -75,6 +76,7 @@ export function translateSupabaseError(error: PostgrestError): AppError {
       const raw = error.details ? `${error.message}: ${error.details}` : error.message
       if (domain.kind === 'accounting') return new AccountingError(domain.def.code, message, raw)
       if (domain.kind === 'notfound') return new NotFoundError(domain.def.code, message, raw)
+      if (domain.kind === 'conflict') return new ConflictError(domain.def.code, message, raw)
       return new ValidationError(domain.def.code, message, raw)
     }
   }

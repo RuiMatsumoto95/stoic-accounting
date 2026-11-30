@@ -3,10 +3,14 @@ import { NotFoundError, ERROR_CODES } from '@/lib/errors'
 import { getCompanyIdByPeriod } from '@/lib/company-scope'
 import { supabase } from '@/lib/supabase'
 import { getOpeningBalancesByType } from '@/lib/balance-calculator'
+import { readAllPages } from '@/lib/report-pagination'
 
 export type SubsidiaryLedgerRow = {
   id: string
+  entry_id: string
   line_number: number
+  tax_code: string | null
+  is_opening_balance: boolean
   date: string
   reference_number: number | null
   entry_description: string
@@ -80,31 +84,20 @@ export async function getSubsidiaryLedgerReport({
     periodStartDate = (periodData as { start_date: string }).start_date
   }
 
-  // ledger_view から明細を取得
-  const { data: viewData, error: viewError } = await supabase
+  const viewData = await readAllPages<Omit<SubsidiaryLedgerRow, 'balance'>>((from, to) => supabase
     .from('ledger_view')
-    .select('*')
+    .select('id, entry_id, line_number, tax_code, is_opening_balance, date, reference_number, entry_description, counter_account_name, side, amount')
     .eq('account_id', accountId)
     .eq('period_id', periodId)
-    .order('date', { ascending: true })
-    .order('entry_id', { ascending: true })
-
-  if (viewError) throw new Error(viewError.message)
+    .order('date')
+    .order('entry_id')
+    .order('line_number')
+    .order('id')
+    .range(from, to))
 
   // 残高を計算（期首残高を開始値として累積）
   let balance = openingBalance
-  const rows: SubsidiaryLedgerRow[] = (viewData ?? []).map((row) => {
-    const rawRow = row as {
-      id: string
-      line_number: number
-      date: string
-      reference_number: number | null
-      entry_description: string
-      counter_account_name: string | null
-      side: 'DEBIT' | 'CREDIT'
-      amount: number
-    }
-
+  const rows: SubsidiaryLedgerRow[] = viewData.map((rawRow) => {
     if (isDebitNormal) {
       balance += rawRow.side === 'DEBIT' ? Number(rawRow.amount) : -Number(rawRow.amount)
     } else {
@@ -113,7 +106,10 @@ export async function getSubsidiaryLedgerReport({
 
     return {
       id: rawRow.id,
+      entry_id: rawRow.entry_id,
       line_number: rawRow.line_number,
+      tax_code: rawRow.tax_code,
+      is_opening_balance: rawRow.is_opening_balance,
       date: rawRow.date,
       reference_number: rawRow.reference_number,
       entry_description: rawRow.entry_description,

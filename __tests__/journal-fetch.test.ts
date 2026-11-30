@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn() } }))
 
 import { supabase } from '@/lib/supabase'
-import { readJournalEntries } from '@/lib/journal-fetch'
+import { readJournalEntries, readJournalEntryForEdit } from '@/lib/journal-fetch'
 import { applyJournalFetch } from '@/lib/journal-order'
 import type { JournalEntryWithLines } from '@/components/journals/JournalForm'
 
@@ -67,5 +67,33 @@ describe('readJournalEntries', () => {
     const error = new Error('通信失敗')
     from.mockImplementation(() => { throw error })
     expect(await readJournalEntries('period', params, [])).toEqual({ ok: false, error })
+  })
+})
+
+describe('readJournalEntryForEdit', () => {
+  const input = { companyId: 'company', periodId: 'period', entryId: 'entry' }
+  const entry = { id: 'entry', updated_at: '2026-11-30T01:02:03.123456+00:00', journal_lines: [{ id: 'line' }] }
+
+  function mockEntry(data: typeof entry | null, count: number) {
+    const entryQuery = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), maybeSingle: vi.fn().mockResolvedValue({ data, error: null }) }
+    const countQuery = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), then: (resolve: (value: unknown) => unknown) => Promise.resolve({ count, error: null }).then(resolve) }
+    from.mockImplementation(table => (table === 'journal_entries' ? entryQuery : countQuery) as unknown as ReturnType<typeof supabase.from>)
+    return { entryQuery, countQuery }
+  }
+
+  it('会社・期・IDで絞り、版を文字列のまま返す', async () => {
+    const { entryQuery, countQuery } = mockEntry(entry, 1)
+    await expect(readJournalEntryForEdit(input)).resolves.toBe(entry)
+    expect(entryQuery.select).toHaveBeenCalledWith(expect.stringContaining('updated_at'))
+    expect(entryQuery.eq.mock.calls).toEqual([['company_id', 'company'], ['period_id', 'period'], ['id', 'entry']])
+    expect(countQuery.eq.mock.calls).toEqual([['company_id', 'company'], ['entry_id', 'entry']])
+  })
+
+  it('明細が欠けている取得は失敗とし、仕訳がないときはnullを返す', async () => {
+    mockEntry(entry, 2)
+    await expect(readJournalEntryForEdit(input)).rejects.toMatchObject({ code: 'DB_QUERY_FAILED' })
+    const { countQuery } = mockEntry(null, 0)
+    await expect(readJournalEntryForEdit(input)).resolves.toBeNull()
+    expect(countQuery.select).not.toHaveBeenCalled()
   })
 })

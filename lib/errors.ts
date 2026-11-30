@@ -28,6 +28,7 @@ export const ERROR_CODES = {
   DUPLICATE_REFERENCE_NUMBER: { code: 'DUPLICATE_REFERENCE_NUMBER', message: 'この伝票番号は同じ会計期ですでに使われています。' },
   INVALID_REFERENCE_NUMBER: { code: 'INVALID_REFERENCE_NUMBER', message: '伝票番号は1〜999999999の整数で入力してください。' },
   ENTRY_PERIOD_CHANGED: { code: 'ENTRY_PERIOD_CHANGED', message: '仕訳の会計期間が他の操作で変更されました。画面を更新してやり直してください。' },
+  ENTRY_MODIFIED: { code: 'ENTRY_MODIFIED', message: '仕訳が別の操作で更新されました。画面を再読み込みしてやり直してください。' },
   // 会計業務
   DEBIT_CREDIT_MISMATCH:          { code: 'DEBIT_CREDIT_MISMATCH',          message: '借方・貸方の金額が一致しません' },
   OPENING_BALANCE_EDIT_FORBIDDEN: { code: 'OPENING_BALANCE_EDIT_FORBIDDEN',  message: '期首残高仕訳は編集・削除できません' },

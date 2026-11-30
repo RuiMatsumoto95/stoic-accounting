@@ -4,34 +4,67 @@ import type { Account } from '@/components/journals/JournalLineRow'
 import type { SearchParams } from '@/components/journals/JournalSearch'
 import type { JournalEntryWithLines } from '@/components/journals/JournalForm'
 import type { JournalFetchResult } from '@/lib/journal-order'
+import { DatabaseError, ERROR_CODES } from '@/lib/errors'
+import { translateSupabaseError } from '@/lib/supabase-error-handler'
+
+const JOURNAL_ENTRY_SELECT = `
+  id,
+  date,
+  description,
+  reference_number,
+  supplement,
+  is_opening_balance,
+  journal_lines (
+    id,
+    line_number,
+    side,
+    account_id,
+    amount,
+    tax_code,
+    description,
+    accounts (
+      id,
+      name,
+      parent_id
+    )
+  )
+`
+
+export type JournalEntryForEdit = JournalEntryWithLines & { updated_at: string | null }
+
+export async function readJournalEntryForEdit({ entryId, periodId, companyId }: {
+  entryId: string
+  periodId: string
+  companyId: string
+}): Promise<JournalEntryForEdit | null> {
+  const { data, error } = await supabase.from('journal_entries')
+    .select(`${JOURNAL_ENTRY_SELECT}, updated_at`)
+    .eq('company_id', companyId)
+    .eq('period_id', periodId)
+    .eq('id', entryId)
+    .maybeSingle()
+  if (error) throw translateSupabaseError(error)
+  if (!data) return null
+
+  // 埋め込み明細に取得上限がかかっても、欠けた配列を使って全明細を置き換えない。
+  const entry = data as unknown as JournalEntryForEdit
+  const { count, error: countError } = await supabase.from('journal_lines')
+    .select('id', { count: 'exact', head: true })
+    .eq('company_id', companyId)
+    .eq('entry_id', entryId)
+  if (countError) throw translateSupabaseError(countError)
+  if (count !== entry.journal_lines.length) {
+    throw new DatabaseError(ERROR_CODES.DB_QUERY_FAILED.code, '仕訳の全明細を取得できませんでした。画面を再読み込みしてください。')
+  }
+  return entry
+}
 
 export async function readJournalEntries(periodId: string, params: SearchParams, currentAccounts: Account[], companyId = getRegisteredCompanyId()): Promise<JournalFetchResult> {
   try {
     // Step1: journal_entries を絞り込む（日付・摘要はここで適用）
     let query = supabase
       .from('journal_entries')
-      .select(`
-        id,
-        date,
-        description,
-        reference_number,
-        supplement,
-        is_opening_balance,
-        journal_lines (
-          id,
-          line_number,
-          side,
-          account_id,
-          amount,
-          tax_code,
-          description,
-          accounts (
-            id,
-            name,
-            parent_id
-          )
-        )
-      `)
+      .select(JOURNAL_ENTRY_SELECT)
       .eq('period_id', periodId)
       .eq('company_id', companyId)
 

@@ -23,8 +23,8 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useToast } from '@/lib/toast'
-import { AccountingError, ERROR_CODES, isAppError } from '@/lib/errors'
-import { updateJournalEntry } from '@/lib/journal-save'
+import { ERROR_CODES, isAppError } from '@/lib/errors'
+import { useJournalEditSave } from '@/lib/use-journal-edit-save'
 import { translateSupabaseError } from '@/lib/supabase-error-handler'
 import type { ReloadViewportRequest } from '@/lib/journal-paging'
 import { readJournalEntries } from '@/lib/journal-fetch'
@@ -38,6 +38,7 @@ function JournalsContent() {
   const company = useCompany()
   const { period } = useCurrentPeriod()
   const closed = isPeriodClosed(period)
+  const saveJournalEdit = useJournalEditSave(company.id, closed)
   const router = useRouter()
   const searchParamsUrl = useSearchParams()
   const toast = useToast()
@@ -397,43 +398,26 @@ function JournalsContent() {
   }
 
   const handleInlineEditSave = async (updated: JournalEntryWithLines, referenceNumber: number | null): Promise<boolean> => {
-    if (closed) throw new AccountingError(ERROR_CODES.PERIOD_CLOSED.code, ERROR_CODES.PERIOD_CLOSED.message)
-    if (updated.is_opening_balance) {
-      toast.error(ERROR_CODES.OPENING_BALANCE_EDIT_FORBIDDEN.message)
-      return false
-    }
+    const saved = await saveJournalEdit({
+      entryId: updated.id,
+      isOpeningBalance: updated.is_opening_balance,
+      date: updated.date,
+      description: updated.description,
+      referenceNumber,
+      supplement: updated.supplement ?? '',
+      lines: updated.journal_lines.map(l => ({
+        side: l.side,
+        account_id: l.account_id,
+        amount: l.amount,
+        tax_code: l.tax_code,
+      })),
+    })
+    if (!saved) return false
 
-    try {
-      // ヘッダー・明細を DB 関数で1トランザクションに保存する
-      await updateJournalEntry({
-        companyId: company.id,
-        entryId: updated.id,
-        date: updated.date,
-        description: updated.description,
-        referenceNumber,
-        supplement: updated.supplement ?? '',
-        lines: updated.journal_lines.map(l => ({
-          side: l.side,
-          account_id: l.account_id,
-          amount: l.amount,
-          tax_code: l.tax_code,
-        })),
-      })
-
-      await fetchEntries(searchParams, accounts, { showLoading: false, keepOrder: true })
-      setDescriptionSuggestions(prev => mergeDescriptionSuggestion(prev, updated.description))
-      return true
-    } catch (e) {
-      console.error(e)
-      // 再取得のloading表示で一覧を外すと、編集中の入力も消えてしまう。
-      if (isAppError(e)) {
-        toast.error(e.message)
-      } else {
-        toast.error('保存に失敗しました。再度お試しください。')
-      }
-      // 編集行に入力を残し、共通エラー欄にも DB の理由を表示する。
-      throw e
-    }
+    // 再取得のloading表示で一覧を外すと、編集行のフォーカス復元ができない。
+    await fetchEntries(searchParams, accounts, { showLoading: false, keepOrder: true })
+    setDescriptionSuggestions(prev => mergeDescriptionSuggestion(prev, updated.description))
+    return true
   }
 
   const handleInlineEditStart = () => {
