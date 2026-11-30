@@ -19,6 +19,10 @@ import { amountToRpcString } from '@/lib/journal-save'
 import { parseReferenceNumberInput } from '@/lib/reference-number'
 import { isAppError } from '@/lib/errors'
 
+function isInSelectContent(target: EventTarget | null): boolean {
+  return (target as Element | null)?.closest?.('[data-slot="select-content"]') != null
+}
+
 type Props = {
   entry: JournalEntryWithLines
   accounts: Account[]
@@ -239,6 +243,8 @@ export default function InlineEditRow({ entry, accounts, allTaxCodes, taxMethod,
 
   const handleBlur = (e: React.FocusEvent) => {
     if (isSavingRef.current) return
+    // 税区分のプルダウンは body 直下に開き、開いた瞬間にフォーカスが移る。行を離れたとみなして保存・終了しない。
+    if (isInSelectContent(e.relatedTarget)) return
     if (!parseReferenceNumberInput(referenceNumber).ok) {
       void triggerSave()
       return
@@ -252,6 +258,8 @@ export default function InlineEditRow({ entry, accounts, allTaxCodes, taxMethod,
 
   // 摘要と補足の間だけは保存せず移動し、他のTab/Enterは従来どおり保存する。
   const handleRowKeyDown = (e: React.KeyboardEvent) => {
+    // プルダウン内のキー操作（Esc・Enter・Tab）は、プルダウン自身に任せる。
+    if (isInSelectContent(e.target)) return
     if (isImeInput(e.nativeEvent)) {
       if (e.key === 'Tab') e.preventDefault()
       e.stopPropagation()

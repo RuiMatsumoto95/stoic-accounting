@@ -161,6 +161,8 @@ export default function InlineCompoundEditRow({ entry, accounts, allTaxCodes, ta
   }
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
+    // 税区分のプルダウン内のキー操作は、プルダウン自身に任せる（Escで行編集ごと取り消さない）。
+    if ((e.target as Element).closest?.('[data-slot="select-content"]')) return
     // 変換中のEnter・Tab・Escは保存や移動に使わない（確定・取り消しだけにする）。
     if (isImeInput(e.nativeEvent)) {
       if (e.key === 'Tab') e.preventDefault()
