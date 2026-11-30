@@ -21,21 +21,30 @@ import { parseReferenceNumberInput } from '@/lib/reference-number'
 import { isPeriodClosed } from '@/lib/period-close-state'
 import { isAppError } from '@/lib/errors'
 import { orderForSave, sideTotals, splitBySide, validateSideLines, type Side } from '@/lib/journal-lines'
+import type { LedgerDraftLine } from '@/lib/ledger-edit'
+import { shouldSaveOnLedgerBlur } from '@/lib/ledger-edit-ui'
 
-type Draft = { key: string; side: Side; parentId: string; subId: string; amount: string; taxCode: string }
+type Draft = { key: string; sourceId: string | null; side: Side; parentId: string; subId: string; amount: string; taxCode: string }
+type LedgerOptions = {
+  fixedLineIds: ReadonlySet<string>
+  initialLineId: string
+  onError: (message: string) => void
+}
 
 type Props = {
   entry: JournalEntryWithLines
   accounts: Account[]
   allTaxCodes: TaxCode[]
   taxMethod: TaxMethod
-  onSave: (updated: JournalEntryWithLines, referenceNumber: number | null) => Promise<boolean>
+  onSave: (updated: JournalEntryWithLines, referenceNumber: number | null, lines?: LedgerDraftLine[]) => Promise<boolean>
   onCancel: () => void
   initialField?: string
+  ledger?: LedgerOptions
 }
 
 let draftSeq = 0
 const nextKey = () => `draft-${++draftSeq}`
+const inSelectPopup = (target: EventTarget | null) => Boolean((target as Element | null)?.closest?.('[data-slot="select-content"]'))
 
 function entryToDrafts(entry: JournalEntryWithLines, accounts: Account[]): Draft[] {
   return [...entry.journal_lines].sort((a, b) => a.line_number - b.line_number).map(line => {
@@ -43,6 +52,7 @@ function entryToDrafts(entry: JournalEntryWithLines, accounts: Account[]): Draft
     const hasParent = !!account?.parent_id
     return {
       key: nextKey(),
+      sourceId: line.id,
       side: line.side,
       parentId: hasParent ? account!.parent_id! : line.account_id,
       subId: hasParent ? line.account_id : '',
@@ -52,7 +62,7 @@ function entryToDrafts(entry: JournalEntryWithLines, accounts: Account[]): Draft
   })
 }
 
-export default function InlineCompoundEditRow({ entry, accounts, allTaxCodes, taxMethod, onSave, onCancel, initialField }: Props) {
+export default function InlineCompoundEditRow({ entry, accounts, allTaxCodes, taxMethod, onSave, onCancel, initialField, ledger }: Props) {
   const { period } = useCurrentPeriod()
   const [date, setDate] = useState(entry.date)
   const [referenceNumber, setReferenceNumber] = useState(String(entry.reference_number ?? ''))
@@ -71,6 +81,10 @@ export default function InlineCompoundEditRow({ entry, accounts, allTaxCodes, ta
   const amountReplaceAll = useRef(false)
   const isSavingRef = useRef(false)
   const pendingFocusKey = useRef<string | null>(null)
+  const ledgerAmountRef = useRef<HTMLInputElement>(null)
+  const composing = useRef(false)
+  const taxPopupOpen = useRef(false)
+  const cancelling = useRef(false)
 
   const parentAccounts = accounts.filter(a => a.parent_id === null)
   const availableTaxCodes = filterTaxCodes(allTaxCodes, taxMethod)
@@ -83,6 +97,10 @@ export default function InlineCompoundEditRow({ entry, accounts, allTaxCodes, ta
   const balanced = totals.debit === totals.credit && totals.debit > 0
 
   useEffect(() => {
+    if (ledger && (ledgerAmountRef.current || rowRef.current)) {
+      (ledgerAmountRef.current ?? rowRef.current?.querySelector('input'))?.focus()
+      return
+    }
     const field = initialField ?? 'debit_account'
     if (field === 'date') dateRef.current?.focus()
     else if (field === 'description') descriptionRef.current?.focus()
@@ -105,27 +123,38 @@ export default function InlineCompoundEditRow({ entry, accounts, allTaxCodes, ta
   const addLine = (side: Side) => {
     const key = nextKey()
     pendingFocusKey.current = key
-    setDrafts(prev => [...prev, { key, side, parentId: '', subId: '', amount: '', taxCode: '' }])
+    setDrafts(prev => [...prev, { key, sourceId: null, side, parentId: '', subId: '', amount: '', taxCode: '' }])
   }
 
   const removeLine = (key: string) => setDrafts(prev => prev.filter(d => d.key !== key))
+
+  function showValidationError(message: string) {
+    if (ledger) ledger.onError(message)
+    else setErrorMessage(message)
+  }
+
+  function cancel() {
+    if (ledger && isSavingRef.current) return
+    cancelling.current = true
+    onCancel()
+  }
 
   async function save(): Promise<void> {
     if (isSavingRef.current || closed) return
     const parsedReference = parseReferenceNumberInput(referenceNumber)
     if (!parsedReference.ok) {
-      setErrorMessage(parsedReference.message)
+      showValidationError(parsedReference.message)
       refNumRef.current?.focus()
       return
     }
     const committedDate = dateCommitRef.current ? dateCommitRef.current.commit() : date
     if (committedDate === null || !committedDate) {
-      setErrorMessage('正しい日付を入力してください。')
+      showValidationError('正しい日付を入力してください。')
       return
     }
     const ordered = orderForSave(drafts)
     const problem = validateSideLines(ordered.map(toSaveLine))
-    if (problem) { setErrorMessage(problem); return }
+    if (problem) { showValidationError(problem); return }
     setErrorMessage('')
     isSavingRef.current = true
     setSaving(true)
@@ -151,7 +180,8 @@ export default function InlineCompoundEditRow({ entry, accounts, allTaxCodes, ta
       }),
     }
     try {
-      await onSave(updated, parsedReference.value)
+      if (ledger) await onSave(updated, parsedReference.value, ordered.map(draft => ({ ...toSaveLine(draft), sourceId: draft.sourceId })))
+      else await onSave(updated, parsedReference.value)
     } catch (error) {
       setErrorMessage(isAppError(error) ? error.message : '保存に失敗しました。再度お試しください。')
     } finally {
@@ -162,16 +192,16 @@ export default function InlineCompoundEditRow({ entry, accounts, allTaxCodes, ta
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     // 税区分のプルダウン内のキー操作は、プルダウン自身に任せる（Escで行編集ごと取り消さない）。
-    if ((e.target as Element).closest?.('[data-slot="select-content"]')) return
+    if (inSelectPopup(e.target)) return
     // 変換中のEnter・Tab・Escは保存や移動に使わない（確定・取り消しだけにする）。
-    if (isImeInput(e.nativeEvent)) {
+    if (isImeInput(e.nativeEvent, ledger ? composing.current : false)) {
       if (e.key === 'Tab') e.preventDefault()
       e.stopPropagation()
       return
     }
     if (e.key === 'Escape') {
       e.preventDefault()
-      onCancel()
+      cancel()
     } else if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') {
       // 候補表示中のEnterは AccountCombobox が処理して止める。ここへ来るのは候補が閉じているとき。
       e.preventDefault()
@@ -202,18 +232,20 @@ export default function InlineCompoundEditRow({ entry, accounts, allTaxCodes, ta
     const sideDrafts = side === 'DEBIT' ? debitDrafts : creditDrafts
     if (!draft) return null
     const subAccounts = accounts.filter(a => a.parent_id === draft.parentId)
+    const fixed = draft.sourceId !== null && ledger?.fixedLineIds.has(draft.sourceId)
     // 各側の最後の1行は消せない（借方・貸方の各1明細以上）。
-    const removable = sideDrafts.length > 1
+    const removable = !fixed && sideDrafts.length > 1
     return (
       <>
         <div role="cell" className={`${cell} ${removable ? styles.removableAccount : ''}`} style={journalCellStyle(f('account'), rowIndex)}>
-          <AccountCombobox
+          {fixed ? <span>{accounts.find(account => account.id === draft.parentId)?.name ?? draft.parentId}</span> : <AccountCombobox
+            hideInPrint={Boolean(ledger)}
             imeFree
             ref={el => { accountRefs.current.set(draft.key, el) }}
             accounts={parentAccounts}
             value={draft.parentId}
             onChange={id => update(draft.key, { parentId: id, subId: '' })}
-          />
+          />}
         </div>
         {removable && (
           <div role="cell" className={`${styles.removeCell} no-print`} style={journalCellStyle(f('account'), rowIndex)}>
@@ -221,8 +253,9 @@ export default function InlineCompoundEditRow({ entry, accounts, allTaxCodes, ta
           </div>
         )}
         <div role="cell" className={cell} style={journalCellStyle(f('sub'), rowIndex)}>
-          {subAccounts.length > 0 && (
+          {fixed ? <span>{accounts.find(account => account.id === draft.subId)?.name}</span> : subAccounts.length > 0 && (
             <AccountCombobox
+              hideInPrint={Boolean(ledger)}
               imeFree
               accounts={subAccounts}
               value={draft.subId}
@@ -235,6 +268,7 @@ export default function InlineCompoundEditRow({ entry, accounts, allTaxCodes, ta
         <div role="cell" className={cell} style={journalCellStyle(f('amount'), rowIndex)}>
           <input
             type="text"
+            ref={ledger && draft.sourceId === ledger.initialLineId ? ledgerAmountRef : undefined}
             readOnly
             aria-label={`${label}${sideDrafts.indexOf(draft) + 1}行目の金額`}
             className="w-full border rounded text-right bg-background focus:outline-none focus:ring-1 focus:ring-ring"
@@ -246,9 +280,10 @@ export default function InlineCompoundEditRow({ entry, accounts, allTaxCodes, ta
           />
         </div>
         <div role="cell" className={cell} style={journalCellStyle(f('tax'), rowIndex)}>
-          <Select value={draft.taxCode || 'NONE'} onValueChange={v => update(draft.key, { taxCode: v === 'NONE' ? '' : v })}>
+          <Select value={draft.taxCode || 'NONE'} onOpenChange={ledger ? open => { taxPopupOpen.current = open } : undefined}
+            onValueChange={v => update(draft.key, { taxCode: v === 'NONE' ? '' : v })}>
             <SelectTrigger className="w-full"><SelectValue placeholder="税区分" /></SelectTrigger>
-            <SelectContent>
+            <SelectContent className={ledger ? 'no-print' : undefined}>
               <SelectItem value="NONE">（なし）</SelectItem>
               {availableTaxCodes.map(t => <SelectItem key={t.id} value={t.id}>{t.short_name ?? t.name}</SelectItem>)}
             </SelectContent>
@@ -260,9 +295,20 @@ export default function InlineCompoundEditRow({ entry, accounts, allTaxCodes, ta
 
   return (
     // 入力無効化は案内のため。確定済みの期はDBが最終的に拒否する。
-    <fieldset ref={rowRef} disabled={closed} role="rowgroup" aria-label="複合仕訳の編集"
+    <fieldset ref={rowRef} disabled={closed || Boolean(ledger && saving)} tabIndex={ledger ? -1 : undefined} role="rowgroup" aria-label="複合仕訳の編集"
       className={`min-w-0 border-0 p-0 m-0 ${styles.grid} ${styles.editEntry} ${styles.editRow}`}
-      style={{ ...JOURNAL_GRID_STYLE, ...journalFragmentStyle(rowCount) }} onKeyDown={handleKeyDown}>
+      style={{ ...JOURNAL_GRID_STYLE, ...journalFragmentStyle(rowCount) }} onKeyDown={handleKeyDown}
+      onCompositionStart={ledger ? () => { composing.current = true } : undefined}
+      onCompositionEnd={ledger ? () => { composing.current = false } : undefined}
+      onBlur={ledger ? event => {
+        if (!event.relatedTarget && !document.hasFocus()) return
+        if (cancelling.current || !shouldSaveOnLedgerBlur({
+          inRow: event.currentTarget.contains(event.relatedTarget),
+          inPopup: taxPopupOpen.current || inSelectPopup(event.target) || inSelectPopup(event.relatedTarget),
+          composing: composing.current,
+        })) return
+        void save()
+      } : undefined}>
       {Array.from({ length: rowCount }, (_, rowIndex) => (
         <div key={rowIndex} role="row" className={styles.row}>
           {rowIndex === 0 && (
@@ -301,7 +347,7 @@ export default function InlineCompoundEditRow({ entry, accounts, allTaxCodes, ta
           <Button className={`${styles.actionButton} ${styles.primaryAction}`} type="button" size="sm" onClick={() => void save()} disabled={saving || closed}>
             {saving ? '保存中...' : '保存'}
           </Button>
-          <Button className={styles.actionButton} type="button" size="sm" variant="outline" onClick={onCancel}>キャンセル</Button>
+          <Button className={styles.actionButton} type="button" size="sm" variant="outline" onClick={cancel}>キャンセル</Button>
           <Button className={styles.actionButton} type="button" size="sm" variant="outline" onClick={() => addLine('DEBIT')}>借方+</Button>
           <Button className={styles.actionButton} type="button" size="sm" variant="outline" onClick={() => addLine('CREDIT')}>貸方+</Button>
         </div>

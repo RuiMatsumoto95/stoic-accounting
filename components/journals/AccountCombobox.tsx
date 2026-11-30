@@ -18,7 +18,8 @@ const AccountCombobox = forwardRef<HTMLInputElement, {
   initialQuery?: string
   replaceOnType?: boolean
   imeFree?: boolean
-}>(function AccountCombobox({ accounts, value, onChange, showCode = true, placeholder = '', openOnMount = false, initialQuery, replaceOnType = false, imeFree = false }, ref) {
+  hideInPrint?: boolean
+}>(function AccountCombobox({ accounts, value, onChange, showCode = true, placeholder = '', openOnMount = false, initialQuery, replaceOnType = false, imeFree = false, hideInPrint = false }, ref) {
   const selectedAccount = accounts.find(a => a.id === value)
   const [query, setQuery] = useState(initialQuery ?? '')
   const [browsing, setBrowsing] = useState(initialQuery === undefined && openOnMount)
@@ -167,7 +168,7 @@ const AccountCombobox = forwardRef<HTMLInputElement, {
             width: dropRect.width,
             zIndex: 9999,
           }}
-          className="max-h-60 overflow-y-auto border rounded bg-background shadow-md py-1"
+          className={(hideInPrint ? 'no-print ' : '') + 'max-h-60 overflow-y-auto border rounded bg-background shadow-md py-1'}
         >
           {filtered.length === 0 ? (
             <li className="px-3 py-2 text-sm text-muted-foreground">該当なし</li>
