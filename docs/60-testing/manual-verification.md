@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-11-30 @ 32b7220
-code: [app/journals/page.tsx, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
-related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
+verified: 2026-11-30 @ 0c18bfe # 元帳編集UIを含む作業ツリーで照合
+code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
+related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/ledger.md, ../30-features/subsidiary-ledger.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
 
 # ブラウザーでの確認
@@ -39,6 +39,23 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 - 補助科目や税区分を選んだ複合仕訳の保存、明細行の追加・削除。
 - 13行以上の仕訳、狭い画面幅での表示、確定済みの期での編集の無効化。
 - 税区分プルダウンで候補を選んで確定する操作。
+
+## 元帳の仕訳編集
+
+2026-11-30に、WindowsのEdge 158.0.4370.45（ヘッドレス）で、本番ビルドをローカルで起動して確認した。架空データ、保存、版照合の応答にはループバック上の模擬APIを使った。試用DBでの保存や競合の再確認は未実施。 [総勘定元帳](../30-features/ledger.md#仕訳の編集) [補助元帳](../30-features/subsidiary-ledger.md#仕訳の編集)
+
+| 項目 | 結果 |
+| --- | --- |
+| 1. 総勘定元帳の単純仕訳 | 実施。金額、相手科目、摘要、日付、税区分を保存した。日付で行の位置と明細IDが変わった後、残高が再計算され、保存した行へフォーカスが戻った。 |
+| 2. 総勘定元帳の科目の固定 | 実施。同じ親の配下の補助科目を選び、行外にフォーカスを移して保存した。同じ元帳に両明細が出る振替では、相手科目の編集が拒否された。 |
+| 3. 補助元帳 | 実施。表示中の補助科目欄が編集不可で、補足は保存できた。 |
+| 4. 複合仕訳 | 実施。行の下に展開し、固定明細の科目と削除操作が編集対象外であることを確認した。税区分の候補を開閉しても保存や編集の取消が起きず、借方・貸方の金額を変更して保存できた。 |
+| 5. 日本語入力 | 一部実施。ブラウザーの合成イベントで、変換中のEnter・Esc・Tabが編集の保存・取消・移動を起こさないことを確認した。OSの実際の日本語IMEによる入力、候補表示と変換の確定・取消は未実施。 |
+| 6. 別タブとの競合 | 実施。同じ仕訳を別タブで保存した後、古い版での保存が拒否され、編集中の値が破棄されて先行更新の摘要が再表示された。 |
+| 7. 編集できない行 | 実施。前期繰越行、期首残高仕訳、確定済みの期、版がNULLの仕訳、明細摘要のある仕訳で理由が出た。 |
+| 8. 印刷とPDF | 一部実施。印刷メディアで保存済み行を表示し、編集行と科目候補が隠れることを確認した。両PDFルートでPDFを生成した。印刷プレビューと生成したPDFの目視確認は未実施。 |
+
+変更のない編集では書き込みが発生しなかった。模擬APIで通常の保存エラーを返したときは、行の近くに理由を表示し、編集と入力が保持された。
 
 ## 弥生CSVの複合仕訳
 

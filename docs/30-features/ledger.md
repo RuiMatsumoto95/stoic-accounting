@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-11-29 @ 7276fdd
-code: [app/ledger/page.tsx, app/api/pdf/ledger/route.ts, lib/reports/ledger.ts, components/ledger/LedgerTable.tsx, components/pdf/documents/LedgerDocument.tsx, lib/balance-calculator.ts, supabase/schema.sql]
+verified: 2026-11-30 @ 0c18bfe # 元帳の編集UIを含む作業ツリーで照合
+code: [app/ledger/page.tsx, app/api/pdf/ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/ledger.ts, lib/report-pagination.ts, components/pdf/documents/LedgerDocument.tsx, lib/balance-calculator.ts, supabase/schema.sql]
 related: [README.md, subsidiary-ledger.md, opening-balances.md, ../20-database/tables.md]
 ---
 
@@ -12,11 +12,22 @@ related: [README.md, subsidiary-ledger.md, opening-balances.md, ../20-database/t
 ## 科目の選択と明細
 
 - 勘定科目欄の候補は親科目のみ。コード順に「コード 科目名」で表示し、選択すると該当科目と直下の補助科目をまとめて取得する。
-- `ledger_view` を期IDと対象科目IDで絞り、日付 → 仕訳IDの昇順に取得する。日付、伝票番号、実際に仕訳に使った科目、相手科目、仕訳ヘッダーの摘要、借方、貸方、残高を表示する。
+- `ledger_view` を期IDと対象科目IDで絞り、日付 → 仕訳ID → 明細番号 → 明細IDの昇順で全ページを取得する。画面とPDFは同じ取得処理を使い、全件取得後に残高を計算する。
+- 画面は1明細を1行に表示する。列は日付、伝票No、科目、相手科目、相手補助、摘要、相手税区分、税区分、借方、貸方、残高。相手科目はビューの表示を使い、相手が複数明細なら「先頭の科目名 ほか」と表示する。相手が1明細の場合は、その補助科目と税区分も表示する。
 - 残高は資産・費用では借方を加算し、負債・純資産・収益では貸方を加算する。反対側は減算する。
+
+## 仕訳の編集
+
+- 矢印またはTabでセルを移動し、Enter、F2、ダブルクリック、または文字入力で編集を始める。編集中のTabは入力欄を移動する。候補選択や日本語の変換中は、保存・取消より入力欄での操作を優先する。
+- 日付、伝票番号、摘要、補足は仕訳全体の値。補足は編集中に摘要欄の下に表示する。自分の明細の税区分も編集できる。
+- 単純仕訳はその行の貸借の側の金額を編集でき、反対側も同額になる。相手の科目・補助科目・税区分を編集できる。自分の親科目は固定し、補助科目は同じ親の配下で選ぶか、補助なしにできる。同じ仕訳の両明細が同じ元帳に出る場合は両行を表示し、相手の科目と補助科目を読み取り専用にする。
+- 複合仕訳は、日付、伝票番号、摘要、補足と自分の税区分をセルで編集する。金額または相手科目のセルから編集を始めると、行の下に貸借左右の全明細を展開する。同じ元帳に表示される明細はすべて、借貸・科目・補助科目を固定し、削除を制限する。各明細の金額は編集できる。
+- Enter、保存ボタン、またはフォーカスを編集行の外へ移して保存する。行内の入力欄や候補一覧への移動中は保存せず、Escで取り消す。変更のない編集は書き込まない。保存後は元帳を再取得し、仕訳IDと保存後の明細番号で行を探してフォーカスを戻す。
+- 他の操作で更新済みの仕訳は、保存時の版照合で拒否される。編集内容を破棄し、元帳を再取得して理由を表示する。ほかの保存エラーでは入力を保持する。 [仕訳保存と採番](../20-database/functions-rpc.md#仕訳保存と伝票番号)
+- 前期繰越行、期首残高仕訳、確定済みの期は編集不可。編集開始時に、明細が変更済み、編集に使う版がNULL、または明細固有の摘要があると判明した場合も、理由を表示して編集を開始しない。
 
 ## 期首残高と出力
 
 - 資産・負債・純資産では、親と補助科目の期首残高を合算して累積の開始値にする。0以外の場合は、会計期の開始日で「前期繰越」行を表示する。仕訳がなくても期首残高があれば表示する。
 - 画面とPDFの「合計」の借方・貸方には前期繰越を含め、残高欄には最後の明細の残高を表示する。明細がなければ期首残高を表示する。
-- 「印刷」は表示中の表を印刷する。PDFは期と科目を選択するとダウンロードでき、対象期・対象科目でサーバー側から明細を取り直す。
+- 「印刷」は保存済みの表を印刷する。入力欄、候補、展開編集などの操作要素は印刷から除く。PDFは期と科目を選択するとダウンロードでき、対象期・対象科目でサーバー側から明細を取り直す。
