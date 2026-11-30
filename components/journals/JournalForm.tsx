@@ -183,8 +183,8 @@ const JournalForm = forwardRef<JournalFormHandle, Props>(
       })
     }
 
-    const handleAddLine = () => {
-      setLines((prev) => [...prev, EMPTY_LINE()])
+    const handleAddLine = (side: 'DEBIT' | 'CREDIT') => {
+      setLines((prev) => [...prev, { ...EMPTY_LINE(), side }])
     }
 
     const handleRemoveLine = (index: number) => {
@@ -235,6 +235,7 @@ const JournalForm = forwardRef<JournalFormHandle, Props>(
 
       if (!date) { setErrorMessage('日付を入力してください。'); return }
       if (!description) { setErrorMessage('摘要を入力してください。'); return }
+      if (!lines.some(l => l.side === 'DEBIT') || !lines.some(l => l.side === 'CREDIT')) { setErrorMessage('借方・貸方の明細がそれぞれ1行以上必要です。'); return }
       if (lines.some((l) => !l.account_id)) { setErrorMessage('すべての行に勘定科目を選択してください。'); return }
       if (lines.some((l) => !l.amount || parseFloat(l.amount) <= 0)) { setErrorMessage('すべての行に金額を入力してください。'); return }
       if (!isBalanced) { setErrorMessage('借方合計と貸方合計が一致していません。'); return }
@@ -390,45 +391,54 @@ const JournalForm = forwardRef<JournalFormHandle, Props>(
           </div>
         </div>
 
-        {/* 明細エリア */}
-        <div className="overflow-x-auto mb-2">
-          <table className="w-full text-sm">
-            <thead>
-              <tr className="text-left text-muted-foreground">
-                <th className="p-1">区分</th>
-                <th className="p-1">勘定科目</th>
-                {displaySettings.showSubAccount && <th className="p-1">補助科目</th>}
-                <th className="p-1 text-right">金額</th>
-                {displaySettings.showTaxClass && <th className="p-1">税区分</th>}
-                <th className="p-1"></th>
-              </tr>
-            </thead>
-            <tbody>
-              {lines.map((line, i) => (
-                <JournalLineRow
-                  key={i}
-                  index={i}
-                  line={line}
-                  accounts={accounts}
-                  taxcodes={filterTaxCodes(
-                    allTaxCodes,
-                    taxMethod,
-                    line.side === 'DEBIT' ? 'PURCHASE' : 'SALES'
-                  )}
-                  onChange={handleLineChange}
-                  onRemove={handleRemoveLine}
-                  canRemove={lines.length > 2}
-                  showSubAccount={displaySettings.showSubAccount}
-                  showTaxClass={displaySettings.showTaxClass}
-                />
-              ))}
-            </tbody>
-          </table>
+        {/* 明細エリア：一覧と同じく借方を左、貸方を右に並べる。複数明細はそれぞれの列に積む。 */}
+        <div className="grid gap-4 mb-2 lg:grid-cols-2">
+          {(['DEBIT', 'CREDIT'] as const).map((side) => {
+            const sideLines = lines.map((line, index) => ({ line, index })).filter(x => x.line.side === side)
+            const label = side === 'DEBIT' ? '借方' : '貸方'
+            return (
+              <section key={side} aria-label={label} className="min-w-0">
+                <h3 className="text-sm font-semibold mb-1 flex items-center justify-between">
+                  <span>{label}</span>
+                  <span className="font-normal text-muted-foreground">
+                    合計：{(side === 'DEBIT' ? debitTotal : creditTotal).toLocaleString()}
+                  </span>
+                </h3>
+                <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_8rem_9rem_2rem] gap-1 text-xs text-muted-foreground mb-1">
+                  <span>勘定科目</span>
+                  <span>{displaySettings.showSubAccount ? '補助科目' : ''}</span>
+                  <span className="text-right">金額</span>
+                  <span>{displaySettings.showTaxClass ? '税区分' : ''}</span>
+                  <span />
+                </div>
+                {sideLines.map(({ line, index }, sideIndex) => (
+                  <JournalLineRow
+                    key={index}
+                    index={index}
+                    sideIndex={sideIndex}
+                    line={line}
+                    accounts={accounts}
+                    taxcodes={filterTaxCodes(
+                      allTaxCodes,
+                      taxMethod,
+                      side === 'DEBIT' ? 'PURCHASE' : 'SALES'
+                    )}
+                    onChange={handleLineChange}
+                    onRemove={handleRemoveLine}
+                    // 借方・貸方は各1明細以上を残す
+                    canRemove={sideLines.length > 1}
+                    showSubAccount={displaySettings.showSubAccount}
+                    showTaxClass={displaySettings.showTaxClass}
+                  />
+                ))}
+                <Button type="button" variant="outline" size="sm" onClick={() => handleAddLine(side)}>
+                  ＋ {label}行を追加
+                </Button>
+              </section>
+            )
+          })}
         </div>
-
-        <Button type="button" variant="outline" size="sm" onClick={handleAddLine} className="mb-4">
-          ＋ 行を追加
-        </Button>
+        <div className="mb-4" />
 
         {/* 摘要 */}
         <div className="mb-4">

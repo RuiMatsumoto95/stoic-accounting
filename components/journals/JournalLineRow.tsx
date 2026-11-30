@@ -22,6 +22,8 @@ export type LineState = {
 type Props = {
   line: LineState
   index: number
+  // 同じ側の中での位置（0始まり）。表示用。
+  sideIndex?: number
   accounts: AccountWithAliases[]
   taxcodes: TaxCode[]
   onChange: (index: number, field: keyof LineState, value: string) => void
@@ -34,6 +36,7 @@ type Props = {
 export default function JournalLineRow({
   line,
   index,
+  sideIndex = 0,
   accounts,
   taxcodes,
   onChange,
@@ -71,74 +74,57 @@ export default function JournalLineRow({
     onChange(index, 'account_id', newSubAccountId)
   }
 
+  // 借方・貸方は呼び出し側の列で決まる。区分の選択欄は持たない。
+  const label = line.side === 'DEBIT' ? '借方' : '貸方'
   return (
-    <tr>
-      {/* 区分 */}
-      <td className="p-1">
-        <Select
-          value={line.side}
-          onValueChange={(v) => onChange(index, 'side', v)}
-        >
-          <SelectTrigger className="w-24">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="DEBIT">借方</SelectItem>
-            <SelectItem value="CREDIT">貸方</SelectItem>
-          </SelectContent>
-        </Select>
-      </td>
-
+    <div className="grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)_8rem_9rem_2rem] items-center gap-1 mb-1" role="group" aria-label={`${label}${sideIndex + 1}行目`}>
       {/* 勘定科目（親科目のみ） */}
-      <td className="p-1">
+      <div>
         <AccountCombobox
           accounts={parentAccounts}
           value={selectedAccountId}
           onChange={handleAccountChange}
         />
-      </td>
+      </div>
 
       {/* 補助科目 */}
-      {showSubAccount !== false && (
-        <td className="p-1">
-          {hasSubAccounts && (
-            <AccountCombobox
-              accounts={subAccounts}
-              value={selectedSubAccountId ?? ''}
-              onChange={handleSubAccountChange}
-              showCode={false}
-            />
-          )}
-        </td>
-      )}
+      <div>
+        {showSubAccount !== false && hasSubAccounts && (
+          <AccountCombobox
+            accounts={subAccounts}
+            value={selectedSubAccountId ?? ''}
+            onChange={handleSubAccountChange}
+            showCode={false}
+          />
+        )}
+      </div>
 
       {/* 金額 */}
-      <td className="p-1">
-        <Input
-          type="number"
-          className="w-32 text-right"
-          value={line.amount}
-          onChange={(e) => onChange(index, 'amount', e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === '/' || e.key === '.') {
-              e.preventDefault()
-              if (line.amount) {
-                onChange(index, 'amount', line.amount + '000')
-              }
+      <Input
+        type="number"
+        className="text-right"
+        aria-label={`${label}${sideIndex + 1}行目の金額`}
+        value={line.amount}
+        onChange={(e) => onChange(index, 'amount', e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === '/' || e.key === '.') {
+            e.preventDefault()
+            if (line.amount) {
+              onChange(index, 'amount', line.amount + '000')
             }
-          }}
-          placeholder="0"
-        />
-      </td>
+          }
+        }}
+        placeholder="0"
+      />
 
       {/* 税区分 */}
-      {showTaxClass !== false && (
-        <td className="p-1">
+      <div>
+        {showTaxClass !== false && (
           <Select
             value={line.tax_code}
             onValueChange={(v) => onChange(index, 'tax_code', v)}
           >
-            <SelectTrigger className="w-36">
+            <SelectTrigger className="w-full">
               <SelectValue placeholder="税区分" />
             </SelectTrigger>
             <SelectContent>
@@ -149,21 +135,20 @@ export default function JournalLineRow({
               ))}
             </SelectContent>
           </Select>
-        </td>
-      )}
+        )}
+      </div>
 
       {/* 削除ボタン */}
-      <td className="p-1">
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          onClick={() => onRemove(index)}
-          disabled={!canRemove}
-        >
-          <X className="h-4 w-4" />
-        </Button>
-      </td>
-    </tr>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        aria-label={`${label}${sideIndex + 1}行目を削除`}
+        onClick={() => onRemove(index)}
+        disabled={!canRemove}
+      >
+        <X className="h-4 w-4" />
+      </Button>
+    </div>
   )
 }

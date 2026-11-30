@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-11-24 @ cc4d9d2
-code: [app/journals/page.tsx, app/globals.css, components/journals, lib/journal-fetch.ts, lib/journal-order.ts, lib/journal-paging.ts, lib/journal-cell-shortcuts.ts, lib/inline-form-navigation.ts, lib/journal-duplicate.ts, lib/ime-free-input.ts, lib/date-input.ts, lib/account-search.ts, lib/amount-sync.ts, lib/reference-number.ts, lib/journal-save.ts, lib/csv-export.ts, lib/tax-codes.ts, lib/reports/journal.ts, app/api/pdf/journal/route.ts, components/pdf/documents/JournalDocument.tsx, components/OpeningBalanceImpactNotice.tsx, components/PeriodClosedNotice.tsx, supabase/schema.sql]
+verified: 2026-11-30 @ 24b39cd
+code: [app/journals/page.tsx, app/globals.css, components/journals, lib/journal-fetch.ts, lib/journal-order.ts, lib/journal-paging.ts, lib/journal-cell-shortcuts.ts, lib/inline-form-navigation.ts, lib/journal-duplicate.ts, lib/journal-lines.ts, lib/ime-free-input.ts, lib/date-input.ts, lib/account-search.ts, lib/amount-sync.ts, lib/reference-number.ts, lib/journal-save.ts, lib/csv-export.ts, lib/tax-codes.ts, lib/reports/journal.ts, app/api/pdf/journal/route.ts, components/pdf/documents/JournalDocument.tsx, components/OpeningBalanceImpactNotice.tsx, components/PeriodClosedNotice.tsx, supabase/schema.sql]
 related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/triggers-constraints.md]
 ---
 
 # 仕訳日記帳
 
-`/journals` では、選択中の会社と当期の仕訳を入力・検索し、一覧から訂正・複製・削除する。画面下部の入力欄と一覧を使い、複合仕訳の編集・複製は上部のフォームで行う。
+`/journals` では、選択中の会社と当期の仕訳を入力・検索し、一覧から訂正・複製・削除する。画面下部の入力欄と一覧を使い、単純仕訳・複合仕訳とも編集は一覧内で行い、複合仕訳の複製は上部のフォームで行う。
 
 ## 新規入力と保存
 
@@ -15,7 +15,7 @@ related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.m
 - 日付は月日3〜4桁または `M/D` 形式で入力でき、会計期の開始月を基準に年を解決する。金額は正の数で、小数第2位まで。借方と貸方が一致することを画面とDBで確認する。税区分候補は会社の事業者タイプに応じて絞る。
 - 借方・貸方が各1行の入力・インライン編集では、金額欄を離れたときや保存時に反対側を補う。変更した金額が正で、反対側が空または変更前の金額と同じときにコピーする。反対側に別の金額がある場合はその入力を保つ。複合仕訳では自動コピーしない。
 - 新規入力は末尾に仮の行を表示し、保存が完了するとDBから返った正式IDと伝票番号に差し替える。採番中の番号は「…」。失敗時は仮の行を除いてエラーを通知する。
-- 伝票番号は会計期ごとの自動採番。既存仕訳の編集は番号を手入力でき、空欄で保存すると元の番号を維持する。複合仕訳フォームにも番号欄があり、新規扱いの複製では空欄なら採番する。既存の番号なしの仕訳は一覧で「-」と表示する。[採番・保存のDB仕様](../20-database/functions-rpc.md#仕訳保存と伝票番号) を参照。
+- 伝票番号は会計期ごとの自動採番。既存仕訳の編集は番号を手入力でき、空欄で保存すると元の番号を維持する。複合仕訳の編集・複製にも番号欄があり、新規扱いの複製では空欄なら採番する。既存の番号なしの仕訳は一覧で「-」と表示する。[採番・保存のDB仕様](../20-database/functions-rpc.md#仕訳保存と伝票番号) を参照。
 
 ## 一覧の検索と並び順
 
@@ -26,8 +26,12 @@ related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.m
 
 ## 訂正・複製・削除
 
-- 単純仕訳の編集は一覧内、複合仕訳の編集は上部のフォームで行う。インライン編集ではEnterや欄外クリックで保存でき、Tabも原則として保存して移動する。摘要から補足へのTabと、補足から摘要へのShift+Tabは保存せず移動する。Escで編集を取り消す。保存に失敗した場合は入力を残して理由を表示する。
-- 「複製」は日付、明細、摘要、補足を引き継ぐ。単純仕訳は下部の入力欄に反映し、入力途中の内容を上書きして日付欄へ移動する。複合仕訳は上部のフォームで開く。いずれも元の伝票番号は引き継がない。
+- 単純仕訳・複合仕訳とも、編集は一覧の行の上でそのまま行う（Enter、F2、ダブルクリック）。上部の縦型フォームは開かない。
+  - 単純仕訳（借方1・貸方1）は一覧と同じ列で編集し、Enterや欄外クリックで保存できる。Tabも原則として保存して移動する。摘要から補足へのTabと、補足から摘要へのShift+Tabは保存せず移動する。
+  - 複合仕訳は、一覧と同じ貸借左右の列で全明細を行内に開く。借方は左、貸方は右に、それぞれ行番号順で並べる。明細ごとの「×」（各側の最後の1行は削除不可）と「借方+」「貸方+」で明細を増減する。貸借の合計と差額を編集中に表示する。Tabは行内を移動するだけで保存しない。Enterまたは保存ボタンで保存する。欄外をクリックしても保存せず、編集は開いたままになる。単純仕訳のように反対側の金額は自動で補わない。
+  - 保存は全明細を借方→貸方の順で1回のRPCに渡す。借方・貸方の各1明細以上、科目、金額、貸借一致を画面で確認し、最終判定はDBが行う。複合仕訳の編集を開くときに文字を打ち始めても、その文字は欄に入らない。
+  - どちらもEscで取り消す。変換中のEnter・Tab・Escは保存・移動・取消に使わない。保存に失敗した場合は入力を残して理由を表示する。
+- 「複製」は日付、明細、摘要、補足を引き継ぐ。単純仕訳は下部の入力欄に反映し、入力途中の内容を上書きして日付欄へ移動する。複合仕訳は上部のフォームで開く。このフォームは借方を左列、貸方を右列に並べ、各列に合計と「＋ 借方行を追加」「＋ 貸方行を追加」がある。いずれも元の伝票番号は引き継がない。
 - 「日付・摘要を変更」はチェックした仕訳のうち、指定した日付と摘要（片方または両方）を一括更新する。指定できる日付は当期内。単独削除・一括削除には確認ダイアログがある。全選択は表示範囲の仕訳が対象。
 - 期首残高仕訳のフラグが付いた仕訳は画面で編集・削除・複製・一括選択の対象外。確定済みの期は入力・編集・複製・削除を無効にする。後続の会計期の期首残高が自動計算の場合は、仕訳変更の影響を知らせる案内が出る。[期首残高](opening-balances.md) と [年度の確定と解除](settings.md#年度の確定と解除) を参照。
 
@@ -55,4 +59,4 @@ related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.m
 
 ## 制約
 
-単純仕訳のインライン編集には明細追加がない。複合仕訳に作り替える場合は複製した入力欄で明細を追加できる。仕訳テンプレートのDB定義は残っているが、入力・設定画面にテンプレートの操作はない。
+単純仕訳の行内編集には明細追加がない。複合仕訳に作り替える場合は複製して明細を追加する。複合仕訳の行内編集は明細を増減できる。保存後に借方・貸方が各1明細になった仕訳は、次に開くときから単純仕訳の行内編集になる。仕訳テンプレートのDB定義は残っているが、入力・設定画面にテンプレートの操作はない。

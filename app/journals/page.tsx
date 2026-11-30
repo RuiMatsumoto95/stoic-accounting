@@ -248,15 +248,6 @@ function JournalsContent() {
     setDuplicateSource(null)
   }
 
-  const handleEdit = (entry: JournalEntryWithLines) => {
-    if (closed) { toast.error(ERROR_CODES.PERIOD_CLOSED.message); return }
-    setDuplicateRequest(null)
-    setSelectedIds(new Set())
-    setEditTarget(entry)
-    setShowForm(true)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
-  }
-
   const handleDuplicate = (entry: JournalEntryWithLines) => {
     if (closed) { toast.error(ERROR_CODES.PERIOD_CLOSED.message); return }
     if (isSimpleEntry(entry)) {
@@ -651,7 +642,6 @@ function JournalsContent() {
         accounts={accounts}
         allTaxCodes={allTaxCodes}
         taxMethod={taxMethod}
-        onEdit={handleEdit}
         onDelete={handleDelete}
         onDuplicate={handleDuplicate}
         showInlineForm={!showForm}

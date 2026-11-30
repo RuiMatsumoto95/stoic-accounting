@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { JournalEntryWithLines } from './JournalForm'
 import { useDisplaySettings } from '@/contexts/DisplaySettingsContext'
 import InlineEditRow from './InlineEditRow'
+import InlineCompoundEditRow from './InlineCompoundEditRow'
 import { Account } from './JournalLineRow'
 import { TaxCode, TaxMethod } from '@/lib/tax-codes'
 import { getJournalWindow, resolveTopEntryIndex, slideJournalWindow, jumpJournalWindow, fragmentPageRows, restoreJournalViewport, type JournalViewport, type ReloadViewportRequest } from '@/lib/journal-paging'
@@ -51,7 +52,6 @@ type Props = {
   accounts: SimpleAccount[]
   allTaxCodes: TaxCode[]
   taxMethod: TaxMethod
-  onEdit: (entry: JournalEntry) => void
   onDelete: (entry: JournalEntry) => void
   onDuplicate: (entry: JournalEntry) => void
   inlineFormRows?: React.ReactNode
@@ -68,7 +68,7 @@ type Props = {
 
 const JournalList = forwardRef<JournalListHandle, Props>(
   function JournalList(
-    { entries, lastPageRequest, reloadViewportRequest, accounts, allTaxCodes, taxMethod, onEdit, onDelete, onDuplicate, inlineFormRows, showInlineForm,
+    { entries, lastPageRequest, reloadViewportRequest, accounts, allTaxCodes, taxMethod, onDelete, onDuplicate, inlineFormRows, showInlineForm,
       showForm, onInlineEditSave, onInlineEditStart, onInlineEditEnd, onNavigateToInlineForm,
       selectedIds, onToggleSelect, onToggleAll, readOnly = false },
     ref
@@ -293,7 +293,6 @@ const JournalList = forwardRef<JournalListHandle, Props>(
         e.preventDefault()
         if (readOnly || !row.isFirstRow || row.entry.is_opening_balance || showForm) return
         setSelectedEntryId(row.entry.id)
-        if (!isSimpleEntry(row.entry)) { onEdit(row.entry); return }
         setInitialEditField(field)
         setOpenInitialAccount(isAccountAltDown)
         setInitialInput(undefined)
@@ -322,7 +321,6 @@ const JournalList = forwardRef<JournalListHandle, Props>(
         e.preventDefault()
         if (readOnly) return
         setSelectedEntryId(row.entry.id)
-        if (!isSimpleEntry(row.entry)) { onEdit(row.entry); return }
         setInitialEditField(field)
         setOpenInitialAccount(false)
         setInitialInput(typedInput)
@@ -383,6 +381,24 @@ const JournalList = forwardRef<JournalListHandle, Props>(
               const { entry, rows, startRowIndex: localIdx, hasFirstRow } = fragment
               if (editingEntryId === entry.id && !readOnly) {
                 if (!hasFirstRow) return null
+                if (!isSimpleEntry(entry)) {
+                  const finishEdit = () => {
+                    setPendingFocusCell({ entryId: entry.id, colIndex: NAV_COLS.indexOf((initialEditField ?? 'debit_account') as NavCol) })
+                    setEditingEntryId(null)
+                    setSelectedEntryId(entry.id)
+                    onInlineEditEnd?.()
+                  }
+                  return (
+                    <InlineCompoundEditRow key={`edit-${entry.id}`} entry={entry} accounts={accounts}
+                      allTaxCodes={allTaxCodes} taxMethod={taxMethod} initialField={initialEditField}
+                      onSave={async (updated, referenceNumber) => {
+                        const saved = await onInlineEditSave(updated, referenceNumber)
+                        if (saved) finishEdit()
+                        return saved
+                      }}
+                      onCancel={finishEdit} />
+                  )
+                }
                 return (
                   <InlineEditRow key={`edit-${entry.id}`} entry={entry} accounts={accounts}
                     allTaxCodes={allTaxCodes} taxMethod={taxMethod} initialField={initialEditField}
@@ -421,7 +437,6 @@ const JournalList = forwardRef<JournalListHandle, Props>(
                   onClick={hasFirstRow ? () => { if (!entry.is_opening_balance) setSelectedEntryId(entry.id) } : undefined}
                   onDoubleClick={hasFirstRow ? () => {
                     if (readOnly || entry.is_opening_balance || showForm) return
-                    if (!isSimpleEntry(entry)) { onEdit(entry); return }
                     setInitialEditField('debit_account')
                     setOpenInitialAccount(false)
                     setInitialInput(undefined)
