@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-30 @ 0c18bfe # 今回追加したファイルを含む作業ツリーで照合
+verified: 2026-11-30 @ 8c527f3
 code: [supabase/schema.sql, supabase/manual-migrations]
 related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md, ../60-testing/manual-verification.md, ../60-testing/sql-tests.md]
 ---

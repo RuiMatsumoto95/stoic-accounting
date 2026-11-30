@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-11-30 @ 0c18bfe # 版照合の変更SQLを含む作業ツリーで照合
-code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, lib/journal-save.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts]
+verified: 2026-11-30 @ 8c527f3
+code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts]
 related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017]
 ---
 
 # DB関数とRPC
 
-[スキーマ](../../supabase/schema.sql) の `public` には57関数がある。通常関数26本、行トリガー関数30本、イベントトリガー用関数1本。通常関数は呼び出したロールの権限で動く（`SECURITY INVOKER`）。以下はスキーマファイルの定義に合わせている。
+[スキーマ](../../supabase/schema.sql) に収録済みの `public` には57関数がある。通常関数26本、行トリガー関数30本、イベントトリガー用関数1本。通常関数は呼び出したロールの権限で動く（`SECURITY INVOKER`）。関数一覧は収録済みの定義に合わせている。試用DBに適用済みの差分は [仕訳の版照合](#仕訳の版照合) を参照。
 
 ## 仕訳保存と伝票番号
 
@@ -16,11 +16,12 @@ related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-
 - `p_lines` は明細オブジェクトのJSON配列。`side` は `DEBIT`／`CREDIT`、`account_id` はUUID文字列、`amount` は正の数の文字列（整数部1〜13桁、小数部は最大2桁）。任意の `tax_code` は文字列またはNULL。2行以上かつ借方・貸方各1行以上を要求し、合計の一致を確認する。明細の `line_number` は配列順の1始まり。
 - 自動採番は、同じ期の非NULLの最大番号に1を足す（番号がなければ1）。途中の欠番は埋めず、最大番号の仕訳を削除すると番号を再利用し得る。手入力の範囲は1〜999999999。直接INSERTではNULLを許し、非NULL番号の重複と範囲外は一意インデックス・CHECKが拒否する。取得順は [ロック取得順序](triggers-constraints.md#ロック取得順序) を参照。
 
-### 仕訳の版照合（試用DBへの適用待ち）
+### 仕訳の版照合
 
-- 変更SQLの適用後、`update_journal_entry` は末尾に `p_expected_updated_at timestamptz DEFAULT NULL` を受け取る。アプリは取得した版を文字列のまま渡す。版を省略するかNULLを渡した場合は従来どおり保存する。
+- 変更SQLは2026-11-30に試用DBへ適用済み。試用DBの `update_journal_entry` は末尾に `p_expected_updated_at timestamptz DEFAULT NULL` を受け取る7引数の定義1本。`EXECUTE` の付与先は `anon`／`authenticated`。この定義の `schema.sql` への収録は未実施。 [適用履歴](migrations.md#変更sqlの順序と本番適用履歴)
+- 元帳は取得した版を文字列のまま渡す。版を省略するかNULLを渡した場合は従来どおり保存する。
 - 採番用ロックと仕訳行の `FOR UPDATE` の後で、指定された版と `journal_entries.updated_at` を `IS DISTINCT FROM` で照合する。不一致は `P0001 / ENTRY_MODIFIED` を返し、ヘッダー・明細を変更しない。
-- 仕訳の明細は保存時に挿入し直す。元帳の編集処理はクリック時の明細IDを再取得時に照合し、保存後の行は仕訳IDと最終の明細配列における1始まりの位置で特定する。版がNULLの仕訳と明細固有の摘要を持つ仕訳は、元帳の編集用処理で拒否する。 [適用前の調査と検証](../../supabase/manual-migrations/20261130223000_journal_edit_version_apply.md)
+- 仕訳の明細は保存時に挿入し直す。元帳の編集処理はクリック時の明細IDを再取得時に照合し、保存後の行は仕訳IDと最終の明細配列における1始まりの位置で特定する。版がNULLの仕訳と明細固有の摘要を持つ仕訳は、元帳の編集用処理で拒否する。 [適用後の確認手順](../../supabase/manual-migrations/20261130223000_journal_edit_version_apply.md#3-適用後の確認)
 
 ### CSV本登録
 
@@ -70,13 +71,13 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 
 | 処理 | `P0001` の業務コード |
 | --- | --- |
-| 仕訳・期間の日付 | `INVALID_JOURNAL_LINES`、`DEBIT_CREDIT_MISMATCH`、`OUT_OF_PERIOD`、`PERIOD_HAS_OUTSIDE_ENTRIES`、`ENTRY_NOT_FOUND`、`PERIOD_NOT_FOUND`、`OPENING_BALANCE_EDIT_FORBIDDEN`、`ENTRY_PERIOD_CHANGED` |
+| 仕訳・期間の日付 | `INVALID_JOURNAL_LINES`、`DEBIT_CREDIT_MISMATCH`、`OUT_OF_PERIOD`、`PERIOD_HAS_OUTSIDE_ENTRIES`、`ENTRY_NOT_FOUND`、`PERIOD_NOT_FOUND`、`OPENING_BALANCE_EDIT_FORBIDDEN`、`ENTRY_PERIOD_CHANGED`、`ENTRY_MODIFIED` |
 | 採番・CSV | `DUPLICATE_REFERENCE_NUMBER`、`INVALID_REFERENCE_NUMBER`、`INVALID_STAGING_ROWS`、`INVALID_DATE`、`COMPANY_MISMATCH` |
 | 会社・科目 | `INVALID_COMPANY`、`COMPANY_KIND_IMMUTABLE`、`COMPANY_ID_IMMUTABLE`、`INVALID_ACCOUNT_HIERARCHY`、`INVALID_CARRY_FORWARD_ACCOUNT` |
 | 期首残高 | `OPENING_BALANCE_INVALID_LINES`、`OPENING_BALANCE_INVALID_ACCOUNT`、`OPENING_BALANCE_UNBALANCED`、`OPENING_BASE_UNDETERMINED`、`CARRY_FORWARD_NOT_SET`、`REFERENCE_NOT_FOUND_OR_OTHER_COMPANY` |
 | 年度確定・解除 | `PERIOD_CLOSED`、`PERIOD_CLOSE_PREVIOUS_OPEN`、`PERIOD_REOPEN_NEXT_CLOSED`、`PERIOD_CLOSE_CHECK_FAILED`、`ACCOUNT_IN_CLOSED_PERIOD`、`CARRY_FORWARD_LOCKED`、`PERIOD_CLOSED_FIELDS`、`PERIOD_OVERLAPS_CLOSED`、`PERIOD_ALREADY_CLOSED`、`PERIOD_NOT_CLOSED` |
 
-アプリの [エラー変換](../../lib/supabase-error-handler.ts) は `P0001` の `MESSAGE` を [エラー定義](../../lib/errors.ts) に照合し、`AccountingError`・`ValidationError`・`NotFoundError` に変換する。コードによって補足を表示文に加える。SQLSTATEと制約名で変換するものもある。
+アプリのエラー変換は `P0001` の `MESSAGE` をエラー定義に照合し、対応する業務エラーに変換する。コードによって補足を表示文に加える。SQLSTATEと制約名で変換するものもある。 [エラー変換](../../lib/supabase-error-handler.ts) [エラー定義](../../lib/errors.ts)
 
 | SQLSTATE | アプリでの変換 |
 | --- | --- |
@@ -94,7 +95,7 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 | 関数と引数 | 戻り値 | 役割 |
 | --- | --- | --- |
 | `create_journal_entry(p_period_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text DEFAULT NULL)` | `jsonb` | 新規のヘッダーと明細を保存する。 |
-| `update_journal_entry(p_entry_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text DEFAULT NULL)` | `void` | ヘッダーを更新し、明細を全置換する。 |
+| `update_journal_entry(p_entry_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text DEFAULT NULL)` | `void` | ヘッダーを更新し、明細を全置換する。試用DBの7引数の定義は [仕訳の版照合](#仕訳の版照合) を参照。 |
 | `import_staging_entries(p_period_id uuid, p_staging_ids uuid[])` | `integer` | 指定した中間行を仕訳へ一括登録する。 |
 | `validate_journal_lines(p_lines jsonb)` | `void` | 仕訳明細の形式・借貸を検証する（`STABLE`）。 |
 | `insert_journal_lines(p_entry_id uuid, p_lines jsonb)` | `void` | 明細を再検証し、配列順の行番号を付けて挿入する。 |

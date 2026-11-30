@@ -7,7 +7,7 @@
 ## 2026-11-30（元帳の仕訳編集の準備）
 
 - 総勘定元帳・補助元帳で明細を全ページ取得し、全件を使って残高を計算するようにした。画面とPDFに適用する。 [総勘定元帳](docs/30-features/ledger.md) [補助元帳](docs/30-features/subsidiary-ledger.md)
-- 元帳で編集する仕訳の取得、固定科目の検査、保存後の行の特定、共通の保存処理を用意した。仕訳の版照合と一括変更時の版更新は試用DBに適用済み（`schema.sql` への収録は未実施）。元帳からの編集操作は今後の作業。 [版照合の適用手順](supabase/manual-migrations/20261130223000_journal_edit_version_apply.md) [引継ぎメモ](docs/90-notes/ledger-edit-handoff.md)
+- 元帳で編集する仕訳の取得、固定科目の検査、保存後の行の特定、共通の保存処理を用意した。仕訳の版照合と一括変更時の版更新は2026-11-30に試用DBへ適用した。`schema.sql` への収録は未実施。 [適用履歴](docs/20-database/migrations.md#変更sqlの順序と本番適用履歴) [引継ぎメモ](docs/90-notes/ledger-edit-handoff.md)
 
 ## 2026-11-30（32b7220）
 

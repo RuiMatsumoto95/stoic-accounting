@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-30 @ 0c18bfe # 元帳編集UIを含む作業ツリーで照合
+verified: 2026-11-30 @ 8c527f3
 code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/ledger.md, ../30-features/subsidiary-ledger.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
@@ -42,7 +42,7 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 
 ## 元帳の仕訳編集
 
-2026-11-30に、WindowsのEdge 158.0.4370.45（ヘッドレス）で、本番ビルドをローカルで起動して確認した。架空データ、保存、版照合の応答にはループバック上の模擬APIを使った。試用DBでの保存や競合の再確認は未実施。 [総勘定元帳](../30-features/ledger.md#仕訳の編集) [補助元帳](../30-features/subsidiary-ledger.md#仕訳の編集)
+2026-11-30に、WindowsのEdge 158.0.4370.45（ヘッドレス）で、本番ビルドをローカルで起動して確認した。架空データ、保存、版照合の応答にはループバック上の模擬APIを使った。元帳の編集UIを試用DBに接続した画面確認は未実施。試用DBでの画面確認は日記帳の編集・保存と一括変更まで。 [総勘定元帳](../30-features/ledger.md#仕訳の編集) [補助元帳](../30-features/subsidiary-ledger.md#仕訳の編集) [引継ぎメモ](../90-notes/ledger-edit-handoff.md#1-現在地)
 
 | 項目 | 結果 |
 | --- | --- |
