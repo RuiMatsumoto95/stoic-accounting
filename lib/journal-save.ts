@@ -112,6 +112,31 @@ export async function updateJournalEntry(input: EntryFields & { entryId: string;
   if (error) throw translateSupabaseError(error)
 }
 
+export async function bulkUpdateJournalEntries(input: {
+  companyId: string
+  entryIds: string[]
+  date?: string
+  description?: string
+}): Promise<void> {
+  assertActiveCompany(input.companyId)
+  const { error } = await supabase.rpc('bulk_update_journal_entries', {
+    p_company_id: input.companyId,
+    p_entry_ids: input.entryIds,
+    p_date: input.date ?? null,
+    p_description: input.description ?? null,
+  })
+  if (error) throw translateSupabaseError(error)
+}
+
+export async function bulkDeleteJournalEntries(companyId: string, entryIds: string[]): Promise<void> {
+  assertActiveCompany(companyId)
+  const { error } = await supabase.rpc('bulk_delete_journal_entries', {
+    p_company_id: companyId,
+    p_entry_ids: entryIds,
+  })
+  if (error) throw translateSupabaseError(error)
+}
+
 /** CSV 取込データ（import_staging）を本登録する。1件でも失敗すれば全件取り消され、登録件数を返す */
 export async function importStagingEntries(periodId: string, stagingIds: string[], companyId: string): Promise<number> {
   assertActiveCompany(companyId)

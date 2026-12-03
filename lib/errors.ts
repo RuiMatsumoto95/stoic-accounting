@@ -35,6 +35,8 @@ export const ERROR_CODES = {
   OUT_OF_PERIOD:                  { code: 'OUT_OF_PERIOD',                   message: '仕訳日付が会計期間外です' },
   // 仕訳保存 RPC（supabase/manual-migrations/20261101180000_atomic_journal_save.sql）が返すコード
   INVALID_JOURNAL_LINES:          { code: 'INVALID_JOURNAL_LINES',           message: '仕訳の明細が不正です' },
+  INVALID_JOURNAL_BULK_UPDATE: { code: 'INVALID_JOURNAL_BULK_UPDATE', message: '一括変更する日付または摘要を指定してください' },
+  JOURNAL_CREATED_AT_IMMUTABLE: { code: 'JOURNAL_CREATED_AT_IMMUTABLE', message: '仕訳の入力日時は変更できません' },
   ENTRY_NOT_FOUND:                { code: 'ENTRY_NOT_FOUND',                 message: '仕訳が見つかりません（他の操作で削除された可能性があります）' },
   INVALID_STAGING_ROWS:           { code: 'INVALID_STAGING_ROWS',            message: '取込データが不正です' },
   INVALID_DATE:                   { code: 'INVALID_DATE',                    message: '日付が不正です' },

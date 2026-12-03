@@ -46,6 +46,8 @@ const DOMAIN_ERRORS: Record<
   OPENING_BALANCE_EDIT_FORBIDDEN: { def: ERROR_CODES.OPENING_BALANCE_EDIT_FORBIDDEN, kind: 'accounting', showDetail: false },
   PERIOD_HAS_OUTSIDE_ENTRIES:     { def: ERROR_CODES.PERIOD_HAS_OUTSIDE_ENTRIES,     kind: 'accounting', showDetail: true },
   INVALID_JOURNAL_LINES:          { def: ERROR_CODES.INVALID_JOURNAL_LINES,          kind: 'validation', showDetail: true },
+  INVALID_JOURNAL_BULK_UPDATE: { def: ERROR_CODES.INVALID_JOURNAL_BULK_UPDATE, kind: 'validation', showDetail: false },
+  JOURNAL_CREATED_AT_IMMUTABLE: { def: ERROR_CODES.JOURNAL_CREATED_AT_IMMUTABLE, kind: 'validation', showDetail: false },
   INVALID_STAGING_ROWS:           { def: ERROR_CODES.INVALID_STAGING_ROWS,           kind: 'validation', showDetail: true },
   INVALID_DATE:                   { def: ERROR_CODES.INVALID_DATE,                   kind: 'validation', showDetail: true },
   ENTRY_NOT_FOUND:                { def: ERROR_CODES.ENTRY_NOT_FOUND,                kind: 'notfound',   showDetail: false },

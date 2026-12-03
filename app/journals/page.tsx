@@ -4,7 +4,6 @@ import { useState, useEffect, useCallback, useRef, Suspense } from 'react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { supabase } from '@/lib/supabase'
 import { useCompany } from '@/contexts/CompanyContext'
-import { assertActiveCompany } from '@/lib/company-guard'
 import { registerDirtyChecker } from '@/lib/company-dirty'
 import { Button } from '@/components/ui/button'
 import JournalForm, { JournalEntryWithLines } from '@/components/journals/JournalForm'
@@ -25,7 +24,7 @@ import { Label } from '@/components/ui/label'
 import { useToast } from '@/lib/toast'
 import { ERROR_CODES, isAppError } from '@/lib/errors'
 import { useJournalEditSave } from '@/lib/use-journal-edit-save'
-import { translateSupabaseError } from '@/lib/supabase-error-handler'
+import { bulkDeleteJournalEntries, bulkUpdateJournalEntries } from '@/lib/journal-save'
 import type { ReloadViewportRequest } from '@/lib/journal-paging'
 import { readJournalEntries } from '@/lib/journal-fetch'
 import OpeningBalanceImpactNotice from '@/components/OpeningBalanceImpactNotice'
@@ -51,6 +50,7 @@ function JournalsContent() {
   const activeFetchesRef = useRef(new Set<number>())
   const reloadRef = useRef<() => void>(() => {})
   const pendingIdsRef = useRef(new Set<string>())
+  const batchWritePendingRef = useRef(false)
   const committedAtRef = useRef(new Map<string, number>())
   const [lastPageRequest, setLastPageRequest] = useState(0)
 
@@ -85,6 +85,7 @@ function JournalsContent() {
 
   useEffect(() => registerDirtyChecker(() =>
     (journalListRef.current?.isEditing() ?? false) || pendingIdsRef.current.size > 0 ||
+    batchWritePendingRef.current ||
     (bulkEditDialogOpen && (changeDateFlag || changeDescriptionFlag)),
   ), [bulkEditDialogOpen, changeDateFlag, changeDescriptionFlag])
 
@@ -295,14 +296,12 @@ function JournalsContent() {
 
   const executeDelete = async () => {
     if (closed) { toast.error(ERROR_CODES.PERIOD_CLOSED.message); return }
-    if (!deleteTargetId) return
+    if (!deleteTargetId || batchWritePendingRef.current) return
     const id = deleteTargetId
+    batchWritePendingRef.current = true
     setDeleteTargetId(null)
     try {
-      assertActiveCompany(company.id)
-      const { error } = await supabase.from('journal_entries').delete().eq('id', id)
-        .eq('company_id', company.id)
-      if (error) throw translateSupabaseError(error)
+      await bulkDeleteJournalEntries(company.id, [id])
       setEntries(prev => prev.filter(e => e.id !== id))
       toast.success('仕訳を削除しました')
     } catch (e) {
@@ -312,6 +311,8 @@ function JournalsContent() {
       } else {
         toast.error('削除に失敗しました')
       }
+    } finally {
+      batchWritePendingRef.current = false
     }
   }
 
@@ -339,26 +340,26 @@ function JournalsContent() {
 
   const executeBulkDelete = async () => {
     if (closed) { toast.error(ERROR_CODES.PERIOD_CLOSED.message); return }
-    if (selectedIds.size === 0) return
+    if (selectedIds.size === 0 || batchWritePendingRef.current) return
+    batchWritePendingRef.current = true
     setBulkDeleteDialogOpen(false)
     try {
       const ids = [...selectedIds]
-      assertActiveCompany(company.id)
-      const { error } = await supabase.from('journal_entries').delete().in('id', ids)
-        .eq('company_id', company.id)
-      if (error) throw translateSupabaseError(error)
+      await bulkDeleteJournalEntries(company.id, ids)
       setEntries(prev => prev.filter(e => !ids.includes(e.id)))
       setSelectedIds(new Set())
       toast.success(`${ids.length}件の仕訳を削除しました`)
     } catch (e) {
       console.error(e)
       toast.error(isAppError(e) ? e.message : '削除に失敗しました')
+    } finally {
+      batchWritePendingRef.current = false
     }
   }
 
   const executeBulkEdit = async () => {
     if (closed) { toast.error(ERROR_CODES.PERIOD_CLOSED.message); return }
-    if (selectedIds.size === 0) return
+    if (selectedIds.size === 0 || batchWritePendingRef.current) return
     if (!changeDateFlag && !changeDescriptionFlag) return
     if (changeDateFlag) {
       if (!bulkDate) {
@@ -370,17 +371,16 @@ function JournalsContent() {
         return
       }
     }
+    batchWritePendingRef.current = true
     setBulkEditDialogOpen(false)
     try {
       const ids = [...selectedIds]
-      const updateData: Record<string, string> = {}
-      if (changeDateFlag) updateData.date = bulkDate
-      if (changeDescriptionFlag) updateData.description = bulkDescription
-      assertActiveCompany(company.id)
-      const { error } = await supabase.from('journal_entries').update(updateData).in('id', ids)
-        .eq('company_id', company.id)
-      // 会計期間外の日付などは DB の Trigger が拒否する。理由を画面に出すために AppError へ変換する
-      if (error) throw translateSupabaseError(error)
+      await bulkUpdateJournalEntries({
+        companyId: company.id,
+        entryIds: ids,
+        date: changeDateFlag ? bulkDate : undefined,
+        description: changeDescriptionFlag ? bulkDescription : undefined,
+      })
       setEntries(prev => prev.map(e => {
         if (!ids.includes(e.id)) return e
         return {
@@ -394,6 +394,8 @@ function JournalsContent() {
     } catch (e) {
       console.error(e)
       toast.error(isAppError(e) && e.code !== 'DB_QUERY_FAILED' ? e.message : '更新に失敗しました')
+    } finally {
+      batchWritePendingRef.current = false
     }
   }
 

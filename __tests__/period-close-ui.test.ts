@@ -19,12 +19,12 @@ const hooks = vi.hoisted(() => {
     useEffect(fn: () => unknown) { if (!mounted) effects.push(fn) },
   }
 })
-const mocks = vi.hoisted(() => ({ check: vi.fn(), close: vi.fn(), reopen: vi.fn(), all: vi.fn(), from: vi.fn(), staging: vi.fn(), register: vi.fn(), refresh: vi.fn(), error: vi.fn(), success: vi.fn(), period: { id: 'p', name: '2025年', start_date: '2025-01-01', end_date: '2025-12-31', is_current: true, closed_at: null as string | null } }))
+const mocks = vi.hoisted(() => ({ check: vi.fn(), close: vi.fn(), reopen: vi.fn(), all: vi.fn(), from: vi.fn(), rpc: vi.fn(), staging: vi.fn(), register: vi.fn(), refresh: vi.fn(), error: vi.fn(), success: vi.fn(), period: { id: 'p', name: '2025年', start_date: '2025-01-01', end_date: '2025-12-31', is_current: true, closed_at: null as string | null } }))
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), useState: hooks.useState, useRef: hooks.useRef,
   useEffect: hooks.useEffect, useCallback: <T,>(fn: T) => fn, useMemo: <T,>(compute: () => T) => compute(),
   useTransition: () => [false, (fn: () => unknown) => fn()] }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }))
-vi.mock('@/lib/supabase', () => ({ supabase: { from: mocks.from } }))
+vi.mock('@/lib/supabase', () => ({ supabase: { from: mocks.from, rpc: mocks.rpc } }))
 vi.mock('@/lib/csv-import', async original => ({
   ...await original<typeof import('@/lib/csv-import')>(), fetchStagingRows: mocks.staging,
 }))
@@ -124,14 +124,14 @@ describe('一覧の実際の削除ハンドラー', () => {
   it.each(['single', 'bulk'])('%s削除のPERIOD_CLOSEDを日本語とDETAILで表示する', async mode => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const result = { data: null, error: { code: 'P0001', message: 'PERIOD_CLOSED', details: '期2025は確定済みです', hint: '' } }
-    const query = { delete: () => query, eq: () => query, in: () => query, then: (resolve: (value: typeof result) => unknown) => Promise.resolve(result).then(resolve) }
-    mocks.from.mockReturnValue(query)
+    mocks.rpc.mockResolvedValue(result)
     const render = mountPage()
     const list = elements(render()).find(e => e.type === JournalList) as ReactElement<{ onDelete: (entry: JournalEntryWithLines) => void; onToggleSelect: (id: string) => void }>
     if (mode === 'single') list.props.onDelete(entry)
     else list.props.onToggleSelect('e')
     const buttons = elements(render()).filter(e => label(e.props.children) === '削除する')
     await buttons[mode === 'single' ? 0 : 1].props.onClick!()
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('bulk_delete_journal_entries', { p_company_id: 'a', p_entry_ids: ['e'] })
     expect(mocks.error).toHaveBeenCalledWith(`${ERROR_CODES.PERIOD_CLOSED.message}（期2025は確定済みです）`)
     expect(mocks.error).not.toHaveBeenCalledWith('削除に失敗しました')
     vi.restoreAllMocks()
@@ -142,7 +142,7 @@ describe('一覧の実際の削除ハンドラー', () => {
     const list = elements(render()).find(e => e.type === JournalList) as ReactElement<{ readOnly: boolean; onDelete: (entry: JournalEntryWithLines) => void }>
     expect(list.props.readOnly).toBe(true)
     list.props.onDelete(entry)
-    expect(mocks.from).not.toHaveBeenCalled()
+    expect(mocks.rpc).not.toHaveBeenCalled()
     expect(mocks.error).toHaveBeenCalledWith(ERROR_CODES.PERIOD_CLOSED.message)
   })
 })
