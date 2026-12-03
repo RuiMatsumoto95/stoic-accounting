@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 7d2dec1 # 作業ツリーの仕訳履歴と固定IDの検証結果
-code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
+verified: 2026-12-04 @ 40fe5f6
+code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql, app/journal-history/page.tsx, lib/journal-history.ts, lib/journal-unchanged.ts, __tests__/journal-history.test.ts, __tests__/journal-fixed-id-pdf.test.ts, supabase/manual-migrations/20261204120000_journal_history_read.test.sql]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/ledger.md, ../30-features/subsidiary-ledger.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
 
@@ -24,13 +24,28 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 
 ## 仕訳履歴と固定ID（2026-12-04）
 
-ローカルの開発サーバーで `/journal-history` のHTTP 200を確認した。アプリ内ブラウザーの接続がタイムアウトし、WindowsのChromeではブラウザーの現在URLを確認できず、自動操作を中断した。利用者による画面操作の確認は未実施。
+### 試用DB適用後の確認
+
+2026-12-04に利用者が `main` の `40fe5f6` に対応する読み取りRPC2本を試用DBへ手動適用した。検証SQLは最後の意図的な例外 `TEST RESULT: ALL PASSED (仕訳履歴の読み取り)` で終了した。履歴を集計した結果は総4,125版・8,795明細で、総版数のうち `BASELINE` は4,104版。 [適用・検証記録](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)
+
+**画面で確認済み**
+
+- 利用者が履歴画面での検索、全版の表示、履歴CSVを確認した。
+- 利用者が固定ID・入力日時の表示と日記帳の入力を確認した。日記帳の行内編集で変更せずに行を離れたときは、履歴の版が増えなかった。
+
+**未確認**
+
+- 行内編集で実際に内容を訂正したとき、履歴の「訂正」版が1つだけ増えること。
+- ブラウザーでの会社不一致、削除済み・年度確定済みの仕訳の個別確認、固定IDのコピーと印刷・PDFの目視、仕訳日記帳CSVの個別確認、日本語IMEの変換確定・取消。指定会社の外の版を返さないことと削除済み仕訳の取得は、適用後のSQLテストで確認済み。
+- 検索の所要時間と2接続の同時実行。フェーズBでは独立した検証DBを用意しないと決めた。
+
+### 適用前の自動確認とビルド
+
+ローカルの開発サーバーで `/journal-history` のHTTP 200を確認した。アプリ内ブラウザーの接続がタイムアウトし、Chromeでは現在URLを確認できず、自動操作を中断した。
 
 架空データによる自動テストで、固定IDの短縮表示と印刷用の全桁、保存中の仮IDの除外、東京の入力日時とNULL表示、保存後の再取得失敗からの復旧を確認した。履歴は、模擬RPCの1,003版を欠落・重複なく取得できること、会社変更後の応答が反映されないこと、CSVの版数・明細数が表示用データと一致することを確認した。仕訳日記帳・総勘定元帳・補助元帳のPDFを各55行の架空データで生成し、複数ページでも各摘要と全桁の固定IDが同じページに載ることを検証した。
 
-`npm test` は1,433件が通過し、`npm run typecheck` と文書チェック2種類も通過した。`npm run build` はTurbopackのCSS処理用子プロセスへの接続で失敗した。変更前の `7d2dec1` のソースでも同じ失敗を確認した。`npm run build -- --webpack` はWindowsサンドボックス外で成功した。
-
-ブラウザー上の検索、帳簿の表示・コピー、印刷プレビュー、PDF・CSVのダウンロード、実際の日本語入力は未確認。試用DBへ読み取りRPCを適用した後に、削除・年度確定を含む履歴の表示、指定会社との照合、版数と検索時間を確認する。 [仕訳履歴](../30-features/journal-history.md)・[適用手順](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)
+フェーズBの実装中の作業ツリーで `npm test` は1,433件が通過し、`npm run typecheck` と文書チェック2種類も通過した。標準の `npm run build` はTurbopackのCSS処理で途中終了し、変更前の `7d2dec1` でも同じ失敗を確認した。`npm run build -- --webpack` は成功した。 [仕訳履歴](../30-features/journal-history.md)
 
 ## 仕訳日記帳の行内編集
 

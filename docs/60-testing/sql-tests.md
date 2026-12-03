@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-03 @ 31b9b91 # 段階2の適用済みの定義を照合
+verified: 2026-12-04 @ 40fe5f6
 code: [supabase/schema.sql, supabase/manual-migrations, .github/workflows/test.yml]
 related: [README.md, manual-verification.md, ../20-database/migrations.md, ../20-database/triggers-constraints.md, ../50-operations/db-change-procedure.md]
 ---
@@ -28,6 +28,8 @@ related: [README.md, manual-verification.md, ../20-database/migrations.md, ../20
 - 制約を検査するテストが実際に失敗を検出するかは、別の使い捨てDBで対象の仕組みを一時的に変え、該当テストが失敗することを確かめる方法があります。年度確定ではこの変異テストも実施されています。 [年度確定のSQL検証報告](../../supabase/manual-migrations/step3-sql-report.md)
 
 ## 記録にある検証範囲
+
+- 2026-12-04に利用者が試用DBへ仕訳履歴の読み取りRPC2本を適用し、読み取りテストの最後の意図的な例外 `TEST RESULT: ALL PASSED (仕訳履歴の読み取り)` を確認した。フェーズBでは独立した検証DBを用意しないと決めた。2接続の同時実行は未実施。 [フェーズBの適用・検証記録](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)
 
 - 2026-12-03に利用者がSupabase試用DB（PostgreSQL 17.6）のSQL Editorで仕訳履歴の段階2を適用し、実効権限（対象表16行・関数3行）が期待どおりであることと、段階2専用テスト、仕訳保存88項目（88/88）、伝票番号45項目、年度確定169項目がいずれも `TEST RESULT: ALL PASSED` であることを確認した。独立した検証DBがないため、テストは試用DBで実行し、各テストは最後の意図的な例外でデータを取り消した。4,104件の仕訳すべてに `BASELINE` が1件ずつ追加され、余分な `BASELINE` は0件だった。実際の変更SQLをまたぐ `BASELINE` の検証（段階1の検証DBが必要）、残りの既存SQLテスト、2接続での競合と実コミット時の遅延検査は未実施。 [段階2の適用・テスト手順](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md)
 - 2026-12-03に利用者がSupabase試用DBのSQL Editorで、仕訳履歴の段階1と既存の版照合の2本を実行し、いずれも `TEST RESULT: ALL PASSED` を確認しました。適用前の `created_at` のNULLは0件で、適用後の新履歴表・記録関数・一括RPCの実効権限は想定どおりでした。独立した検証DBでの再実行、残りの既存SQLテスト、2接続によるロック競合・コミット時の遅延制約は未実施です。 [適用・検証記録](../../supabase/manual-migrations/20261203150000_journal_entry_versions_apply.md)

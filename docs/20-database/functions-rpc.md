@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 7d2dec1 # 履歴の読み取りRPCは試用DBへ適用予定
-code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts]
-related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017, ADR-0018]
+verified: 2026-12-04 @ 40fe5f6
+code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, lib/journal-history.ts, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts]
+related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017, ADR-0018, ADR-0019]
 ---
 
 # DB関数とRPC
 
-[スキーマ](../../supabase/schema.sql) の `public` には63関数がある。通常関数30本、行トリガー関数32本、イベントトリガー用関数1本。仕訳の書き込みRPC 5本は所有者の権限で動く（`SECURITY DEFINER`）。ほかの通常関数は `SECURITY INVOKER`。 [RLSと権限](security-rls.md#仕訳履歴の段階1と段階2)
+[スキーマ](../../supabase/schema.sql) の `public` には65関数がある。通常関数32本、行トリガー関数32本、イベントトリガー用関数1本。仕訳の書き込みRPC5本と履歴の読み取りRPC2本は所有者の権限で動く（`SECURITY DEFINER`）。ほかの通常関数は `SECURITY INVOKER`。 [RLSと権限](security-rls.md#関数の実行権限)
 
 ## 仕訳保存と伝票番号
 
@@ -45,14 +45,14 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 
 専用RPC5本の定義と通常ロールの `EXECUTE` を維持する。明細の保存・検証と採番の内部関数5本は通常ロールから単独で実行できなくなる。期首残高のトリガーも使う `period_assert_open` の権限は維持する。移行SQLは `postgres` で `record_journal_entry_version` を実行し、現存仕訳に `BASELINE` を記録する。適用時は4,104件の仕訳すべてに1件ずつ追加した。 [取消対象と根拠](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md#1-前提とロック)
 
-### 仕訳履歴の読み取り（試用DBへ適用予定）
+### 仕訳履歴の読み取り（2026-12-04に試用DBへ適用済み）
 
 | RPC | 取得 |
 | --- | --- |
 | `search_journal_entry_histories` | 指定会社内の各版を固定ID、取引日の範囲、伝票番号、摘要・補足で検索する。複数条件は同じ版で照合し、仕訳単位で返す。既定50件、上限200件。 |
 | `get_journal_entry_history` | 指定会社・固定IDの版を `p_after_version_no`（既定0）より後から版番号昇順で返す。既定200件、上限500件。会社が違うIDは0件。 |
 
-業務上の入力拒否は `P0001` と `INVALID_COMPANY`、`INVALID_REFERENCE_NUMBER`、`JOURNAL_HISTORY_FILTER_REQUIRED`、`INVALID_JOURNAL_HISTORY_DATES`、`INVALID_JOURNAL_HISTORY_ID`、`INVALID_JOURNAL_HISTORY_PAGE` の該当するコードで返す。 [設計判断](../40-decisions/ADR-0019-journal-history-view-and-fixed-id.md)・[適用手順](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)
+業務上の入力拒否は `P0001` と `INVALID_COMPANY`、`INVALID_REFERENCE_NUMBER`、`JOURNAL_HISTORY_FILTER_REQUIRED`、`INVALID_JOURNAL_HISTORY_DATES`、`INVALID_JOURNAL_HISTORY_ID`、`INVALID_JOURNAL_HISTORY_PAGE` の該当するコードで返す。利用者が試用DBで検証SQLの通過を確認した。 [設計判断](../40-decisions/ADR-0019-journal-history-view-and-fixed-id.md)・[適用・検証記録](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)
 
 ## 会社作成
 
@@ -92,6 +92,7 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 | 処理 | `P0001` の業務コード |
 | --- | --- |
 | 仕訳・期間の日付 | `INVALID_JOURNAL_LINES`、`DEBIT_CREDIT_MISMATCH`、`OUT_OF_PERIOD`、`PERIOD_HAS_OUTSIDE_ENTRIES`、`ENTRY_NOT_FOUND`、`PERIOD_NOT_FOUND`、`OPENING_BALANCE_EDIT_FORBIDDEN`、`ENTRY_PERIOD_CHANGED`、`ENTRY_MODIFIED`、`INVALID_JOURNAL_BULK_UPDATE`、`JOURNAL_CREATED_AT_IMMUTABLE` |
+| 仕訳履歴の読み取り | `JOURNAL_HISTORY_FILTER_REQUIRED`、`INVALID_JOURNAL_HISTORY_DATES`、`INVALID_JOURNAL_HISTORY_ID`、`INVALID_JOURNAL_HISTORY_PAGE` |
 | 採番・CSV | `DUPLICATE_REFERENCE_NUMBER`、`INVALID_REFERENCE_NUMBER`、`INVALID_STAGING_ROWS`、`INVALID_DATE`、`COMPANY_MISMATCH` |
 | 会社・科目 | `INVALID_COMPANY`、`COMPANY_KIND_IMMUTABLE`、`COMPANY_ID_IMMUTABLE`、`INVALID_ACCOUNT_HIERARCHY`、`INVALID_CARRY_FORWARD_ACCOUNT` |
 | 期首残高 | `OPENING_BALANCE_INVALID_LINES`、`OPENING_BALANCE_INVALID_ACCOUNT`、`OPENING_BALANCE_UNBALANCED`、`OPENING_BASE_UNDETERMINED`、`CARRY_FORWARD_NOT_SET`、`REFERENCE_NOT_FOUND_OR_OTHER_COMPANY` |
@@ -106,7 +107,7 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 | `23503` | 手動期首設定の期参照 → `OPENING_BALANCE_MANUAL_SET_EXISTS`、同明細の科目参照 → `OPENING_BALANCE_ACCOUNT_IN_USE`。仕訳の期、仕訳明細の仕訳、テンプレート明細の親への参照 → `REFERENCE_NOT_FOUND_OR_OTHER_COMPANY`。それ以外 → `ACCOUNT_NOT_FOUND`。 |
 | `42501` | `PERMISSION_DENIED`。 |
 
-## 通常関数一覧（30本）
+## 通常関数一覧（32本）
 
 引数名はRPCで使う名前。`uuid`・`date` などの型はDB定義に従う。実行権限は [RLS と権限](security-rls.md#関数の実行権限) を参照。
 
@@ -121,6 +122,8 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 | `bulk_delete_journal_entries(p_company_id uuid, p_entry_ids uuid[])` | `void` | 単票・一括削除の直前に `DELETE` の版を残す。 |
 | `lock_journal_entries_for_batch(p_company_id uuid, p_entry_ids uuid[])` | `uuid[]` | 一括RPCの内部関数。会社内の対象をID順に行ロックし、期首残高仕訳を拒否する。 |
 | `record_journal_entry_version(p_entry_id uuid, p_op text)` | `void` | 内部関数。仕訳行ロック下で次の版番号を付けて全明細を記録する。 |
+| `search_journal_entry_histories(p_company_id uuid, p_entry_id uuid DEFAULT NULL, p_date_from date DEFAULT NULL, p_date_to date DEFAULT NULL, p_reference_number integer DEFAULT NULL, p_keyword text DEFAULT NULL, p_limit integer DEFAULT 50, p_offset integer DEFAULT 0)` | `TABLE` | 指定会社の全版を検索し、該当する仕訳を1件1行で返す。 |
+| `get_journal_entry_history(p_company_id uuid, p_entry_id uuid, p_after_version_no bigint DEFAULT 0, p_limit integer DEFAULT 200)` | `TABLE` | 指定会社の仕訳の各版を版番号順に返す。 |
 | `validate_journal_lines(p_lines jsonb)` | `void` | 仕訳明細の形式・借貸を検証する（`STABLE`）。 |
 | `insert_journal_lines(p_entry_id uuid, p_lines jsonb)` | `void` | 明細を再検証し、配列順の行番号を付けて挿入する。 |
 | `lock_period_for_numbering(p_period_id uuid)` | `void` | 期別の採番用アドバイザリロックを取得し、期の存在を確認する。 |

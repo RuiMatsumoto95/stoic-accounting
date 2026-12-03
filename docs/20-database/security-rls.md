@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 7d2dec1 # 履歴の読み取りRPCは試用DBへ適用予定
-code: [supabase/schema.sql, supabase/manual-migrations/20261110170000_auto_reference_number.sql, supabase/manual-migrations/20261114190000_grant_opening_balance_account_ok.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, lib/supabase.ts, lib/company-operations.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
-related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018]
+verified: 2026-12-04 @ 40fe5f6
+code: [supabase/schema.sql, supabase/manual-migrations/20261110170000_auto_reference_number.sql, supabase/manual-migrations/20261114190000_grant_opening_balance_account_ok.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261204120000_journal_history_read.test.sql, lib/supabase.ts, lib/company-operations.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
+related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018, ADR-0019]
 ---
 
 # RLS と権限
@@ -61,7 +61,7 @@ related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018]
 
 段階2の適用後、`insert_journal_lines`、`validate_journal_lines`、`lock_period_for_numbering`、`next_reference_number`、`check_reference_number` の `EXECUTE` は `PUBLIC`・`anon`・`authenticated` から取り消す。期首残高のトリガーも呼ぶ `period_assert_open` の権限は維持する。
 
-段階2の設定を含むダンプには、`anon`／`authenticated` に対する関数の明示的な付与が25本分ある。通常関数23本、版照合トリガー用の `touch_journal_entry_updated_at`、イベントトリガー用の `rls_auto_enable`。`get_pl_data` と `rls_auto_enable` には `PUBLIC` への明示的な `REVOKE` が記録されていない。個別の関数は [DB関数とRPC](functions-rpc.md) を参照。
+フェーズBまでの定義には、`anon`／`authenticated` に対する関数の明示的な付与が27本分ある。通常関数25本、版照合トリガー用の `touch_journal_entry_updated_at`、イベントトリガー用の `rls_auto_enable`。`get_pl_data` と `rls_auto_enable` には `PUBLIC` への明示的な `REVOKE` が記録されていない。個別の関数は [DB関数とRPC](functions-rpc.md) を参照。
 
 ## 仕訳履歴の段階1と段階2
 
@@ -71,7 +71,7 @@ related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018]
 
 段階2は2026-12-03に試用DBへ適用済み。仕訳・明細の直接書き込みと旧ログの直接追加を閉じ、`BASELINE` を同じトランザクションで追加する。PostgreSQL 17では遅延検査が通常ロールで動くため、仕訳・明細の読み取り権限とポリシーを維持する。既設の外部キー・トリガーを使う通常操作に、外部キーを作る `REFERENCES` とトリガーを作る `TRIGGER` は必要ない。適用後の実効権限は、対象表16行・関数3行とも期待どおりだった。 [ADR-0018](../40-decisions/ADR-0018-journal-entry-versions.md)・[適用手順](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md)
 
-## 仕訳履歴の読み取り（試用DBへ適用予定）
+## 仕訳履歴の読み取り（2026-12-04に試用DBへ適用済み）
 
 `postgres` 所有の読み取りRPC2本は `STABLE SECURITY DEFINER` で、`search_path` は `pg_catalog, public, pg_temp`。実行権限は `anon` と `authenticated` に付与し、`PUBLIC` と `service_role` は取り消す。`journal_entry_versions` の直接SELECTの権限は付与しない。RPCは引数で指定された会社の版だけを返す。ログインや利用者の所属確認はなく、一人で架空データを扱う試用を対象とする。 [ADR-0019](../40-decisions/ADR-0019-journal-history-view-and-fixed-id.md)
 

@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 7d2dec1 # 作業ツリーの固定IDを照合
-code: [app/ledger/page.tsx, app/api/pdf/ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/ledger.ts, lib/report-pagination.ts, components/pdf/documents/LedgerDocument.tsx, lib/balance-calculator.ts, supabase/schema.sql]
+verified: 2026-12-04 @ 40fe5f6
+code: [app/ledger/page.tsx, app/api/pdf/ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/ledger.ts, lib/report-pagination.ts, components/pdf/documents/LedgerDocument.tsx, lib/balance-calculator.ts, supabase/schema.sql, components/journals/FixedJournalId.tsx]
 related: [README.md, subsidiary-ledger.md, opening-balances.md, ../20-database/tables.md]
 ---
 

@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-11-29 @ 7276fdd
-code: [app/api/pdf, lib/reports, lib/financial-statements.ts, lib/report-pagination.ts, lib/balance-calculator.ts, lib/individual-statement-rows.ts, lib/pdf, components/pdf, components/print/PrintButton.tsx, app/globals.css, public/fonts, __tests__/report-scope-pdf-d.test.ts, __tests__/financial-pdf-render-d.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts]
+verified: 2026-12-04 @ 40fe5f6
+code: [app/api/pdf, lib/reports, lib/financial-statements.ts, lib/report-pagination.ts, lib/balance-calculator.ts, lib/individual-statement-rows.ts, lib/pdf, components/pdf, components/print/PrintButton.tsx, app/globals.css, public/fonts, __tests__/report-scope-pdf-d.test.ts, __tests__/financial-pdf-render-d.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, __tests__/journal-fixed-id-pdf.test.ts]
 related: [README.md, tech-stack.md, company-scope.md, error-handling.md, security.md, ../30-features/README.md, ../60-testing/vitest-and-ci.md]
 ---
 
@@ -48,6 +48,7 @@ PDFは帳票の条件をもとにサーバーで仕訳などを取得し、Node.
 - 文書はA4。仕訳日記帳・総勘定元帳・補助元帳は横向き。共通ヘッダーは表題と期名を、共通フッターはページ番号と総ページ数を表示する。
 - 残高試算表（貸借・損益）の画面とPDFは、`TrialBalanceReport.summaryRow` を最下行に使う。従来の `grandOpening`・`grandDebit`・`grandCredit`・`grandClosing` はこの型から外した。補助残高一覧と消費税集計表はそれぞれの帳票の合計値を引き続き使う。
 - 仕訳日記帳は表題・期名・検索条件・列見出しを各ページに繰り返し、各表示行を改ページで分断しない。金額範囲は検索に適用するが、検索条件欄には印字しない。補足もPDFには含まない。
+- 仕訳日記帳・総勘定元帳・補助元帳では、摘要の下に固定IDの全桁を表示し、摘要とIDが同じページに収まるよう行をまとめる。仕訳日記帳では入力日時も表示し、複合仕訳の継続行にも固定IDを載せる。 [PDFの改ページテスト](../../__tests__/journal-fixed-id-pdf.test.ts)
 - 総勘定元帳と補助元帳は、レスポンスヘッダーのファイル名に使う科目名を `encodeURIComponent` でエンコードする。他のルートは固定ファイル名を返す。
 - 仕訳日記帳の金額範囲は `Number()` で変換する。ルートと集計処理には、その値が有限かを明示的に検証する処理がない。元帳2ルートの `accountType` は、必須確認後にクエリの値を集計へ渡す。
 - 入力不足は400。別会社の比較期は400、存在しない期や対象期の会社にない科目は404。捕捉したエラーはその内容をJSONの `error` で返す。描画時のエラーをJSONに変換する処理は一部のルートにあり、損益計算書・貸借対照表・残高試算表2本には専用の捕捉処理がない。

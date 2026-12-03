@@ -1,9 +1,9 @@
 ---
 status: 採用
 decided: 2026-12-03
-verified: 2026-12-03 @ 31b9b91 # 段階2の適用済みの定義を照合
+verified: 2026-12-04 @ 40fe5f6
 code: [supabase/schema.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.test.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.test.sql, app/journals/page.tsx, lib/journal-save.ts]
-related: [README.md, ADR-0012, ../20-database/tables.md, ../20-database/security-rls.md]
+related: [README.md, ADR-0012, ADR-0019, ../20-database/tables.md, ../20-database/security-rls.md]
 ---
 
 # ADR-0018 仕訳の登録から削除までの版を保存する
@@ -34,7 +34,7 @@ related: [README.md, ADR-0012, ../20-database/tables.md, ../20-database/security
 
 版順を持つ履歴の正本は `journal_entry_versions`。`journal_entry_logs` は既存トリガーで従来形式の変更前ログを残す。旧ログから過去の版順は推定しない。
 
-`journal_entries.created_at` は `timestamptz` で保持する。`BEFORE INSERT` が `clock_timestamp()` を設定し、`BEFORE UPDATE` が値の変更を拒否する。既存NULLを保持するため列はNULL可とする。表示のタイムゾーンと処理サイクルはセッションBで決める。
+`journal_entries.created_at` は `timestamptz` で保持する。`BEFORE INSERT` が `clock_timestamp()` を設定し、`BEFORE UPDATE` が値の変更を拒否する。既存NULLを保持するため列はNULL可とする。フェーズBでは表示に Asia/Tokyo を採用した。処理サイクルを超えた入力の抽出は今後の対応とする。 [ADR-0019](ADR-0019-journal-history-view-and-fixed-id.md)
 
 ## ロックと制約
 

@@ -1,8 +1,8 @@
 ---
 status: 採用
 decided: 2026-12-04
-verified: 2026-12-04 @ 7d2dec1 # 採用時の基準。新RPCは試用DBへ適用予定
-code: [supabase/schema.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, lib/journal-history.ts, lib/journal-fetch.ts, lib/reports/journal.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, lib/csv-export.ts, app/journal-history/page.tsx, components/journals/FixedJournalId.tsx, components/journals/JournalList.tsx, components/ledger/LedgerTable.tsx, components/pdf/documents/JournalDocument.tsx, components/pdf/documents/LedgerDocument.tsx, components/pdf/documents/SubsidiaryLedgerDocument.tsx, components/layout/NavLinks.tsx]
+verified: 2026-12-04 @ 40fe5f6
+code: [supabase/schema.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261204120000_journal_history_read.test.sql, lib/journal-history.ts, lib/journal-fetch.ts, lib/journal-unchanged.ts, lib/reports/journal.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, lib/csv-export.ts, app/journal-history/page.tsx, components/journals/FixedJournalId.tsx, components/journals/JournalList.tsx, components/ledger/LedgerTable.tsx, components/pdf/documents/JournalDocument.tsx, components/pdf/documents/LedgerDocument.tsx, components/pdf/documents/SubsidiaryLedgerDocument.tsx, components/layout/NavLinks.tsx]
 related: [README.md, ADR-0012, ADR-0018, ../20-database/functions-rpc.md, ../20-database/security-rls.md]
 ---
 
@@ -10,7 +10,7 @@ related: [README.md, ADR-0012, ADR-0018, ../20-database/functions-rpc.md, ../20-
 
 ## 背景
 
-ADR-0018 で `journal_entry_versions` に全版を保存したが、アプリから読む入口がない。SQLを使わずに、削除済みを含む全版と入力日時を確認できるようにする。[要件定義 第2節・第6節](../70-ideas/00-denshi/電子帳簿保存法_ストイック会計の要件定義.md)
+ADR-0018で `journal_entry_versions` への版の保存を整えた。フェーズBでは、削除済みを含む全版と入力日時をSQL操作なしで確認できるよう、アプリに閲覧と出力の入口を追加した。 [要件定義 第2節・第6節](../70-ideas/00-denshi/電子帳簿保存法_ストイック会計の要件定義.md)
 
 ## 決定
 
@@ -39,7 +39,7 @@ ADR-0018 で `journal_entry_versions` に全版を保存したが、アプリか
 
 ### 3. 読み取りRPC（2本）
 
-`journal_entry_versions` への表権限は付けない。次の2本を `SECURITY DEFINER`、所有者 `postgres`、`search_path = pg_catalog, public, pg_temp`、`STABLE` で新設する。`PUBLIC` と `service_role` から実行権限を取り消し、`anon` と `authenticated` に付与する。段階1の一括RPCと同じ構成とする。
+`journal_entry_versions` への直接アクセス権限を閉じたまま、次の2本を2026-12-04に試用DBへ適用した。`SECURITY DEFINER`、所有者 `postgres`、`search_path = pg_catalog, public, pg_temp`、`STABLE` とし、実行権限は `anon` と `authenticated` に付与する。`PUBLIC` と `service_role` からは実行権限を取り消す。 [適用・検証記録](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)
 
 **`search_journal_entry_histories`**（仕訳の候補を探す）
 
@@ -63,14 +63,14 @@ ADR-0018 で `journal_entry_versions` に全版を保存したが、アプリか
 - 版の `company_id` が引数と異なる場合は、存在しない場合と同じ「見つからない」として返し、他社の仕訳の有無を明かさない。
 - クライアントは最後の `version_no` から次を取得し、空のページまで繰り返す。画面とCSVは取得した全版を扱う。
 
-**範囲と限界**（ChatGPTさんの指摘を受けて明記）
+**範囲と限界**
 
-- RPCの会社照合が保証するのは、**指定した会社の外の履歴を返さない**こと。現行アプリには利用者のログインと会社への所属判定がないため、別会社のIDを指定した呼び出しを利用者単位で拒否することはできない。仕訳・明細の読み取りポリシーも同じ前提。今回は架空データを私一人で扱う試用段階で許容し、利用者単位の閲覧制限が必須になった時点で認証と所属確認を先に設計する。
+- RPCの会社照合が保証するのは、**指定した会社の外の履歴を返さない**こと。現行アプリには利用者のログインと会社への所属判定がないため、別会社のIDを指定した呼び出しを利用者単位で拒否することはできない。仕訳・明細の読み取りポリシーも同じ前提。架空データを利用者1人で扱う試用段階で許容し、利用者単位の閲覧制限が必須になった時点で認証と所属確認を先に設計する。
 - クライアントは `assertActiveCompany` で作業中の会社と照合する。画面上の取り違え防止であり、認可ではない。
 
-### 4. 検索方式と性能の見込み
+### 4. 検索方式と試用DBの実測件数
 
-スナップショットのJSON（`snapshot->'entry'->>'date'` など）を直接検索し、新しい索引・列は足さない。4,104件は追加された `BASELINE` の件数。総版数約8,200件、検索数十ミリ秒はともに未測定の見積り。適用後に実際の版数・明細数・所要時間を測り、見積りを実測に置き換える。
+スナップショットのJSON（`snapshot->'entry'->>'date'` など）を直接検索し、新しい索引・列は追加していない。2026-12-04の適用後に試用DBを集計した結果は、総4,125版・8,795明細。総版数のうち `BASELINE` は4,104版。検索の所要時間は未計測。 [集計と測定手順](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)
 
 ### 5. 画面と履歴CSV
 
@@ -84,8 +84,8 @@ ADR-0018 で `journal_entry_versions` に全版を保存したが、アプリか
 ### 6. 試験
 
 - SQLテストは単一の `DO` ブロックで行い、最後の例外で取り消す。会社Aを指定し、会社Bの固定IDを渡すと検索・詳細ともに見つからないこと、`anon` と `authenticated` から表を直接読めないこと、検索条件ごとの結果、上限と不正引数の拒否、分割取得、削除済み仕訳の全版を検証する。
-- 独立した検証DBは用意しない。試用DBは私以外が使わず実データも入らないため、DB変更は試用DBに直接適用する。適用は、SQLとテストを確認してから私が手動で行う。適用前は `schema.sql` と文書に「適用予定」と書く。
-- 処理サイクルを超える入力を見分けられるかは、処理サイクルを1つ設定して確認する試験を別途行う（今回の抽出機能は含めない）。
+- 利用者が試用DBに手動適用し、テストSQLが最後の意図的な例外 `TEST RESULT: ALL PASSED (仕訳履歴の読み取り)` で終了した。フェーズBでは独立した検証DBを用意しないと決めた。2接続の同時実行は未実施。 [適用・検証記録](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)
+- 日記帳の行内編集は、内容に変更がなければ保存を省略する。利用者は変更せずに行を離れたときに版が増えないことを確認した。実際の訂正で「訂正」版が1つ増えることと、処理サイクルを設定して遅れた入力を見分ける試験は未確認。 [画面確認の記録](../60-testing/manual-verification.md#仕訳履歴と固定id2026-12-04)
 
 ## 検討した別案
 

@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-11-29 @ 7276fdd
-code: [README.md, SECURITY.md, CLAUDE.md, .env.example, .gitignore, app, actions, contexts/CompanyContext.tsx, lib/supabase.ts, lib/company-cookie.ts, lib/company-guard.ts, lib/reports/scope.ts, supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close.sql]
+verified: 2026-12-04 @ 40fe5f6
+code: [README.md, SECURITY.md, CLAUDE.md, .env.example, .gitignore, app, actions, contexts/CompanyContext.tsx, lib/supabase.ts, lib/company-cookie.ts, lib/company-guard.ts, lib/reports/scope.ts, supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close.sql, lib/journal-history.ts, supabase/manual-migrations/20261204120000_journal_history_read.sql]
 related: [README.md, company-scope.md, error-handling.md, pdf.md, ../20-database/security-rls.md, ../20-database/triggers-constraints.md]
 ---
 
@@ -19,11 +19,11 @@ related: [README.md, company-scope.md, error-handling.md, pdf.md, ../20-database
 
 | 項目 | 現行ダンプの定義 |
 | --- | --- |
-| RLS | 17表のうち有効12表・無効5表。15ポリシーは対象操作を許可し、利用者IDや会社IDで行を制限する条件がない。 |
+| RLS | 18表のうち有効13表・無効5表。14ポリシーの式には、利用者IDや会社IDで行を制限する条件がない。 |
 | 表の権限 | `anon`／`authenticated` に業務データの読み書きが付与されている。実行できる操作は表の付与・ポリシー・制約に従う。 |
 | 元帳ビュー | `ledger_view` に `security_invoker = true` の指定がなく、基表のアクセスとRLSはビュー所有者側で評価される。元帳画面は会計期と科目で絞り込む。 |
 | 会社間の参照 | 複合外部キーなどで、仕訳と会計期・明細と科目の会社が一致することを検査する。 |
-| 年度確定・履歴 | 確定済みの期の対象データをトリガーで保護する。確定解除のRPCにはanonの実行権限がある。履歴3表はanonのINSERTを許し、履歴の追加から操作者の真正性を保証することはできない。 |
+| 年度確定・履歴 | 確定済みの期の対象データをトリガーで保護する。確定解除のRPCにはanonの実行権限がある。仕訳の版を保存する `journal_entry_versions` の直接読み書きは閉じている。読み取りRPCは指定会社の版だけを返す。利用者本人と会社への所属確認は未実装。 |
 
 付与内容、ポリシー名、ビューの制限は [RLS と権限](../20-database/security-rls.md) を参照。ダンプには自動RLS用の関数があるが、イベントトリガー自体の登録は含まれない。
 

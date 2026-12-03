@@ -1,15 +1,15 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 7d2dec1 # 履歴の読み取りRPCは試用DBへ適用予定
+verified: 2026-12-04 @ 40fe5f6
 code: [supabase/schema.sql, supabase/manual-migrations]
 related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md, ../60-testing/manual-verification.md, ../60-testing/sql-tests.md]
 ---
 
 # 手動マイグレーション
 
-[手動マイグレーション](../../supabase/manual-migrations/) には44ファイルがある。変更SQLが14本、テストSQLが13本（うち1本はローカル専用）、ロールバック専用SQLが3本、適用手順・同時実行手順・検証報告が14本。
+[手動マイグレーション](../../supabase/manual-migrations/) には48ファイルがある。変更SQLが15本、テストSQLが14本（うち1本はローカル専用）、ロールバック専用SQLが4本、適用手順・同時実行手順・検証報告が15本。
 
-変更SQLは既存DBに対してSupabase SQL Editorで手動適用し、Supabase CLIのマイグレーション履歴には登録しない。[スキーマ](../../supabase/schema.sql) は2026-11-29の試用DBの `public` の定義ダンプを基に、版照合と仕訳履歴の段階1を変更SQLから反映したもの。段階2のACLとポリシーも、2026-12-03の試用DBへの適用に合わせて含む。切り替えの検証には段階1のダンプを使う。適用後の試用DBの定義ダンプとの突合は未実施。 [定義ダンプの更新手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する)
+変更SQLは既存DBに対してSupabase SQL Editorで手動適用し、Supabase CLIのマイグレーション履歴には登録しない。[スキーマ](../../supabase/schema.sql) は2026-11-29の試用DBの `public` の定義ダンプを基に、版照合、仕訳履歴の段階1・2、フェーズBの読み取りRPCを変更SQLから反映したもの。段階2の切り替え検証には段階1のダンプを使う。試用DBの適用後の定義ダンプとの突合は未確認。 [定義ダンプの更新手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する)
 
 ## 変更SQLの順序と本番適用履歴
 
@@ -31,7 +31,7 @@ related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md,
 | 12 | [20261130223000_journal_edit_version.sql](../../supabase/manual-migrations/20261130223000_journal_edit_version.sql) | 編集時の版照合を追加し、ヘッダーの一括変更でも版を更新する。 | ローカルの検証DBで確認済み。2026-11-30に試用DBへ適用し、7引数の関数と権限、検証SQLの通過、日記帳の保存・一括変更を確認。2026-12-03に `schema.sql` へ反映済み。 | [テストSQL](../../supabase/manual-migrations/20261130223000_journal_edit_version.test.sql)・[適用、事前調査、同時実行](../../supabase/manual-migrations/20261130223000_journal_edit_version_apply.md)・[ロールバックSQL](../../supabase/manual-migrations/20261130223000_journal_edit_version_rollback.sql)・[ローカルでの結果](../60-testing/sql-tests.md#記録にある検証範囲) |
 | 13 | [20261203150000_journal_entry_versions.sql](../../supabase/manual-migrations/20261203150000_journal_entry_versions.sql) | 仕訳履歴の段階1。版の記録、一括変更・削除のRPC、入力日時の固定を追加。 | 2026-12-03に利用者が試用DBへ手動適用。実効権限、段階1と既存の版照合のSQLテスト、5操作の画面確認を記録。`schema.sql` へ反映済み。 | [テストSQL](../../supabase/manual-migrations/20261203150000_journal_entry_versions.test.sql)・[適用記録と同時実行手順](../../supabase/manual-migrations/20261203150000_journal_entry_versions_apply.md)・[ロールバック](../../supabase/manual-migrations/20261203150000_journal_entry_versions_rollback.sql) |
 | 14 | [20261203170000_close_journal_write_paths.sql](../../supabase/manual-migrations/20261203170000_close_journal_write_paths.sql) | 仕訳履歴の段階2。直接書き込み権限を閉じ、現存仕訳の `BASELINE` を追加。 | 2026-12-03に利用者が試用DB（PostgreSQL 17.6）へ手動適用。実効権限（対象表16行・関数3行）が期待どおりで、段階2・仕訳保存88項目・採番45項目・年度確定169項目のSQLテストが `ALL PASSED`。4,104件すべてに `BASELINE` を1件ずつ追加（余分0件）。日記帳の一括変更・単票削除・一括削除、元帳編集と競合通知、CSV本登録、読み取り系の画面は利用者が画面確認。独立した検証DBでの実移行をまたぐ `BASELINE` 検証と2接続の確認は未実施。`schema.sql` へ反映済み。 | [テストSQL](../../supabase/manual-migrations/20261203170000_close_journal_write_paths.test.sql)・[適用・切り替え検証](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md)・[ロールバック](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_rollback.sql) |
-| 15 | [20261204120000_journal_history_read.sql](../../supabase/manual-migrations/20261204120000_journal_history_read.sql) | 指定会社の仕訳履歴を検索・分割取得する読み取りRPC2本。 | 試用DBへ適用予定。 | [テストSQL](../../supabase/manual-migrations/20261204120000_journal_history_read.test.sql)・[適用手順](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)・[ロールバック](../../supabase/manual-migrations/20261204120000_journal_history_read_rollback.sql) |
+| 15 | [20261204120000_journal_history_read.sql](../../supabase/manual-migrations/20261204120000_journal_history_read.sql) | 指定会社の仕訳履歴を検索・分割取得する読み取りRPC2本。 | 2026-12-04に利用者が試用DBへ手動適用。テストSQLが `TEST RESULT: ALL PASSED (仕訳履歴の読み取り)` で終了。総4,125版・8,795明細、うち `BASELINE` 4,104版。 | [テストSQL](../../supabase/manual-migrations/20261204120000_journal_history_read.test.sql)・[適用・検証記録](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)・[ロールバック](../../supabase/manual-migrations/20261204120000_journal_history_read_rollback.sql) |
 
 ### 弥生CSV複合仕訳のDB適用結果（2026-11-29）
 

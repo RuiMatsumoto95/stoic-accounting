@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-11-24 @ cc4d9d2
-code: [app/layout.tsx, app/settings/page.tsx, contexts/CompanyContext.tsx, contexts/FiscalPeriodContext.tsx, components/layout/CompanySwitcher.tsx, actions/company-actions.ts, actions/fiscal-period-actions.ts, lib/company.ts, lib/company-cookie.ts, lib/company-guard.ts, lib/company-dirty.ts, lib/company-server.ts, lib/company-scope.ts, lib/company-operations.ts, lib/fiscal-period.ts, lib/fiscal-period-operations.ts, lib/journal-save.ts, lib/account-master.ts, lib/journal-templates.ts, lib/opening-balances.ts, lib/reports/scope.ts, app/api/pdf, supabase/schema.sql]
+verified: 2026-12-04 @ 40fe5f6
+code: [app/layout.tsx, app/settings/page.tsx, contexts/CompanyContext.tsx, contexts/FiscalPeriodContext.tsx, components/layout/CompanySwitcher.tsx, actions/company-actions.ts, actions/fiscal-period-actions.ts, lib/company.ts, lib/company-cookie.ts, lib/company-guard.ts, lib/company-dirty.ts, lib/company-server.ts, lib/company-scope.ts, lib/company-operations.ts, lib/fiscal-period.ts, lib/fiscal-period-operations.ts, lib/journal-save.ts, lib/account-master.ts, lib/journal-templates.ts, lib/opening-balances.ts, lib/reports/scope.ts, app/api/pdf, supabase/schema.sql, lib/journal-history.ts, supabase/manual-migrations/20261204120000_journal_history_read.sql]
 related: [README.md, security.md, pdf.md, error-handling.md, ../30-features/settings.md, ../20-database/tables.md]
 ---
 
@@ -23,6 +23,7 @@ related: [README.md, security.md, pdf.md, error-handling.md, ../30-features/sett
 | ブラウザーの書き込み | `assertActiveCompany` がタブに登録した会社ID、操作側が期待する会社ID、現在のCookieを照合する。不一致は `STALE_COMPANY`。 |
 | Server Actions | 会計期間の作成・編集・削除・当期指定の共通処理は、引数の会社とリクエストのCookieを `assertServerCompany` で照合する。選択中の会社のアーカイブはServer Action側でも拒否する。 |
 | 仕訳・CSV・期首残高 | 書き込む会社を引数に固定する。仕訳新規・CSV本登録は対象期、仕訳編集は対象仕訳の所属会社をRPCの前に照合する。期首残高の保存・解除も対象期の会社を照合する。照合先が異なる場合は `COMPANY_MISMATCH`。 |
+| 仕訳履歴 | ブラウザーは検索・詳細取得のRPC呼び出し前後に `assertActiveCompany` で照合する。RPCは `p_company_id` と履歴の会社IDを照合する。 [仕訳履歴](../30-features/journal-history.md) |
 | DBの参照整合性 | 仕訳と期、明細と仕訳・科目などを `(参照先ID, company_id)` の複合外部キーで照合する。対象表には所属会社の変更を拒否するトリガーもある。 |
 
 照合済みの通信は、その後に別タブで会社が切り替わっても実行され得る。科目と別名の保存は複数リクエストを使い、別名を書き込む前にも会社を照合する。テンプレートのヘッダーと明細も複数リクエストで、開始時の会社を使い続ける。途中で失敗すると一部だけが保存される場合がある。

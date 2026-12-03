@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-29 @ 7276fdd
+verified: 2026-12-04 @ 40fe5f6
 code: [app, actions, contexts, components, lib, public, supabase, __tests__, scripts, next.config.ts, tsconfig.json, vitest.config.mts, .github/workflows/test.yml]
 related: [README.md, tech-stack.md, company-scope.md, pdf.md, ../30-features/README.md, ../20-database/README.md]
 ---
@@ -12,12 +12,13 @@ related: [README.md, tech-stack.md, company-scope.md, pdf.md, ../30-features/REA
 ```text
 app/
   layout.tsx, globals.css      共通レイアウトとスタイル
-  各画面/page.tsx              画面の入口（13画面）
+  各画面/page.tsx              画面の入口（14画面）
   api/pdf/*/route.ts           PDFの取得先（9本）
 actions/                       会社・会計期間のServer Actions
 contexts/                      表示設定・作業中の会社・当期のContext
 components/
-  journals/, csv-import/       仕訳とCSV取り込みのUI
+  journals/, journal-history/ 仕訳と仕訳履歴のUI
+  csv-import/                  CSV取り込みのUI
   settings/, opening-balances/ 設定と期首残高のUI
   ledger/, tax-summary/        元帳と消費税集計表のUI
   financial-statements/        法人・個人の財務諸表のUI

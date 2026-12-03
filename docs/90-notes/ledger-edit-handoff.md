@@ -1,6 +1,12 @@
 # 元帳の仕訳編集：引継ぎメモ
 
-総勘定元帳・補助元帳の仕訳編集の実装と検証状況を記録する。2026-11-30 時点。現行の編集仕様は各機能の文書を参照。 [総勘定元帳](../30-features/ledger.md) [補助元帳](../30-features/subsidiary-ledger.md)
+総勘定元帳・補助元帳の仕訳編集の実装と検証状況を記録する。2026-11-30の編集機能の記録に、2026-12-04のフェーズBの変更を追記した。 [総勘定元帳](../30-features/ledger.md)・[補助元帳](../30-features/subsidiary-ledger.md)
+
+## フェーズBで確認する変更
+
+- 総勘定元帳・補助元帳では摘要の下に固定ID（仕訳UUID）を表示する。一覧は先頭8桁、詳細・コピー・印刷・PDFは全桁。元帳の行から読み取り専用の借貸全明細を直接開く導線は残課題。 [仕訳履歴の現状と残課題](../../handover/denshi-gap-report.md#残る項目)
+- 日記帳の単純・複合仕訳の行内編集は、変更がない場合に保存を省略する。判定は `lib/journal-unchanged.ts` を使う。元帳は従来の `ledgerHasChanges` による判定を使う。利用者は日記帳で変更せずに行を離れたときに版が増えないことを確認した。実際の訂正で「訂正」版が1つ増えることは未確認。 [日記帳の確認記録](../60-testing/manual-verification.md#仕訳履歴と固定id2026-12-04)
+- フェーズBの引継ぎは、[ADR-0018](../40-decisions/ADR-0018-journal-entry-versions.md) → [ADR-0019](../40-decisions/ADR-0019-journal-history-view-and-fixed-id.md) → [仕訳履歴](../30-features/journal-history.md) → [適用手順と検証記録](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md) の順に読む。
 
 ## 1. 現在地
 
@@ -31,7 +37,7 @@
 
 ## 2. schema.sql の更新手順（`pg_dump` が使える環境で）
 
-以下は版照合だけを適用した時点の手順。現行の試用DBから再取得する場合の比較対象は、段階1まで反映済みの `schema.sql`。 [定義ダンプの更新手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する)
+以下は2026-11-30に版照合を導入したときの手順。現行の試用DBから再取得する場合の比較対象は、段階2とフェーズBの読み取りRPCまで反映した `schema.sql`。フェーズB適用後のダンプとの突合は未確認。 [定義ダンプの更新手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する)・[フェーズBの適用記録](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)
 
 1. 変更SQL適用後の試用DBから、`pg_dump --schema=public --schema-only --no-owner` で `public` の定義を取得する。 [定義ダンプの取得手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する)
 

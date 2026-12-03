@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-29 @ f5c68a9 # ADR-0017 は未コミットの作業ツリーで確認
+verified: 2026-12-04 @ 40fe5f6
 code: []
 related: [../README.md, ADR-0001, ADR-0002, ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0007, ADR-0008, ADR-0009, ADR-0010, ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0015, ADR-0016, ADR-0017, ADR-0018, ADR-0019]
 ---

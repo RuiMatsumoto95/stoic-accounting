@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 7d2dec1 # 作業ツリーの実装を照合。試用DBへの適用は予定
+verified: 2026-12-04 @ 40fe5f6
 code: [app/journal-history/page.tsx, components/layout/NavLinks.tsx, lib/journal-history.ts, lib/journal-metadata.ts, lib/csv-export.ts, supabase/manual-migrations/20261204120000_journal_history_read.sql]
 related: [README.md, journals.md, ledger.md, subsidiary-ledger.md, ADR-0019, ../20-database/functions-rpc.md]
 ---
 
 # 仕訳履歴
 
-メニューの「仕訳履歴」から、作業中の会社の仕訳を検索する。削除済みの仕訳と年度確定済みの期の仕訳も、記録済みの版と全明細を閲覧できる。読み取りRPCは試用DBへ適用予定。 [適用手順](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)
+メニューの「仕訳履歴」から、作業中の会社の仕訳を検索する。削除済みの仕訳と年度確定済みの期の仕訳も、記録済みの版と全明細を閲覧できる。読み取りRPCは2026-12-04に試用DBへ適用済み。 [適用・検証記録](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)
 
 ## 検索と版の表示
 

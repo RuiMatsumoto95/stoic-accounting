@@ -4654,7 +4654,7 @@ REVOKE ALL ON TABLE public.journal_entry_versions FROM anon;
 REVOKE ALL ON TABLE public.journal_entry_versions FROM authenticated;
 REVOKE ALL ON TABLE public.journal_entry_versions FROM service_role;
 
--- 適用予定: 20261204120000_journal_history_read.sql（試用DB未適用）
+-- 2026-12-04に試用DBへ適用済み: 20261204120000_journal_history_read.sql
 create function public.search_journal_entry_histories(
   p_company_id uuid,
   p_entry_id uuid default null,

@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-11-29 @ d2017b5
-code: [lib/errors.ts, lib/supabase-error-handler.ts, lib/toast.tsx, app/layout.tsx, lib/company-guard.ts, lib/company-scope.ts, lib/journal-save.ts, lib/reports/scope.ts, actions/company-actions.ts, actions/fiscal-period-actions.ts, app/journals/page.tsx, app/csv-import/page.tsx, components/journals/InlineEditRow.tsx, components/opening-balances/OpeningBalanceEditor.tsx, components/pdf/PDFButton.tsx, app/api/pdf, supabase/schema.sql]
+verified: 2026-12-04 @ 40fe5f6
+code: [lib/errors.ts, lib/supabase-error-handler.ts, lib/toast.tsx, app/layout.tsx, lib/company-guard.ts, lib/company-scope.ts, lib/journal-save.ts, lib/reports/scope.ts, actions/company-actions.ts, actions/fiscal-period-actions.ts, app/journals/page.tsx, app/csv-import/page.tsx, components/journals/InlineEditRow.tsx, components/opening-balances/OpeningBalanceEditor.tsx, components/pdf/PDFButton.tsx, app/api/pdf, supabase/schema.sql, app/journal-history/page.tsx, lib/journal-history.ts, lib/journal-fetch.ts]
 related: [README.md, company-scope.md, pdf.md, ../20-database/functions-rpc.md, ../30-features/journals.md, ../30-features/csv-import.md]
 ---
 
@@ -38,6 +38,7 @@ DBの業務コードと制約名の一覧は [DB関数とRPC](../20-database/fun
 | --- | --- |
 | 画面 | 入力エラーは欄やフォームに表示する。日記帳の再取得・削除や設定の保存などは `useToast` の `error`／`success` を使う。`ToastProvider` は共通レイアウトにあり、通知を3秒で消す。 |
 | 仕訳・CSV | 新規仕訳の保存失敗時は仮の行を除き、インライン編集の失敗時は入力を残す。CSV本登録の失敗は画面に理由を表示し、未処理一覧を再取得する。一覧の取得に失敗したときはエラーと再読み込みの操作を表示し、本登録を無効にする。 |
+| 仕訳履歴と入力日時 | 履歴検索・全版の取得に失敗するとエラーを表示する。新規仕訳の保存に成功して入力日時の取得だけに失敗した場合は、確定UUIDを表示したまま入力日時だけを再取得できる。 [仕訳履歴](../30-features/journal-history.md)・[仕訳日記帳](../30-features/journals.md#出力) |
 | Server Actions | 会社・会計期間の対象操作は例外を捕捉し、画面向けの `error` と、判明する場合は `code` を返す。 |
 | PDF | ルートで捕捉した検証・データ取得エラーにはJSONの `error` を返す。`reportErrorStatus` は `AppError.httpStatus` を使い、その他は500を返す。ボタンは失敗時に応答のメッセージを読み、読めない場合は既定文言を表示する。 |
 
