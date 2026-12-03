@@ -63,7 +63,8 @@ const s = StyleSheet.create({
   colRef:     { width: 42 },
   colAccount: { width: 78 },
   colCounter: { width: 88 },
-  colDesc:    { flex: 1 },
+  colDesc:    { flex: 1, minWidth: 0 },
+  fixedId:    { fontSize: 6.5, color: '#555', marginTop: 1 },
   colAmount:  { width: 72, textAlign: 'right' },
   bold: { fontWeight: 'bold' },
   muted: { color: '#888' },
@@ -154,12 +155,15 @@ export function LedgerDocument({ report }: Props) {
 
           {/* 明細行 */}
           {rows.map((row) => (
-            <View key={`${row.id}-${row.line_number}`} style={s.row}>
+            <View key={`${row.id}-${row.line_number}`} style={s.row} wrap={false}>
               <Text style={s.colDate}>{row.date}</Text>
               <Text style={s.colRef}>{row.reference_number ?? '-'}</Text>
               <Text style={s.colAccount}>{row.account_name}</Text>
               <Text style={s.colCounter}>{row.counter_account_name ?? '-'}</Text>
-              <Text style={s.colDesc}>{row.entry_description}</Text>
+              <View style={s.colDesc}>
+                <Text>{row.entry_description}</Text>
+                <Text style={s.fixedId}>固定ID {row.entry_id}</Text>
+              </View>
               <Text style={s.colAmount}>
                 {fmtOrEmpty(row.amount, row.side === 'DEBIT')}
               </Text>

@@ -3,6 +3,7 @@ import type { JournalReport } from '@/lib/reports/journal'
 import { PDFHeader } from '../common/PDFHeader'
 import { PDFFooter } from '../common/PDFFooter'
 import { fmt } from '@/lib/pdf/pdf-utils'
+import { formatJournalTimestamp } from '@/lib/journal-metadata'
 
 const s = StyleSheet.create({
   page: {
@@ -53,6 +54,7 @@ const s = StyleSheet.create({
     marginTop: 1,
   },
   bold: { fontWeight: 'bold' },
+  journalMeta: { fontSize: 6.5, color: '#555', marginTop: 1 },
   emptyMsg: { fontSize: 8, color: '#888', marginTop: 8 },
 })
 
@@ -150,8 +152,10 @@ export function JournalDocument({ report }: Props) {
                       <Text style={{ fontSize: 6, color: '#888' }}>[期首] </Text>
                     ) : null}
                     <Text>{row.description}</Text>
+                    <Text style={s.journalMeta}>固定ID {row.entryId}</Text>
+                    <Text style={s.journalMeta}>入力日時 {formatJournalTimestamp(row.createdAt)}</Text>
                   </>
-                ) : null}
+                ) : <Text style={s.journalMeta}>固定ID {row.entryId}</Text>}
               </View>
             </View>
           ))}

@@ -1,5 +1,11 @@
 # 変更履歴
 
+## 2026-12-04（仕訳の固定IDと履歴画面）
+
+- 仕訳日記帳・総勘定元帳・補助元帳に固定IDを表示し、印刷・PDF・仕訳日記帳CSVに全桁を掲載する。仕訳日記帳には取引日と別に入力日時を表示する。 [仕訳日記帳](docs/30-features/journals.md)・[総勘定元帳](docs/30-features/ledger.md)・[補助元帳](docs/30-features/subsidiary-ledger.md)
+- 削除済みを含む仕訳履歴の検索・閲覧と、開いている仕訳の全版のCSVを追加した。読み取りRPCは試用DBへ適用予定。 [履歴画面](docs/30-features/journal-history.md)・[適用手順](supabase/manual-migrations/20261204120000_journal_history_read_apply.md)
+- 日記帳の行内編集で、何も変更せずに行を離れた場合は保存せず、同一内容の版を履歴に作らない。元帳の編集は従来どおり変更なしを保存しない。 [仕訳日記帳](docs/30-features/journals.md)
+
 ## 2026-12-03（仕訳履歴の段階2）
 
 - 仕訳・明細と旧履歴の直接書き込みを閉じ、同じトランザクションで現存仕訳に `BASELINE` を追加する変更SQLを用意した。段階2の適用・検証手順とロールバックを追加した。 [段階2の適用手順](supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md)

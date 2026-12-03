@@ -11,6 +11,9 @@ import { TaxCode, TaxMethod } from '@/lib/tax-codes'
 import { getJournalWindow, resolveTopEntryIndex, slideJournalWindow, jumpJournalWindow, fragmentPageRows, restoreJournalViewport, type JournalViewport, type ReloadViewportRequest } from '@/lib/journal-paging'
 import { getJournalCellInitialInput, shouldBubbleJournalCtrlDown, type JournalInitialInput } from '@/lib/journal-cell-shortcuts'
 import { isSimpleEntry } from '@/lib/journal-duplicate'
+import { formatJournalTimestamp, journalFixedId } from '@/lib/journal-metadata'
+import FixedJournalId from './FixedJournalId'
+import { isJournalEntryUnchanged } from '@/lib/journal-unchanged'
 import { NAV_COLS, JOURNAL_HEADERS, JOURNAL_GRID_STYLE, journalCellStyle, journalFragmentStyle, type NavCol } from './journal-grid'
 import styles from './journal-grid.module.css'
 
@@ -54,6 +57,7 @@ type Props = {
   taxMethod: TaxMethod
   onDelete: (entry: JournalEntry) => void
   onDuplicate: (entry: JournalEntry) => void
+  onRetryInputTimestamp: (entryId: string) => void
   inlineFormRows?: React.ReactNode
   showInlineForm?: boolean
   showForm: boolean
@@ -68,7 +72,7 @@ type Props = {
 
 const JournalList = forwardRef<JournalListHandle, Props>(
   function JournalList(
-    { entries, lastPageRequest, reloadViewportRequest, accounts, allTaxCodes, taxMethod, onDelete, onDuplicate, inlineFormRows, showInlineForm,
+    { entries, lastPageRequest, reloadViewportRequest, accounts, allTaxCodes, taxMethod, onDelete, onDuplicate, onRetryInputTimestamp, inlineFormRows, showInlineForm,
       showForm, onInlineEditSave, onInlineEditStart, onInlineEditEnd, onNavigateToInlineForm,
       selectedIds, onToggleSelect, onToggleAll, readOnly = false },
     ref
@@ -392,7 +396,7 @@ const JournalList = forwardRef<JournalListHandle, Props>(
                     <InlineCompoundEditRow key={`edit-${entry.id}`} entry={entry} accounts={accounts}
                       allTaxCodes={allTaxCodes} taxMethod={taxMethod} initialField={initialEditField}
                       onSave={async (updated, referenceNumber) => {
-                        const saved = await onInlineEditSave(updated, referenceNumber)
+                        const saved = isJournalEntryUnchanged(entry, updated, referenceNumber) || await onInlineEditSave(updated, referenceNumber)
                         if (saved) finishEdit()
                         return saved
                       }}
@@ -405,7 +409,7 @@ const JournalList = forwardRef<JournalListHandle, Props>(
                     openInitialAccount={openInitialAccount}
                     initialInput={initialInput}
                     onSave={async (updated, referenceNumber) => {
-                      const saved = await onInlineEditSave(updated, referenceNumber)
+                      const saved = isJournalEntryUnchanged(entry, updated, referenceNumber) || await onInlineEditSave(updated, referenceNumber)
                       if (saved) {
                         setEditingEntryId(null)
                         onInlineEditEnd?.()
@@ -423,6 +427,9 @@ const JournalList = forwardRef<JournalListHandle, Props>(
               }
               const isSelected = selectedEntryId === entry.id
               const isOpen = openedEntryIds.has(entry.id)
+              const fixedId = journalFixedId(entry)
+              const inputTimestamp = entry.inputTimestampStatus === 'loading' ? '取得中…'
+                : entry.inputTimestampStatus === 'error' ? '取得に失敗' : formatJournalTimestamp(entry.created_at)
               const accountName = (line: typeof rows[number]['debitLine']) => {
                 if (!line) return ''
                 const account = line.accounts
@@ -496,6 +503,15 @@ const JournalList = forwardRef<JournalListHandle, Props>(
                                 {entry.is_opening_balance && <span className={styles.secondary}>期首 </span>}
                                 {entry.description}
                               </div>
+                              <div role="cell" className={styles.metadata}>
+                                <FixedJournalId id={fixedId} inputTimestamp={inputTimestamp} />
+                                {fixedId && <span>入力日時 {inputTimestamp}</span>}
+                                {entry.inputTimestampStatus === 'error' && <span className="no-print" role="status">
+                                  保存済み・入力日時の取得に失敗{' '}
+                                  <button type="button" className="underline" onDoubleClick={event => event.stopPropagation()}
+                                    onClick={event => { event.stopPropagation(); onRetryInputTimestamp(entry.id) }}>再取得</button>
+                                </span>}
+                              </div>
                               <div id={`journal-supplement-${entry.id}`}
                                 className={`${styles.cell} ${styles.secondary} ${styles.supplement} ${isOpen ? '' : styles.closed}`} title={entry.supplement ?? ''}>
                                 {entry.supplement}
@@ -519,6 +535,9 @@ const JournalList = forwardRef<JournalListHandle, Props>(
                       </div>
                     )
                   })}
+                  {!hasFirstRow && <div className={styles.continuedId} style={journalCellStyle('description')}>
+                    <FixedJournalId id={fixedId} inputTimestamp={inputTimestamp} />
+                  </div>}
                 </div>
               )
             })}

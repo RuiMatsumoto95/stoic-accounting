@@ -17,6 +17,7 @@ export type JournalDisplayRow = {
   isLastRowOfEntry: boolean
   entryId: string
   date: string
+  createdAt?: string | null
   referenceNumber: string | null
   description: string
   isOpeningBalance: boolean
@@ -55,6 +56,7 @@ type RawLine = {
 type RawEntry = {
   id: string
   date: string
+  created_at: string | null
   description: string
   reference_number: number | null
   is_opening_balance: boolean
@@ -130,6 +132,7 @@ export async function getJournalReport({
     .select(`
       id,
       date,
+      created_at,
       description,
       reference_number,
       is_opening_balance,
@@ -207,6 +210,7 @@ export async function getJournalReport({
         isLastRowOfEntry: i === rowCount - 1,
         entryId: entry.id,
         date: entry.date,
+        createdAt: entry.created_at,
         referenceNumber: entry.reference_number === null ? null : String(entry.reference_number),
         description: entry.description,
         isOpeningBalance: entry.is_opening_balance,

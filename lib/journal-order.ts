@@ -12,6 +12,17 @@ export function commitEntry(current: Entry[], tempId: string, real: Entry): Entr
   return current.flatMap(entry => entry.id === tempId ? [real] : entry.id === real.id ? [] : [entry])
 }
 
+export function applySavedJournalInputTimestamp(current: Entry[], id: string,
+  result: { ok: true; timestamp: string | null } | { ok: false },
+): Entry[] {
+  return current.map(entry => {
+    if (entry.id !== id || entry.created_at !== undefined) return entry
+    return result.ok
+      ? { ...entry, created_at: result.timestamp, inputTimestampStatus: undefined }
+      : { ...entry, inputTimestampStatus: 'error' }
+  })
+}
+
 export function keepCurrentOrder(current: Entry[], fetched: Entry[], keepIds: ReadonlySet<string>): Entry[] {
   const byId = new Map(fetched.map(entry => [entry.id, entry]))
   const currentIds = new Set(current.map(entry => entry.id))

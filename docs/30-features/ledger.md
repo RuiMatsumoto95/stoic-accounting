@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-30 @ 8c527f3
+verified: 2026-12-04 @ 7d2dec1 # 作業ツリーの固定IDを照合
 code: [app/ledger/page.tsx, app/api/pdf/ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/ledger.ts, lib/report-pagination.ts, components/pdf/documents/LedgerDocument.tsx, lib/balance-calculator.ts, supabase/schema.sql]
 related: [README.md, subsidiary-ledger.md, opening-balances.md, ../20-database/tables.md]
 ---
@@ -17,6 +17,8 @@ related: [README.md, subsidiary-ledger.md, opening-balances.md, ../20-database/t
 - 残高は資産・費用では借方を加算し、負債・純資産・収益では貸方を加算する。反対側は減算する。
 
 ## 仕訳の編集
+
+摘要の下に伝票番号と別の「固定ID」を先頭8桁で表示する。ボタンで全桁を確認・コピーできる。印刷とPDFでは同じ行の摘要の下に全桁を載せる。前期繰越の集計行には仕訳の固定IDはない。 [仕訳履歴](journal-history.md)
 
 - 矢印またはTabでセルを移動し、Enter、F2、ダブルクリック、または文字入力で編集を始める。編集中のTabは入力欄を移動する。候補選択や日本語の変換中は、保存・取消より入力欄での操作を優先する。
 - 日付、伝票番号、摘要、補足は仕訳全体の値。補足は編集中に摘要欄の下に表示する。自分の明細の税区分も編集できる。

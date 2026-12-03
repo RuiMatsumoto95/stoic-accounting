@@ -1,0 +1,22 @@
+---
+status: 現行
+verified: 2026-12-04 @ 7d2dec1 # 作業ツリーの実装を照合。試用DBへの適用は予定
+code: [app/journal-history/page.tsx, components/layout/NavLinks.tsx, lib/journal-history.ts, lib/journal-metadata.ts, lib/csv-export.ts, supabase/manual-migrations/20261204120000_journal_history_read.sql]
+related: [README.md, journals.md, ledger.md, subsidiary-ledger.md, ADR-0019, ../20-database/functions-rpc.md]
+---
+
+# 仕訳履歴
+
+メニューの「仕訳履歴」から、作業中の会社の仕訳を検索する。削除済みの仕訳と年度確定済みの期の仕訳も、記録済みの版と全明細を閲覧できる。読み取りRPCは試用DBへ適用予定。 [適用手順](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)
+
+## 検索と版の表示
+
+固定ID（UUID全桁）、取引日の範囲、伝票番号、摘要・補足の部分一致から1つ以上を指定する。複数条件は同じ版で一致したときに該当する。結果は仕訳単位で最新の記録時刻順に表示し、「開く」で一致した仕訳のすべての版を版番号順に表示する。通信が失敗した場合はエラーを表示する。
+
+版ごとに取引日、当初の入力日時、各版の記録日時を表示する。日時は Asia/Tokyo で表示し、入力日時がNULLの場合は「入力日時不明」と表示する。科目名と税区分名は現在のマスターで解決し、名前を解決できない場合はIDを表示する。
+
+段階1で記録済みの版も表示する。履歴の完全性の起点は2026-12-03の段階2適用時点で、その時点の版は「移行時点の状態」と表示する。旧ログ（`journal_entry_logs`）は検索・表示の対象外。新しい履歴表は専用RPCを通じて読み、指定会社に属する版を返す。利用者の認証・会社への所属判定がないため、架空データを一人で扱う試用段階を対象とする。 [設計判断](../40-decisions/ADR-0019-journal-history-view-and-fixed-id.md)
+
+## 履歴CSV
+
+「この仕訳の履歴CSV」は、開いている仕訳について画面に表示した全版・全明細を同じ順序で出す。1行は版の明細1行で、明細が0件の版には明細欄を空欄にしたヘッダーの記録を1行出す。固定IDは全桁。生成元欄は別セッションでの対応まで空欄とする。

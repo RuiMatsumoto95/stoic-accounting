@@ -26,12 +26,12 @@ import { ERROR_CODES, isAppError } from '@/lib/errors'
 import { useJournalEditSave } from '@/lib/use-journal-edit-save'
 import { bulkDeleteJournalEntries, bulkUpdateJournalEntries } from '@/lib/journal-save'
 import type { ReloadViewportRequest } from '@/lib/journal-paging'
-import { readJournalEntries } from '@/lib/journal-fetch'
+import { readJournalEntries, readSavedJournalInputTimestamp } from '@/lib/journal-fetch'
 import OpeningBalanceImpactNotice from '@/components/OpeningBalanceImpactNotice'
 import PeriodClosedNotice from '@/components/PeriodClosedNotice'
 import { isPeriodClosed } from '@/lib/period-close-state'
 import { entryToInlineDraft, isSimpleEntry, type InlineDraft } from '@/lib/journal-duplicate'
-import { applyJournalFetch, classifyF5, commitEntry, getFetchKeepIds, isLatestFetch, shouldApplyReload, type JournalFetchResult } from '@/lib/journal-order'
+import { applyJournalFetch, applySavedJournalInputTimestamp, classifyF5, commitEntry, getFetchKeepIds, isLatestFetch, shouldApplyReload, type JournalFetchResult } from '@/lib/journal-order'
 
 function JournalsContent() {
   const company = useCompany()
@@ -219,6 +219,13 @@ function JournalsContent() {
   }
 
   // 楽観的更新（新規仕訳）
+  const refreshInputTimestamp = async (entryId: string, periodId: string) => {
+    setEntries(current => current.map(entry => entry.id === entryId && entry.created_at === undefined
+      ? { ...entry, inputTimestampStatus: 'loading' } : entry))
+    const result = await readSavedJournalInputTimestamp(company.id, periodId, entryId)
+    setEntries(current => applySavedJournalInputTimestamp(current, entryId, result))
+  }
+
   const handleNewAdd = (entry: JournalEntryWithLines) => {
     pendingIdsRef.current.add(entry.id)
     setEntries(prev => [...prev, entry])
@@ -227,8 +234,9 @@ function JournalsContent() {
   const handleNewCommit = (tempId: string, realEntry: JournalEntryWithLines) => {
     pendingIdsRef.current.delete(tempId)
     committedAtRef.current.set(realEntry.id, latestFetchSeq.current)
-    setEntries(prev => commitEntry(prev, tempId, realEntry))
+    setEntries(prev => commitEntry(prev, tempId, { ...realEntry, inputTimestampStatus: 'loading' }))
     setDescriptionSuggestions(prev => mergeDescriptionSuggestion(prev, realEntry.description))
+    if (period) void refreshInputTimestamp(realEntry.id, period.id)
   }
   const handleNewRollback = (tempId: string) => {
     pendingIdsRef.current.delete(tempId)
@@ -630,6 +638,7 @@ function JournalsContent() {
         taxMethod={taxMethod}
         onDelete={handleDelete}
         onDuplicate={handleDuplicate}
+        onRetryInputTimestamp={entryId => { if (period) void refreshInputTimestamp(entryId, period.id) }}
         showInlineForm={!showForm}
         showForm={showForm}
         onInlineEditSave={handleInlineEditSave}

@@ -1,6 +1,8 @@
+import { formatJournalTimestamp, journalFixedId } from './journal-metadata'
+
 export function buildCsv(headers: string[], rows: string[][]): string {
   const escape = (val: string) => {
-    if (val.includes(',') || val.includes('"') || val.includes('\n')) {
+    if (/[",\r\n]/.test(val)) {
       return `"${val.replace(/"/g, '""')}"`
     }
     return val
@@ -51,6 +53,9 @@ type CsvJournalLine = {
 type CsvJournalEntry = {
   id: string
   date: string
+  created_at?: string | null
+  referenceNumberPending?: boolean
+  inputTimestampStatus?: 'loading' | 'error'
   description: string
   reference_number: number | null
   supplement: string | null
@@ -80,7 +85,7 @@ export function buildJournalsCsv(
     creditLine: CsvJournalLine | null
   }
 
-  const allRows: DisplayRow[] = entries.flatMap(entry => {
+  const allRows: DisplayRow[] = entries.filter(entry => journalFixedId(entry) !== null).flatMap(entry => {
     const debitLines = entry.journal_lines
       .filter(l => l.side === 'DEBIT')
       .sort((a, b) => a.line_number - b.line_number)
@@ -109,6 +114,8 @@ export function buildJournalsCsv(
       credit.parentName,
       credit.subName,
       row.creditLine ? String(row.creditLine.amount) : '',
+      row.entry.id,
+      row.entry.inputTimestampStatus ? '入力日時未取得' : formatJournalTimestamp(row.entry.created_at),
     ]
   })
 
@@ -116,6 +123,7 @@ export function buildJournalsCsv(
     '日付', '伝票番号', '摘要', '補足',
     '借方科目', '借方補助科目', '借方金額',
     '貸方科目', '貸方補助科目', '貸方金額',
+    '固定ID', '入力日時',
   ]
 
   return buildCsv(headers, csvRows)

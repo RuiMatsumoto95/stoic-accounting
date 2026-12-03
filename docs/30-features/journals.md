@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-11-30 @ 32b7220
-code: [app/journals/page.tsx, app/globals.css, components/journals, lib/journal-fetch.ts, lib/journal-order.ts, lib/journal-paging.ts, lib/journal-cell-shortcuts.ts, lib/inline-form-navigation.ts, lib/journal-duplicate.ts, lib/journal-lines.ts, lib/ime-free-input.ts, lib/date-input.ts, lib/account-search.ts, lib/amount-sync.ts, lib/reference-number.ts, lib/journal-save.ts, lib/csv-export.ts, lib/tax-codes.ts, lib/reports/journal.ts, app/api/pdf/journal/route.ts, components/pdf/documents/JournalDocument.tsx, components/OpeningBalanceImpactNotice.tsx, components/PeriodClosedNotice.tsx, supabase/schema.sql]
+verified: 2026-12-04 @ 7d2dec1 # 作業ツリーの固定IDと入力日時を照合
+code: [app/journals/page.tsx, app/globals.css, components/journals, lib/journal-fetch.ts, lib/journal-order.ts, lib/journal-paging.ts, lib/journal-cell-shortcuts.ts, lib/inline-form-navigation.ts, lib/journal-duplicate.ts, lib/journal-lines.ts, lib/ime-free-input.ts, lib/date-input.ts, lib/account-search.ts, lib/amount-sync.ts, lib/reference-number.ts, lib/journal-save.ts, lib/journal-unchanged.ts, lib/csv-export.ts, lib/tax-codes.ts, lib/reports/journal.ts, app/api/pdf/journal/route.ts, components/pdf/documents/JournalDocument.tsx, components/OpeningBalanceImpactNotice.tsx, components/PeriodClosedNotice.tsx, supabase/schema.sql]
 related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/triggers-constraints.md]
 ---
 
@@ -30,6 +30,7 @@ related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.m
   - 単純仕訳（借方1・貸方1）は一覧と同じ列で編集し、Enterや欄外クリックで保存できる。Tabも原則として保存して移動する。摘要から補足へのTabと、補足から摘要へのShift+Tabは保存せず移動する。
   - 複合仕訳（借方または貸方が複数明細）は、`InlineCompoundEditRow` で全明細を開く。借方は左、貸方は右に、それぞれ行番号順で並べる。明細ごとの「×」（各側の最後の1行は削除不可）と「借方+」「貸方+」で明細を増減する。貸借の合計を表示し、不一致時は差額も表示する。Tabや欄外クリックでフォーカスが外れても、保存せずに編集中の入力を保持する。入力欄のEnterまたは保存ボタンで保存する。
   - 複合仕訳の行内編集では、`lib/journal-lines.ts` の関数で借方・貸方の各1明細以上、科目、金額、貸借一致を検査する。全明細を借方、貸方の順で `lib/journal-save.ts` の `updateJournalEntry` に渡し、RPCで一括保存する。最終判定はDBが行う。
+  - 日付・摘要・補足・伝票番号と、明細の科目・金額・税区分のいずれも開いた時点と同じ場合は、保存せずに編集を終える（`lib/journal-unchanged.ts`）。履歴に同一内容の版を作らない。
   - 行内編集はEscで取り消す。変換中のEnter・Tab・Escは保存・移動・取消に使わない。保存に失敗した場合は入力を残して理由を表示する。税区分プルダウンにフォーカスが移っても編集を続け、プルダウン内のEsc・Enter・Tabはプルダウン側で処理する。
 - 「複製」は日付、明細、摘要、補足を引き継ぐ。単純仕訳は下部の入力欄に反映し、入力途中の内容を上書きして日付欄へ移動する。複合仕訳は上部の `JournalForm` で開く。広い画面では借方を左列、貸方を右列に並べ、狭い画面では借方、貸方の順に上下に並べる。各側に合計と行の追加ボタンがあり、最後の1明細は削除できない。いずれも元の伝票番号は引き継がない。
 - 「日付・摘要を変更」はチェックした仕訳のうち、指定した日付と摘要（片方または両方）を一括更新する。指定できる日付は当期内。単独削除・一括削除には確認ダイアログがある。全選択は表示範囲の仕訳が対象。
@@ -51,11 +52,15 @@ related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.m
 
 ## 出力
 
+仕訳一覧は伝票番号とは別に「固定ID」（UUIDの先頭8桁）を表示する。固定IDのボタンから全桁を表示・コピーできる。取引日と入力日時は別項目で、入力日時は Asia/Tokyo、既存のNULLは「入力日時不明」と表示する。新規保存中は仮UUIDを表示・コピー・出力しない。DBの保存成功後は確定IDを表示し、入力日時の取得に失敗したときは「再取得」で入力日時だけを読み直す。 [仕訳履歴](journal-history.md)
+
 | 操作 | 出力対象 |
 | --- | --- |
 | 印刷 | 画面の表示範囲にある明細をブラウザーで印刷する。 |
 | PDF | 現在の検索条件をサーバーに送り、仕訳を取得し直す。税区分の表示は略称、名称、IDの順に解決する。ヘッダーと列見出しを各ページに表示する。補足は出力しない。金額範囲は絞り込みに適用するが、PDFの検索条件欄には印字しない。 |
 | CSVエクスポート | 検索条件欄のボタンから、画面で取得済みの一覧全体をUTF-8 BOM付きで出力する。補足と親・補助科目の名前を含み、税区分列は出力しない。[CSVインポート](csv-import.md) の独自形式とは列の構成が異なる。 |
+
+印刷、PDF、CSVには固定IDの全桁と入力日時を含める。印刷とPDFの固定IDは摘要の下に表示し、同じ行の摘要と固定IDを改ページで分けない。複合仕訳のPDFでは継続明細行にも固定IDを表示する。
 
 ## 制約
 

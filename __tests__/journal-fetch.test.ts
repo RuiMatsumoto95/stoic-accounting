@@ -3,8 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn() } }))
 
 import { supabase } from '@/lib/supabase'
-import { readJournalEntries, readJournalEntryForEdit } from '@/lib/journal-fetch'
-import { applyJournalFetch } from '@/lib/journal-order'
+import { readJournalEntries, readJournalEntryForEdit, readSavedJournalInputTimestamp } from '@/lib/journal-fetch'
+import { applyJournalFetch, applySavedJournalInputTimestamp, commitEntry } from '@/lib/journal-order'
 import type { JournalEntryWithLines } from '@/components/journals/JournalForm'
 
 const params = { dateFrom: '', dateTo: '', amountMin: '', amountMax: '', keyword: '', accountId: '' }
@@ -96,4 +96,25 @@ describe('readJournalEntryForEdit', () => {
     await expect(readJournalEntryForEdit(input)).resolves.toBeNull()
     expect(countQuery.select).not.toHaveBeenCalled()
   })
+})
+
+it('保存確定後の再取得に失敗しても確定行を保持し、再取得で入力日時だけを反映する', async () => {
+  const temporary = { id: 'temporary', referenceNumberPending: true } as JournalEntryWithLines
+  const saved = { id: 'confirmed', reference_number: 5, inputTimestampStatus: 'loading' } as JournalEntryWithLines
+  const query = { select: vi.fn().mockReturnThis(), eq: vi.fn().mockReturnThis(), single: vi.fn() }
+  query.single.mockRejectedValueOnce(new Error('通信失敗')).mockResolvedValueOnce({
+    data: { created_at: '2026-12-04T00:00:00Z' }, error: null,
+  })
+  from.mockReturnValue(query as unknown as ReturnType<typeof supabase.from>)
+  const committed = commitEntry([temporary], temporary.id, saved)
+  const failed = await readSavedJournalInputTimestamp('company', 'period', saved.id)
+  const rows = applySavedJournalInputTimestamp(committed, saved.id, failed)
+  expect(rows).toEqual([{ ...saved, inputTimestampStatus: 'error' }])
+
+  const retrieved = await readSavedJournalInputTimestamp('company', 'period', saved.id)
+  expect(applySavedJournalInputTimestamp(rows, saved.id, retrieved)).toEqual([
+    { ...saved, inputTimestampStatus: undefined, created_at: '2026-12-04T00:00:00Z' },
+  ])
+  expect(query.select.mock.calls).toEqual([['created_at'], ['created_at']])
+  expect(query.eq.mock.calls.slice(0, 3)).toEqual([['company_id', 'company'], ['period_id', 'period'], ['id', saved.id]])
 })

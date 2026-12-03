@@ -6,6 +6,7 @@ import { createRequestGeneration } from '@/lib/company'
 import { ERROR_CODES, isAppError } from '@/lib/errors'
 import type { FiscalPeriod } from '@/lib/fiscal-period'
 import { readJournalEntryForEdit, type JournalEntryForEdit } from '@/lib/journal-fetch'
+import FixedJournalId from '@/components/journals/FixedJournalId'
 import { ledgerCounterpartKey, type LedgerCounterparts } from '@/lib/ledger-counterparts'
 import { buildLedgerEditSave, prepareLedgerEdit, type LedgerChange, type LedgerEdit, type LedgerScope } from '@/lib/ledger-edit'
 import { findSavedLedgerRow, ledgerColumns, ledgerEditAction, ledgerHasChanges, ledgerKeyAction, ledgerReadOnlyReason, ledgerSaveFailure, nextLedgerCell, type LedgerColumn, type LedgerFocus, type LedgerHeader } from '@/lib/ledger-edit-ui'
@@ -223,6 +224,9 @@ export default function LedgerTable({
         onFocus={() => setCurrent({ rowId, column })}
         onDoubleClick={() => void start(row, column)} onKeyDown={event => onViewKey(event, row, index, col)}>
         {values[column]}
+        {row && column === 'description' && <div className="mt-0.5 text-xs text-muted-foreground print:text-[8px]">
+          <FixedJournalId id={row.entry_id} />
+        </div>}
       </td>)}
     </tr>
   }

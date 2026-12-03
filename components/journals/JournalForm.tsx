@@ -34,6 +34,8 @@ const DEFAULT_LINES = (): LineState[] => [
 export type JournalEntryWithLines = {
   id: string
   date: string
+  created_at?: string | null
+  inputTimestampStatus?: 'loading' | 'error'
   description: string
   reference_number: number | null
   // 新規保存中のみ true。番号は予測せず、RPC の確定結果で行ごと置き換える。
@@ -272,7 +274,7 @@ const JournalForm = forwardRef<JournalFormHandle, Props>(
             editTarget.id, editTarget.is_opening_balance,
             date, description, parsedReference.value ?? editTarget.reference_number, lines, supplement
           )
-          onEditSave(savedEntry)
+          onEditSave({ ...savedEntry, created_at: editTarget.created_at })
         } catch (e) {
           console.error(e)
           setErrorMessage(isAppError(e) ? e.message : '保存中にエラーが発生しました。')

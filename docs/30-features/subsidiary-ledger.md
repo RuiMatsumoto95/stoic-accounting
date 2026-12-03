@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-30 @ 8c527f3
+verified: 2026-12-04 @ 7d2dec1 # 作業ツリーの固定IDを照合
 code: [app/subsidiary-ledger/page.tsx, app/api/pdf/subsidiary-ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/subsidiary-ledger.ts, lib/report-pagination.ts, components/pdf/documents/SubsidiaryLedgerDocument.tsx, lib/balance-calculator.ts, supabase/schema.sql]
 related: [README.md, ledger.md, subsidiary-balance.md, opening-balances.md, ../20-database/tables.md]
 ---
@@ -16,6 +16,8 @@ related: [README.md, ledger.md, subsidiary-balance.md, opening-balances.md, ../2
 - 資産・負債・純資産の期首残高は該当の補助科目分を使う。0以外なら、当期仕訳がない場合も「前期繰越」行を表示する。
 
 ## 仕訳の編集
+
+摘要の下に伝票番号と別の「固定ID」を先頭8桁で表示する。ボタンで全桁を確認・コピーできる。印刷とPDFでは同じ行の摘要の下に全桁を載せる。前期繰越の集計行には仕訳の固定IDはない。 [仕訳履歴](journal-history.md)
 
 - 日付、伝票番号、摘要、補足、自分の明細の税区分を編集できる。単純仕訳は相手科目・補助科目・税区分と、自分の明細の貸借側の金額も編集できる。変えた金額は相手側にも反映する。
 - 表示中の補助科目を固定する。単純仕訳で両明細が同じ補助元帳に出る場合は、相手の科目と補助科目も読み取り専用になる。

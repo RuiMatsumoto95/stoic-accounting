@@ -157,6 +157,17 @@
   padding-left: 1.5em;
 }
 
+.metadata,
+.continuedId {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.2em 0.65em;
+  padding: 0 0.5em 0.15em 1.5em;
+  color: #3f3f46;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+
 .glyph {
   position: absolute;
   left: 0.3em;
@@ -361,7 +372,9 @@
   }
 
   .description,
-  .supplement {
+  .supplement,
+  .metadata,
+  .continuedId {
     padding-left: 0.5em;
   }
 
@@ -386,5 +399,10 @@
   .viewport,
   .table {
     overflow: visible;
+  }
+
+  .description {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
 }

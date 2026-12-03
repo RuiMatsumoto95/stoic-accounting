@@ -11,7 +11,8 @@ const accounts = [
   { id: 'bank', name: '普通預金', parent_id: null },
   { id: 'bank-a', name: 'テスト銀行', parent_id: 'bank' },
 ]
-const header = '日付,伝票番号,摘要,補足,借方科目,借方補助科目,借方金額,貸方科目,貸方補助科目,貸方金額'
+const header = '日付,伝票番号,摘要,補足,借方科目,借方補助科目,借方金額,貸方科目,貸方補助科目,貸方金額,固定ID,入力日時'
+const metadata = ['entry-1', '入力日時不明']
 
 function line(side: 'DEBIT' | 'CREDIT', line_number: number, account_id: string, amount: number): Line {
   return { side, line_number, account_id, amount, accounts: accounts.find(account => account.id === account_id) ?? null }
@@ -36,19 +37,19 @@ describe('buildJournalsCsv', () => {
   it.each([1, 42, 999999999])('確定番号 %j を文字列のCSV列として出力する', reference_number => {
     expect(parse(buildJournalsCsv([entry({ reference_number })], accounts))[1][1]).toBe(String(reference_number))
   })
-  it('空の一覧も、補足が摘要のすぐ右にある10列の見出しを返す', () => {
+  it('空の一覧も、補足が摘要のすぐ右にある12列の見出しを返す', () => {
     expect(buildJournalsCsv([], accounts)).toBe(header)
   })
 
   it('通常の仕訳を補足付きで出力する', () => {
     expect(buildJournalsCsv([entry()], accounts)).toBe(
-      header + '\r\n2026/04/01,7,テスト仕訳,請求書 A-1,現金,,1000,売上高,,1000'
+      header + '\r\n2026/04/01,7,テスト仕訳,請求書 A-1,現金,,1000,売上高,,1000,entry-1,入力日時不明'
     )
   })
 
   it.each([null, ''])('補足が %j のときは空欄にする', supplement => {
     const rows = parse(buildJournalsCsv([entry({ supplement })], accounts))
-    expect(rows[1]).toEqual(['2026/04/01', '7', 'テスト仕訳', '', '現金', '', '1000', '売上高', '', '1000'])
+    expect(rows[1]).toEqual(['2026/04/01', '7', 'テスト仕訳', '', '現金', '', '1000', '売上高', '', '1000', ...metadata])
   })
 
   it('借方が多い複合仕訳の各表示行に、摘要・伝票番号・補足を繰り返す', () => {
@@ -56,8 +57,8 @@ describe('buildJournalsCsv', () => {
       line('CREDIT', 3, 'sales', 1300), line('DEBIT', 2, 'bank-a', 300), line('DEBIT', 1, 'cash', 1000),
     ] })
     expect(parse(buildJournalsCsv([source], accounts)).slice(1)).toEqual([
-      ['2026/04/01', '7', 'テスト仕訳', '請求書 A-1', '現金', '', '1000', '売上高', '', '1300'],
-      ['2026/04/01', '7', 'テスト仕訳', '請求書 A-1', '普通預金', 'テスト銀行', '300', '', '', ''],
+      ['2026/04/01', '7', 'テスト仕訳', '請求書 A-1', '現金', '', '1000', '売上高', '', '1300', ...metadata],
+      ['2026/04/01', '7', 'テスト仕訳', '請求書 A-1', '普通預金', 'テスト銀行', '300', '', '', '', ...metadata],
     ])
   })
 
@@ -67,9 +68,9 @@ describe('buildJournalsCsv', () => {
       line('CREDIT', 3, 'cash', 100), line('CREDIT', 2, 'bank-a', 300),
     ] })
     expect(parse(buildJournalsCsv([source], accounts)).slice(1)).toEqual([
-      ['2026/04/01', '7', 'テスト仕訳', '請求書 A-1', '現金', '', '1000', '普通預金', 'テスト銀行', '300'],
-      ['2026/04/01', '7', 'テスト仕訳', '請求書 A-1', '', '', '', '現金', '', '100'],
-      ['2026/04/01', '7', 'テスト仕訳', '請求書 A-1', '', '', '', '売上高', '', '600'],
+      ['2026/04/01', '7', 'テスト仕訳', '請求書 A-1', '現金', '', '1000', '普通預金', 'テスト銀行', '300', ...metadata],
+      ['2026/04/01', '7', 'テスト仕訳', '請求書 A-1', '', '', '', '現金', '', '100', ...metadata],
+      ['2026/04/01', '7', 'テスト仕訳', '請求書 A-1', '', '', '', '売上高', '', '600', ...metadata],
     ])
   })
 
@@ -83,13 +84,13 @@ describe('buildJournalsCsv', () => {
 
   it('削除済み科目の名前は空欄のまま出力する', () => {
     const source = entry({ journal_lines: [line('DEBIT', 1, 'missing', 1000), line('CREDIT', 2, 'sales', 1000)] })
-    expect(parse(buildJournalsCsv([source], accounts))[1].slice(4)).toEqual(['', '', '1000', '売上高', '', '1000'])
+    expect(parse(buildJournalsCsv([source], accounts))[1].slice(4, 10)).toEqual(['', '', '1000', '売上高', '', '1000'])
   })
 
   it('明細のない期首残高仕訳も従来どおり1表示行を保つ', () => {
     const source = entry({ is_opening_balance: true, reference_number: null, journal_lines: [] })
     expect(parse(buildJournalsCsv([source], accounts)).slice(1)).toEqual([
-      ['2026/04/01', '', 'テスト仕訳', '請求書 A-1', '', '', '', '', '', ''],
+      ['2026/04/01', '', 'テスト仕訳', '請求書 A-1', '', '', '', '', '', '', ...metadata],
     ])
   })
 
@@ -99,5 +100,15 @@ describe('buildJournalsCsv', () => {
     Object.freeze(source.journal_lines)
     expect(buildJournalsCsv([source], accounts)).toBe(buildJournalsCsv([source], accounts))
     expect(source.journal_lines).toEqual(original)
+  })
+
+  it('確定したIDと東京の入力日時を出力し、保存中の行を出力しない', () => {
+    const id = '12345678-1111-2222-3333-123456789abc'
+    const rows = parse(buildJournalsCsv([
+      entry({ id: 'temporary', referenceNumberPending: true }),
+      entry({ id, created_at: '2026-12-03T16:02:03Z' }),
+    ], accounts))
+    expect(rows).toHaveLength(2)
+    expect(rows[1].slice(-2)).toEqual([id, '2026/12/04 01:02:03'])
   })
 })

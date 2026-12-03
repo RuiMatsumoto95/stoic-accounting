@@ -1,5 +1,5 @@
 import { supabase } from '@/lib/supabase'
-import { getRegisteredCompanyId } from '@/lib/company-guard'
+import { assertActiveCompany, getRegisteredCompanyId } from '@/lib/company-guard'
 import type { Account } from '@/components/journals/JournalLineRow'
 import type { SearchParams } from '@/components/journals/JournalSearch'
 import type { JournalEntryWithLines } from '@/components/journals/JournalForm'
@@ -10,6 +10,7 @@ import { translateSupabaseError } from '@/lib/supabase-error-handler'
 const JOURNAL_ENTRY_SELECT = `
   id,
   date,
+  created_at,
   description,
   reference_number,
   supplement,
@@ -31,6 +32,23 @@ const JOURNAL_ENTRY_SELECT = `
 `
 
 export type JournalEntryForEdit = JournalEntryWithLines & { updated_at: string | null }
+
+export async function readSavedJournalInputTimestamp(companyId: string, periodId: string, entryId: string) {
+  try {
+    assertActiveCompany(companyId)
+    const { data, error } = await supabase.from('journal_entries')
+      .select('created_at')
+      .eq('company_id', companyId)
+      .eq('period_id', periodId)
+      .eq('id', entryId)
+      .single()
+    assertActiveCompany(companyId)
+    if (error || !data) return { ok: false } as const
+    return { ok: true, timestamp: data.created_at as string | null } as const
+  } catch {
+    return { ok: false } as const
+  }
+}
 
 export async function readJournalEntryForEdit({ entryId, periodId, companyId }: {
   entryId: string

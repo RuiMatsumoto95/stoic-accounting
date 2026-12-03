@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-03 @ 31b9b91 # 段階2の適用済みの定義を照合
+verified: 2026-12-04 @ 7d2dec1 # 履歴の読み取りRPCは試用DBへ適用予定
 code: [supabase/schema.sql, supabase/manual-migrations/20261110170000_auto_reference_number.sql, supabase/manual-migrations/20261114190000_grant_opening_balance_account_ok.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, lib/supabase.ts, lib/company-operations.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
 related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018]
 ---
@@ -70,6 +70,10 @@ related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018]
 `journal_entry_versions` はRLS有効・ポリシーなし。`PUBLIC`・`anon`・`authenticated`・`service_role` の表権限はない。新規、訂正、CSV本登録、一括変更、一括削除のRPCは `SECURITY DEFINER` で `search_path` は `pg_catalog, public, pg_temp`。適用先では `postgres` 所有で、ダンプは従来どおり所有者情報を収録しない。一括変更・削除のRPCは `anon` と `authenticated` に実行を許す。版記録用の内部関数にアプリからの実行権限は付与しない。旧ログのトリガーはRPCの実効ロールで動く。表の所有者は定義とデータを変更できる。操作者個人の識別は行わない。
 
 段階2は2026-12-03に試用DBへ適用済み。仕訳・明細の直接書き込みと旧ログの直接追加を閉じ、`BASELINE` を同じトランザクションで追加する。PostgreSQL 17では遅延検査が通常ロールで動くため、仕訳・明細の読み取り権限とポリシーを維持する。既設の外部キー・トリガーを使う通常操作に、外部キーを作る `REFERENCES` とトリガーを作る `TRIGGER` は必要ない。適用後の実効権限は、対象表16行・関数3行とも期待どおりだった。 [ADR-0018](../40-decisions/ADR-0018-journal-entry-versions.md)・[適用手順](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md)
+
+## 仕訳履歴の読み取り（試用DBへ適用予定）
+
+`postgres` 所有の読み取りRPC2本は `STABLE SECURITY DEFINER` で、`search_path` は `pg_catalog, public, pg_temp`。実行権限は `anon` と `authenticated` に付与し、`PUBLIC` と `service_role` は取り消す。`journal_entry_versions` の直接SELECTの権限は付与しない。RPCは引数で指定された会社の版だけを返す。ログインや利用者の所属確認はなく、一人で架空データを扱う試用を対象とする。 [ADR-0019](../40-decisions/ADR-0019-journal-history-view-and-fixed-id.md)
 
 ## `ledger_view`
 

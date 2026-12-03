@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-03 @ 76c9a92 # 仕訳履歴の段階1・2の画面確認を利用者報告と照合
+verified: 2026-12-04 @ 7d2dec1 # 作業ツリーの仕訳履歴と固定IDの検証結果
 code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/ledger.md, ../30-features/subsidiary-ledger.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
@@ -21,6 +21,16 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 結果には、対象コミット、OS・ブラウザー、日本語入力の状態、使った架空データの条件、操作と観察結果を残します。別のブラウザー・入力方式・競合条件は、実行した組み合わせが分かるように記録します。
 
 2026-11-15の利用者による確認では、Windows・Chrome・日本語入力有効の環境で、確定前チェック、確定・解除の順序、確定済みの期での仕訳変更の拒否、期首残高とCSVへの確定済み表示などを確認しています。当時は、Edge・Google日本語入力、複数タブでの同時編集、確定済みの期でのCSV本登録の拒否表示が未確認でした。これらは2026-11-29に利用者が確認し、問題はありませんでした（確認の環境と操作の詳細は未記録）。 [年度の確定と解除](../30-features/settings.md#年度の確定と解除)
+
+## 仕訳履歴と固定ID（2026-12-04）
+
+ローカルの開発サーバーで `/journal-history` のHTTP 200を確認した。アプリ内ブラウザーの接続がタイムアウトし、WindowsのChromeではブラウザーの現在URLを確認できず、自動操作を中断した。利用者による画面操作の確認は未実施。
+
+架空データによる自動テストで、固定IDの短縮表示と印刷用の全桁、保存中の仮IDの除外、東京の入力日時とNULL表示、保存後の再取得失敗からの復旧を確認した。履歴は、模擬RPCの1,003版を欠落・重複なく取得できること、会社変更後の応答が反映されないこと、CSVの版数・明細数が表示用データと一致することを確認した。仕訳日記帳・総勘定元帳・補助元帳のPDFを各55行の架空データで生成し、複数ページでも各摘要と全桁の固定IDが同じページに載ることを検証した。
+
+`npm test` は1,433件が通過し、`npm run typecheck` と文書チェック2種類も通過した。`npm run build` はTurbopackのCSS処理用子プロセスへの接続で失敗した。変更前の `7d2dec1` のソースでも同じ失敗を確認した。`npm run build -- --webpack` はWindowsサンドボックス外で成功した。
+
+ブラウザー上の検索、帳簿の表示・コピー、印刷プレビュー、PDF・CSVのダウンロード、実際の日本語入力は未確認。試用DBへ読み取りRPCを適用した後に、削除・年度確定を含む履歴の表示、指定会社との照合、版数と検索時間を確認する。 [仕訳履歴](../30-features/journal-history.md)・[適用手順](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)
 
 ## 仕訳日記帳の行内編集
 

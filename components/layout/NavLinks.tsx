@@ -23,6 +23,7 @@ type NavDrag = {
 
 export const links = [
   { href: "/journals", label: "仕訳日記帳" },
+  { href: "/journal-history", label: "仕訳履歴" },
   { href: "/ledger", label: "総勘定元帳" },
   { href: "/trial-balance", label: "残高試算表（貸借）" },
   { href: "/pl-trial-balance", label: "残高試算表（損益）" },

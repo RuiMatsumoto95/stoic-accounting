@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-03 @ 31b9b91 # 段階2の適用済みの定義を照合
+verified: 2026-12-04 @ 7d2dec1 # 履歴の読み取りRPCは試用DBへ適用予定
 code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts]
 related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017, ADR-0018]
 ---
@@ -44,6 +44,15 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 ### 仕訳履歴の段階2（2026-12-03に試用DBへ適用済み）
 
 専用RPC5本の定義と通常ロールの `EXECUTE` を維持する。明細の保存・検証と採番の内部関数5本は通常ロールから単独で実行できなくなる。期首残高のトリガーも使う `period_assert_open` の権限は維持する。移行SQLは `postgres` で `record_journal_entry_version` を実行し、現存仕訳に `BASELINE` を記録する。適用時は4,104件の仕訳すべてに1件ずつ追加した。 [取消対象と根拠](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md#1-前提とロック)
+
+### 仕訳履歴の読み取り（試用DBへ適用予定）
+
+| RPC | 取得 |
+| --- | --- |
+| `search_journal_entry_histories` | 指定会社内の各版を固定ID、取引日の範囲、伝票番号、摘要・補足で検索する。複数条件は同じ版で照合し、仕訳単位で返す。既定50件、上限200件。 |
+| `get_journal_entry_history` | 指定会社・固定IDの版を `p_after_version_no`（既定0）より後から版番号昇順で返す。既定200件、上限500件。会社が違うIDは0件。 |
+
+業務上の入力拒否は `P0001` と `INVALID_COMPANY`、`INVALID_REFERENCE_NUMBER`、`JOURNAL_HISTORY_FILTER_REQUIRED`、`INVALID_JOURNAL_HISTORY_DATES`、`INVALID_JOURNAL_HISTORY_ID`、`INVALID_JOURNAL_HISTORY_PAGE` の該当するコードで返す。 [設計判断](../40-decisions/ADR-0019-journal-history-view-and-fixed-id.md)・[適用手順](../../supabase/manual-migrations/20261204120000_journal_history_read_apply.md)
 
 ## 会社作成
 
