@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-11-30 @ 8c527f3
-code: [supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close_concurrency.md, supabase/manual-migrations/20261130223000_journal_edit_version.sql]
+verified: 2026-12-03 @ 76c9a92 # 版照合と段階1を作業ツリーの定義と照合
+code: [supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close_concurrency.md, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql]
 related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 ---
 
 # トリガーと制約
 
-[スキーマ](../../supabase/schema.sql) にある行トリガーは45本。このうち3本は `DEFERRABLE INITIALLY DEFERRED` の制約トリガー。主キー・外部キー・一意制約とインデックスは [テーブルとビュー](tables.md) を参照。
+[スキーマ](../../supabase/schema.sql) にある行トリガーは47本。このうち3本は `DEFERRABLE INITIALLY DEFERRED` の制約トリガー。主キー・外部キー・一意制約とインデックスは [テーブルとビュー](tables.md) を参照。
 
 ## 仕訳の整合性と訂正削除履歴
 
@@ -17,7 +17,8 @@ related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 - `trg_journal_entry_changes` はヘッダー更新・削除の直前に、ヘッダーと全明細を `before_data` に記録する。明細を変更すると `trg_lines_changes_bump_parent` が親の `updated_at` を更新する。`log_journal_entry_changes` は `pg_trigger_depth() > 1` の連鎖UPDATEを除外するため、明細だけの変更からは訂正履歴が作られない。編集RPCは明細を置き換える前にヘッダーを更新する。
 - `is_opening_balance = true` の仕訳を編集RPCは拒否する。このフラグ単独で削除や一括変更を拒否するDB制約はなく、年度確定のガードは該当する期に対して働く。
 
-2026-11-30に試用DBへ適用した `trg_journal_entries_touch_updated_at` は、`journal_entries` の全UPDATEで版を進める。日記帳の一括変更や明細経由の親更新も対象になる。行の更新時刻と旧版に1マイクロ秒足した時刻のうち新しい方を使い、同じトランザクション内で続けて更新しても版を進める。既存の訂正履歴の記録条件とロック順序は維持する。このトリガーの `schema.sql` への収録は未実施。 [適用履歴](migrations.md#変更sqlの順序と本番適用履歴)
+- `trg_journal_entries_created_at` は `BEFORE INSERT` で `created_at` を `clock_timestamp()` に設定し、`BEFORE UPDATE` で値の変更を `P0001 / JOURNAL_CREATED_AT_IMMUTABLE` として拒否する。既存のNULLも維持する。
+- `trg_journal_entries_touch_updated_at` は `journal_entries` の全UPDATEで版を進める。日記帳の一括変更や明細経由の親更新も対象になる。`clock_timestamp()` と旧版に1マイクロ秒足した時刻のうち新しい方を使う。2026-11-30に試用DBへ適用し、`schema.sql` に収録した。 [適用履歴](migrations.md#変更sqlの順序と本番適用履歴)
 
 ## 会社・科目・期首残高
 
@@ -40,6 +41,7 @@ related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 | --- | --- |
 | 仕訳の新規・編集RPC | 会計期単位の採番用アドバイザリロック → 仕訳ヘッダーの書き込み・ロック → トリガーが期の行を `FOR SHARE` で参照。編集は最初の期ID取得をロックなしで行い、仕訳行を `FOR UPDATE` した後に再確認する。 |
 | CSV本登録 | `import_staging` の対象行をID順に `FOR UPDATE` → 会計期単位の採番用アドバイザリロック → 仕訳の書き込み。単純仕訳は入力配列の位置、複合仕訳はグループが最初に現れた位置で採番する。 [CSV本登録RPC](functions-rpc.md#csv本登録) |
+| 仕訳の一括変更・単票／一括削除RPC | 同じ会社の対象仕訳をID順に `FOR UPDATE` → 書き込み時に会計期を `FOR SHARE`。版番号は親仕訳行のロック下で採番する。削除版は連鎖削除前に記録し、書き込みが拒否されると同時に取り消される。会計期単位の伝票番号の採番ロックは取得しない。 |
 | 仕訳の直接更新・明細の変更 | 仕訳行 → 期の `FOR SHARE`。明細ガードは親仕訳を `FOR NO KEY UPDATE` で取得してから、対象期の確定を確認する。 |
 | 手動期首残高の保存・解除 | 同じ期の期首残高RPCを期単位のアドバイザリロックで直列化。ヘッダー・明細の確定ガードが期を `FOR SHARE` で取得し、明細の科目検査は該当科目を `FOR SHARE` で取得する。 |
 | 年度確定・解除 | 期の更新行 → 会社単位の排他アドバイザリロック。 |
@@ -48,7 +50,7 @@ related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 
 採番には期の行ロックを使わず、`stoic.journal_reference_number` と期IDをキーにしたトランザクション単位のアドバイザリロックを使う。採番で先に期の行を `FOR UPDATE` すると、仕訳行から期を `FOR SHARE` する直接更新と逆順になる。年度確定・解除は1トランザクションにつき1期とする。複数期をまとめて処理すると、別トランザクションによる期の日付変更との間で `40P01` が発生し得る。再現条件は [同時実行テスト C10](../../supabase/manual-migrations/20261115120000_period_close_concurrency.md) を参照。
 
-## CHECK 制約（20件）
+## CHECK 制約（23件）
 
 | 制約 | 条件 |
 | --- | --- |
@@ -64,8 +66,11 @@ related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 | `companies_tax_method_check` | `EXEMPT`、`SIMPLE`、`STANDARD_INDIVIDUAL`、`STANDARD_PROPORTIONAL`。 |
 | `fiscal_period_close_logs_action_check` | `CLOSE` または `REOPEN`。 |
 | `fiscal_periods_date_order` | `start_date <= end_date`。 |
+| `import_staging_group_fields_check` | `entry_group_id`・`group_seq`・`group_line_count` は全てNULLか全て非NULL。非NULLの場合、`group_seq >= 1`、`group_line_count >= 2`、`group_seq <= group_line_count`。 |
 | `journal_entries_reference_number_range` | 伝票番号は `NULL` または1〜999999999。 |
 | `journal_entry_logs_action_check` | `UPDATE` または `DELETE`。 |
+| `journal_entry_versions_op_check` | `CREATE`、`CSV_IMPORT`、`UPDATE`、`BULK_UPDATE`、`DELETE`、`BASELINE`。 |
+| `journal_entry_versions_version_no_check` | `version_no > 0`。 |
 | `journal_lines_amount_positive` | `amount > 0` かつ `NaN` を除外。 |
 | `journal_lines_side_check` | `DEBIT` または `CREDIT`。 |
 | `journal_template_lines_side_check` | `DEBIT` または `CREDIT`。 |
@@ -116,7 +121,7 @@ related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 
 複合仕訳のグループ列には、列の組み合わせと値の範囲を確認するCHECKと、同じグループ内の明細順の重複を防ぐUNIQUEがある。予定明細数と実際の行数の一致は本登録RPCで検査する。 [中間表の定義](tables.md#import_staging) [変更SQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.sql)
 
-### `journal_entries`（6本）
+### `journal_entries`（8本）
 
 | トリガー | 実行条件 | 関数 |
 | --- | --- | --- |
@@ -125,6 +130,8 @@ related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 | `trg_journal_entries_check_period` | `BEFORE INSERT OR UPDATE OF date, period_id` | `check_journal_entry_period` |
 | `trg_journal_entries_closed_guard` | `BEFORE INSERT OR DELETE OR UPDATE` | `guard_closed_period_journal_entry` |
 | `trg_journal_entries_company_immutable` | `BEFORE UPDATE OF company_id` | `forbid_company_id_change` |
+| `trg_journal_entries_created_at` | `BEFORE INSERT OR UPDATE` | `fix_journal_entry_created_at` |
+| `trg_journal_entries_touch_updated_at` | `BEFORE UPDATE` | `touch_journal_entry_updated_at` |
 | `trg_journal_entry_changes` | `BEFORE DELETE OR UPDATE` | `log_journal_entry_changes` |
 
 ### `journal_lines`（6本）

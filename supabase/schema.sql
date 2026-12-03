@@ -32,6 +32,64 @@ COMMENT ON SCHEMA public IS 'standard public schema';
 
 
 --
+-- Name: bulk_delete_journal_entries(uuid, uuid[]); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.bulk_delete_journal_entries(p_company_id uuid, p_entry_ids uuid[]) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$
+declare
+  v_ids uuid[];
+  v_id uuid;
+begin
+  v_ids := public.lock_journal_entries_for_batch(p_company_id, p_entry_ids);
+
+  foreach v_id in array v_ids loop
+    perform public.record_journal_entry_version(v_id, 'DELETE');
+  end loop;
+
+  -- 確定ガードで拒否された場合は、先に書いた版も同じトランザクションで取り消される。
+  delete from public.journal_entries where id = any(v_ids);
+end;
+$$;
+
+
+--
+-- Name: bulk_update_journal_entries(uuid, uuid[], date, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.bulk_update_journal_entries(p_company_id uuid, p_entry_ids uuid[], p_date date DEFAULT NULL::date, p_description text DEFAULT NULL::text) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
+    AS $$
+declare
+  v_ids uuid[];
+  v_id uuid;
+begin
+  if p_date is null and p_description is null then
+    raise exception using errcode = 'P0001', message = 'INVALID_JOURNAL_BULK_UPDATE';
+  end if;
+
+  v_ids := public.lock_journal_entries_for_batch(p_company_id, p_entry_ids);
+
+  -- 摘要のみの変更では UPDATE OF date の期間チェックを発火させない。
+  if p_date is null then
+    update public.journal_entries set description = p_description where id = any(v_ids);
+  else
+    update public.journal_entries
+       set date = p_date, description = coalesce(p_description, description)
+     where id = any(v_ids);
+  end if;
+
+  foreach v_id in array v_ids loop
+    perform public.record_journal_entry_version(v_id, 'BULK_UPDATE');
+  end loop;
+end;
+$$;
+
+
+--
 -- Name: bump_parent_entry_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -104,7 +162,7 @@ $$;
 
 CREATE FUNCTION public.check_journal_entry_balance() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 declare
   v_entry_id     uuid;
@@ -157,7 +215,7 @@ $$;
 
 CREATE FUNCTION public.check_journal_entry_period() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 declare
   v_start date;
@@ -254,7 +312,7 @@ $$;
 
 CREATE FUNCTION public.check_reference_number(p_period_id uuid, p_reference_number integer, p_exclude_entry_id uuid DEFAULT NULL::uuid) RETURNS void
     LANGUAGE plpgsql
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 begin
   if p_reference_number is null then
@@ -770,8 +828,8 @@ $$;
 --
 
 CREATE FUNCTION public.create_journal_entry(p_period_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text DEFAULT NULL::text) RETURNS jsonb
-    LANGUAGE plpgsql
-    SET search_path TO 'public'
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 declare
   v_entry_id uuid;
@@ -795,6 +853,7 @@ begin
   returning id into v_entry_id;
 
   perform insert_journal_lines(v_entry_id, p_lines);
+  perform public.record_journal_entry_version(v_entry_id, 'CREATE');
 
   return jsonb_build_object('id', v_entry_id, 'reference_number', v_ref);
 end;
@@ -827,7 +886,7 @@ $$;
 
 CREATE FUNCTION public.fill_journal_entry_company() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 begin
   if new.company_id is null then
@@ -844,7 +903,7 @@ $$;
 
 CREATE FUNCTION public.fill_journal_line_company() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 begin
   if new.company_id is null then
@@ -890,12 +949,31 @@ $$;
 
 
 --
+-- Name: fix_journal_entry_created_at(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.fix_journal_entry_created_at() RETURNS trigger
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog'
+    AS $$
+begin
+  if tg_op = 'INSERT' then
+    new.created_at := clock_timestamp();
+  elsif new.created_at is distinct from old.created_at then
+    raise exception using errcode = 'P0001', message = 'JOURNAL_CREATED_AT_IMMUTABLE';
+  end if;
+  return new;
+end;
+$$;
+
+
+--
 -- Name: forbid_company_id_change(); Type: FUNCTION; Schema: public; Owner: -
 --
 
 CREATE FUNCTION public.forbid_company_id_change() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 begin
   if new.company_id is distinct from old.company_id then
@@ -1193,7 +1271,7 @@ $$;
 
 CREATE FUNCTION public.guard_closed_period_journal_entry() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 begin
   if tg_op = 'INSERT' then
@@ -1224,7 +1302,7 @@ $$;
 
 CREATE FUNCTION public.guard_closed_period_journal_line() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 declare
   v_entry_id  uuid;
@@ -1327,7 +1405,7 @@ $$;
 
 CREATE FUNCTION public.guard_journal_line_change() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 declare
   v_entry_id uuid;
@@ -1467,8 +1545,8 @@ $$;
 --
 
 CREATE FUNCTION public.import_staging_entries(p_period_id uuid, p_staging_ids uuid[]) RETURNS integer
-    LANGUAGE plpgsql
-    SET search_path TO 'public'
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $_$
 declare
   v_total       integer;
@@ -1687,6 +1765,7 @@ begin
       returning id into v_entry_id;
 
       perform insert_journal_lines(v_entry_id, v_lines);
+      perform public.record_journal_entry_version(v_entry_id, 'CSV_IMPORT');
     exception when others then
       get stacked diagnostics v_state = returned_sqlstate, v_message = message_text, v_detail = pg_exception_detail;
       raise exception using errcode = v_state, message = v_message,
@@ -1758,7 +1837,7 @@ $$;
 
 CREATE FUNCTION public.insert_journal_lines(p_entry_id uuid, p_lines jsonb) RETURNS void
     LANGUAGE plpgsql
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 begin
   perform validate_journal_lines(p_lines);
@@ -1778,12 +1857,46 @@ $$;
 
 
 --
+-- Name: lock_journal_entries_for_batch(uuid, uuid[]); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.lock_journal_entries_for_batch(p_company_id uuid, p_entry_ids uuid[]) RETURNS uuid[]
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+declare
+  v_ids uuid[];
+  v_has_opening boolean;
+begin
+  if p_company_id is null then
+    raise exception using errcode = 'P0001', message = 'COMPANY_MISMATCH';
+  end if;
+
+  select array_agg(locked.id order by locked.id), bool_or(locked.is_opening_balance)
+    into v_ids, v_has_opening
+  from (
+    select e.id, e.is_opening_balance
+    from public.journal_entries e
+    where e.company_id = p_company_id and e.id = any(p_entry_ids)
+    order by e.id
+    for update
+  ) as locked;
+
+  if v_has_opening then
+    raise exception using errcode = 'P0001', message = 'OPENING_BALANCE_EDIT_FORBIDDEN';
+  end if;
+  return coalesce(v_ids, '{}'::uuid[]);
+end;
+$$;
+
+
+--
 -- Name: lock_period_for_numbering(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
 CREATE FUNCTION public.lock_period_for_numbering(p_period_id uuid) RETURNS void
     LANGUAGE plpgsql
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 begin
   perform pg_advisory_xact_lock(hashtext('stoic.journal_reference_number'), hashtext(p_period_id::text));
@@ -1842,7 +1955,7 @@ $$;
 
 CREATE FUNCTION public.next_reference_number(p_period_id uuid) RETURNS integer
     LANGUAGE plpgsql
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 declare
   v_next integer;
@@ -1884,7 +1997,7 @@ $$;
 
 CREATE FUNCTION public.period_assert_open(p_period_id uuid) RETURNS void
     LANGUAGE plpgsql
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 declare
   v_name   text;
@@ -2117,6 +2230,39 @@ $$;
 
 
 --
+-- Name: record_journal_entry_version(uuid, text); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_journal_entry_version(p_entry_id uuid, p_op text) RETURNS void
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+declare
+  v_entry public.journal_entries%rowtype;
+  v_version_no bigint;
+  v_lines jsonb;
+begin
+  select e.* into strict v_entry
+  from public.journal_entries e
+  where e.id = p_entry_id
+  for update;
+
+  select coalesce(max(v.version_no), 0) + 1 into v_version_no
+  from public.journal_entry_versions v
+  where v.entry_id = p_entry_id;
+
+  select coalesce(jsonb_agg(to_jsonb(l) order by l.line_number, l.id), '[]'::jsonb) into v_lines
+  from public.journal_lines l
+  where l.entry_id = p_entry_id;
+
+  insert into public.journal_entry_versions (entry_id, version_no, company_id, period_id, op, snapshot)
+  values (p_entry_id, v_version_no, v_entry.company_id, v_entry.period_id, p_op,
+          jsonb_build_object('entry', to_jsonb(v_entry), 'lines', v_lines));
+end;
+$$;
+
+
+--
 -- Name: reopen_fiscal_period(uuid, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -2320,17 +2466,34 @@ $_$;
 
 
 --
--- Name: update_journal_entry(uuid, date, text, integer, jsonb, text); Type: FUNCTION; Schema: public; Owner: -
+-- Name: touch_journal_entry_updated_at(); Type: FUNCTION; Schema: public; Owner: -
 --
 
-CREATE FUNCTION public.update_journal_entry(p_entry_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text DEFAULT NULL::text) RETURNS void
+CREATE FUNCTION public.touch_journal_entry_updated_at() RETURNS trigger
     LANGUAGE plpgsql
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog'
+    AS $$
+begin
+  -- now() は同じトランザクション中に変わらない。連続更新でも保存前の版を再利用しない。
+  new.updated_at := greatest(clock_timestamp(), old.updated_at + interval '1 microsecond');
+  return new;
+end;
+$$;
+
+
+--
+-- Name: update_journal_entry(uuid, date, text, integer, jsonb, text, timestamp with time zone); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.update_journal_entry(p_entry_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text DEFAULT NULL::text, p_expected_updated_at timestamp with time zone DEFAULT NULL::timestamp with time zone) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $$
 declare
   v_period_id        uuid;
   v_locked_period_id uuid;
   v_is_opening       boolean;
+  v_updated_at       timestamptz;
 begin
   perform validate_journal_lines(p_lines);
 
@@ -2344,8 +2507,8 @@ begin
   perform lock_period_for_numbering(v_period_id);
 
   -- 存在確認と同時に行ロックを取り、確認後に他の処理で削除・変更される余地をなくす
-  select coalesce(is_opening_balance, false), period_id
-    into v_is_opening, v_locked_period_id
+  select coalesce(is_opening_balance, false), period_id, updated_at
+    into v_is_opening, v_locked_period_id, v_updated_at
     from journal_entries
    where id = p_entry_id
      for update;
@@ -2365,14 +2528,17 @@ begin
     raise exception using errcode = 'P0001', message = 'OPENING_BALANCE_EDIT_FORBIDDEN';
   end if;
 
+  if p_expected_updated_at is not null and v_updated_at is distinct from p_expected_updated_at then
+    raise exception using errcode = 'P0001', message = 'ENTRY_MODIFIED';
+  end if;
+
   perform check_reference_number(v_period_id, p_reference_number, p_entry_id);
 
   update journal_entries
      set date             = p_date,
          description      = p_description,
          reference_number = coalesce(p_reference_number, reference_number),
-         supplement       = case when p_supplement is null then supplement else nullif(p_supplement, '') end,
-         updated_at       = now()
+         supplement       = case when p_supplement is null then supplement else nullif(p_supplement, '') end
    where id = p_entry_id;
 
   if not found then
@@ -2383,6 +2549,7 @@ begin
   delete from journal_lines where entry_id = p_entry_id;
 
   perform insert_journal_lines(p_entry_id, p_lines);
+  perform public.record_journal_entry_version(p_entry_id, 'UPDATE');
 end;
 $$;
 
@@ -2393,7 +2560,7 @@ $$;
 
 CREATE FUNCTION public.validate_journal_lines(p_lines jsonb) RETURNS void
     LANGUAGE plpgsql STABLE
-    SET search_path TO 'public'
+    SET search_path TO 'pg_catalog', 'public', 'pg_temp'
     AS $_$
 declare
   v_line   jsonb;
@@ -2632,6 +2799,30 @@ CREATE TABLE public.journal_entry_logs (
     before_data jsonb NOT NULL,
     CONSTRAINT journal_entry_logs_action_check CHECK ((action = ANY (ARRAY['UPDATE'::text, 'DELETE'::text])))
 );
+
+
+--
+-- Name: journal_entry_versions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.journal_entry_versions (
+    entry_id uuid NOT NULL,
+    version_no bigint NOT NULL,
+    company_id uuid NOT NULL,
+    period_id uuid NOT NULL,
+    op text NOT NULL,
+    recorded_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    snapshot jsonb NOT NULL,
+    CONSTRAINT journal_entry_versions_op_check CHECK ((op = ANY (ARRAY['CREATE'::text, 'CSV_IMPORT'::text, 'UPDATE'::text, 'BULK_UPDATE'::text, 'DELETE'::text, 'BASELINE'::text]))),
+    CONSTRAINT journal_entry_versions_version_no_check CHECK ((version_no > 0))
+);
+
+
+--
+-- Name: TABLE journal_entry_versions; Type: COMMENT; Schema: public; Owner: -
+--
+
+COMMENT ON TABLE public.journal_entry_versions IS '仕訳履歴 段階1 (20261203150000)';
 
 
 --
@@ -2933,6 +3124,14 @@ ALTER TABLE ONLY public.journal_entries
 
 ALTER TABLE ONLY public.journal_entry_logs
     ADD CONSTRAINT journal_entry_logs_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: journal_entry_versions journal_entry_versions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.journal_entry_versions
+    ADD CONSTRAINT journal_entry_versions_pkey PRIMARY KEY (entry_id, version_no);
 
 
 --
@@ -3282,6 +3481,20 @@ CREATE TRIGGER trg_journal_entries_closed_guard BEFORE INSERT OR DELETE OR UPDAT
 --
 
 CREATE TRIGGER trg_journal_entries_company_immutable BEFORE UPDATE OF company_id ON public.journal_entries FOR EACH ROW EXECUTE FUNCTION public.forbid_company_id_change();
+
+
+--
+-- Name: journal_entries trg_journal_entries_created_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_journal_entries_created_at BEFORE INSERT OR UPDATE ON public.journal_entries FOR EACH ROW EXECUTE FUNCTION public.fix_journal_entry_created_at();
+
+
+--
+-- Name: journal_entries trg_journal_entries_touch_updated_at; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_journal_entries_touch_updated_at BEFORE UPDATE ON public.journal_entries FOR EACH ROW EXECUTE FUNCTION public.touch_journal_entry_updated_at();
 
 
 --
@@ -3809,6 +4022,12 @@ ALTER TABLE public.journal_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.journal_entry_logs ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: journal_entry_versions; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.journal_entry_versions ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: journal_lines; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -3846,6 +4065,30 @@ GRANT USAGE ON SCHEMA public TO postgres;
 GRANT USAGE ON SCHEMA public TO anon;
 GRANT USAGE ON SCHEMA public TO authenticated;
 GRANT USAGE ON SCHEMA public TO service_role;
+
+
+--
+-- Name: FUNCTION bulk_delete_journal_entries(p_company_id uuid, p_entry_ids uuid[]); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.bulk_delete_journal_entries(p_company_id uuid, p_entry_ids uuid[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.bulk_delete_journal_entries(p_company_id uuid, p_entry_ids uuid[]) FROM anon;
+REVOKE ALL ON FUNCTION public.bulk_delete_journal_entries(p_company_id uuid, p_entry_ids uuid[]) FROM authenticated;
+REVOKE ALL ON FUNCTION public.bulk_delete_journal_entries(p_company_id uuid, p_entry_ids uuid[]) FROM service_role;
+GRANT ALL ON FUNCTION public.bulk_delete_journal_entries(p_company_id uuid, p_entry_ids uuid[]) TO anon;
+GRANT ALL ON FUNCTION public.bulk_delete_journal_entries(p_company_id uuid, p_entry_ids uuid[]) TO authenticated;
+
+
+--
+-- Name: FUNCTION bulk_update_journal_entries(p_company_id uuid, p_entry_ids uuid[], p_date date, p_description text); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.bulk_update_journal_entries(p_company_id uuid, p_entry_ids uuid[], p_date date, p_description text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.bulk_update_journal_entries(p_company_id uuid, p_entry_ids uuid[], p_date date, p_description text) FROM anon;
+REVOKE ALL ON FUNCTION public.bulk_update_journal_entries(p_company_id uuid, p_entry_ids uuid[], p_date date, p_description text) FROM authenticated;
+REVOKE ALL ON FUNCTION public.bulk_update_journal_entries(p_company_id uuid, p_entry_ids uuid[], p_date date, p_description text) FROM service_role;
+GRANT ALL ON FUNCTION public.bulk_update_journal_entries(p_company_id uuid, p_entry_ids uuid[], p_date date, p_description text) TO anon;
+GRANT ALL ON FUNCTION public.bulk_update_journal_entries(p_company_id uuid, p_entry_ids uuid[], p_date date, p_description text) TO authenticated;
 
 
 --
@@ -3977,6 +4220,16 @@ REVOKE ALL ON FUNCTION public.fill_opening_balance_company() FROM PUBLIC;
 --
 
 REVOKE ALL ON FUNCTION public.fill_template_line_company() FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION fix_journal_entry_created_at(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.fix_journal_entry_created_at() FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.fix_journal_entry_created_at() FROM anon;
+REVOKE ALL ON FUNCTION public.fix_journal_entry_created_at() FROM authenticated;
+REVOKE ALL ON FUNCTION public.fix_journal_entry_created_at() FROM service_role;
 
 
 --
@@ -4154,6 +4407,16 @@ GRANT ALL ON FUNCTION public.insert_journal_lines(p_entry_id uuid, p_lines jsonb
 
 
 --
+-- Name: FUNCTION lock_journal_entries_for_batch(p_company_id uuid, p_entry_ids uuid[]); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.lock_journal_entries_for_batch(p_company_id uuid, p_entry_ids uuid[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.lock_journal_entries_for_batch(p_company_id uuid, p_entry_ids uuid[]) FROM anon;
+REVOKE ALL ON FUNCTION public.lock_journal_entries_for_batch(p_company_id uuid, p_entry_ids uuid[]) FROM authenticated;
+REVOKE ALL ON FUNCTION public.lock_journal_entries_for_batch(p_company_id uuid, p_entry_ids uuid[]) FROM service_role;
+
+
+--
 -- Name: FUNCTION lock_period_for_numbering(p_period_id uuid); Type: ACL; Schema: public; Owner: -
 --
 
@@ -4242,6 +4505,16 @@ REVOKE ALL ON FUNCTION public.propagate_parent_account_attrs() FROM PUBLIC;
 
 
 --
+-- Name: FUNCTION record_journal_entry_version(p_entry_id uuid, p_op text); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.record_journal_entry_version(p_entry_id uuid, p_op text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.record_journal_entry_version(p_entry_id uuid, p_op text) FROM anon;
+REVOKE ALL ON FUNCTION public.record_journal_entry_version(p_entry_id uuid, p_op text) FROM authenticated;
+REVOKE ALL ON FUNCTION public.record_journal_entry_version(p_entry_id uuid, p_op text) FROM service_role;
+
+
+--
 -- Name: FUNCTION reopen_fiscal_period(p_period_id uuid, p_memo text); Type: ACL; Schema: public; Owner: -
 --
 
@@ -4269,12 +4542,21 @@ GRANT ALL ON FUNCTION public.save_period_opening_balances(p_period_id uuid, p_li
 
 
 --
--- Name: FUNCTION update_journal_entry(p_entry_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text); Type: ACL; Schema: public; Owner: -
+-- Name: FUNCTION touch_journal_entry_updated_at(); Type: ACL; Schema: public; Owner: -
 --
 
-REVOKE ALL ON FUNCTION public.update_journal_entry(p_entry_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.update_journal_entry(p_entry_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text) TO anon;
-GRANT ALL ON FUNCTION public.update_journal_entry(p_entry_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text) TO authenticated;
+REVOKE ALL ON FUNCTION public.touch_journal_entry_updated_at() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.touch_journal_entry_updated_at() TO anon;
+GRANT ALL ON FUNCTION public.touch_journal_entry_updated_at() TO authenticated;
+
+
+--
+-- Name: FUNCTION update_journal_entry(p_entry_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text, p_expected_updated_at timestamp with time zone); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.update_journal_entry(p_entry_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text, p_expected_updated_at timestamp with time zone) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.update_journal_entry(p_entry_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text, p_expected_updated_at timestamp with time zone) TO anon;
+GRANT ALL ON FUNCTION public.update_journal_entry(p_entry_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text, p_expected_updated_at timestamp with time zone) TO authenticated;
 
 
 --
@@ -4372,6 +4654,16 @@ GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.journal_entries TO se
 GRANT SELECT,INSERT,MAINTAIN ON TABLE public.journal_entry_logs TO anon;
 GRANT SELECT,INSERT,MAINTAIN ON TABLE public.journal_entry_logs TO authenticated;
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.journal_entry_logs TO service_role;
+
+
+--
+-- Name: TABLE journal_entry_versions; Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON TABLE public.journal_entry_versions FROM PUBLIC;
+REVOKE ALL ON TABLE public.journal_entry_versions FROM anon;
+REVOKE ALL ON TABLE public.journal_entry_versions FROM authenticated;
+REVOKE ALL ON TABLE public.journal_entry_versions FROM service_role;
 
 
 --

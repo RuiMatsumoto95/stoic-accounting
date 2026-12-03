@@ -19,15 +19,19 @@
 - **元帳の編集UIの確認（ローカル）**。Edgeのヘッドレスブラウザーと模擬APIで確認した。 [元帳の画面確認](../60-testing/manual-verification.md#元帳の仕訳編集)
 - **SQLと競合の確認（ローカルの検証DB）**。既存のSQLテスト4本、PostgREST経由で版引数なしの保存、別接続の競合で `ENTRY_MODIFIED` が返ることを確認した。 [SQLテストの範囲](../60-testing/sql-tests.md#記録にある検証範囲)
 
+2026-12-03に版照合と仕訳履歴の段階1を適用SQLから `schema.sql` へ反映し、利用者が試用DBに接続したローカルのアプリで元帳の競合通知を確認した。 [適用履歴](../20-database/migrations.md#変更sqlの順序と本番適用履歴)・[画面確認](../60-testing/manual-verification.md#仕訳履歴の段階1)
+
 ### 未了
 
-1. `supabase/schema.sql` への収録。適用時の環境で `pg_dump` を利用できなかったため未実施。手順は次の節。
-2. 試用DBに接続した元帳の画面確認。単純・複合仕訳の保存、補助元帳の固定、別タブでの競合、確定済みの期での編集不可を確認する。
+1. 試用DBから再取得した定義ダンプと、反映済みの `supabase/schema.sql` の突合。
+2. 試用DBに接続した元帳の単純・複合仕訳の保存、補助元帳の固定、確定済みの期での編集不可についての個別確認。
 3. 実際の日本語IMEで、変換中のEnter／Esc／Tabが保存・取消・移動を起こさないことを確認する。
 4. 印刷プレビューとPDFを目視し、編集用の要素が出ないことを確認する。
 5. 試用DBでのPostgREST経由の個別確認と、独立した接続での同時実行確認。 [適用後の確認手順](../../supabase/manual-migrations/20261130223000_journal_edit_version_apply.md#3-適用後の確認)
 
 ## 2. schema.sql の更新手順（`pg_dump` が使える環境で）
+
+以下は版照合だけを適用した時点の手順。現行の試用DBから再取得する場合の比較対象は、段階1まで反映済みの `schema.sql`。 [定義ダンプの更新手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する)
 
 1. 変更SQL適用後の試用DBから、`pg_dump --schema=public --schema-only --no-owner` で `public` の定義を取得する。 [定義ダンプの取得手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する)
 

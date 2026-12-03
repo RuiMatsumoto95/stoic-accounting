@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-11-30 @ 8c527f3
-code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts]
-related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017]
+verified: 2026-12-03 @ 76c9a92 # 版照合と段階1を作業ツリーの定義と照合
+code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts]
+related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017, ADR-0018]
 ---
 
 # DB関数とRPC
 
-[スキーマ](../../supabase/schema.sql) に収録済みの `public` には57関数がある。通常関数26本、行トリガー関数30本、イベントトリガー用関数1本。通常関数は呼び出したロールの権限で動く（`SECURITY INVOKER`）。関数一覧は収録済みの定義に合わせている。試用DBに適用済みの差分は [仕訳の版照合](#仕訳の版照合) を参照。
+[スキーマ](../../supabase/schema.sql) の `public` には63関数がある。通常関数30本、行トリガー関数32本、イベントトリガー用関数1本。仕訳の書き込みRPC 5本は所有者の権限で動く（`SECURITY DEFINER`）。ほかの通常関数は `SECURITY INVOKER`。 [RLSと権限](security-rls.md#仕訳履歴の段階1と段階2)
 
 ## 仕訳保存と伝票番号
 
@@ -18,14 +18,14 @@ related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-
 
 ### 仕訳の版照合
 
-- 変更SQLは2026-11-30に試用DBへ適用済み。試用DBの `update_journal_entry` は末尾に `p_expected_updated_at timestamptz DEFAULT NULL` を受け取る7引数の定義1本。`EXECUTE` の付与先は `anon`／`authenticated`。この定義の `schema.sql` への収録は未実施。 [適用履歴](migrations.md#変更sqlの順序と本番適用履歴)
+- `update_journal_entry` は末尾に `p_expected_updated_at timestamptz DEFAULT NULL` を受け取る7引数の定義1本。`EXECUTE` の付与先は `anon`／`authenticated`。版照合は2026-11-30に試用DBへ適用し、`schema.sql` に段階1の履歴記録を含む定義を収録した。 [適用履歴](migrations.md#変更sqlの順序と本番適用履歴)
 - 元帳は取得した版を文字列のまま渡す。版を省略するかNULLを渡した場合は従来どおり保存する。
 - 採番用ロックと仕訳行の `FOR UPDATE` の後で、指定された版と `journal_entries.updated_at` を `IS DISTINCT FROM` で照合する。不一致は `P0001 / ENTRY_MODIFIED` を返し、ヘッダー・明細を変更しない。
 - 仕訳の明細は保存時に挿入し直す。元帳の編集処理はクリック時の明細IDを再取得時に照合し、保存後の行は仕訳IDと最終の明細配列における1始まりの位置で特定する。版がNULLの仕訳と明細固有の摘要を持つ仕訳は、元帳の編集用処理で拒否する。 [適用後の確認手順](../../supabase/manual-migrations/20261130223000_journal_edit_version_apply.md#3-適用後の確認)
 
 ### CSV本登録
 
-`import_staging_entries` は指定IDの重複・NULL・欠落・処理済みを拒否し、取り込み行と登録先の期の会社が一致することを確認する。日付は `YYYY-MM-DD` の実在日。全件成功時に `is_processed` を更新し、途中で失敗すると全件を取り消す。段階1のDB変更は2026-11-29にSupabaseの試用環境へ適用済み。
+`import_staging_entries` は指定IDの重複・NULL・欠落・処理済みを拒否し、取り込み行と登録先の期の会社が一致することを確認する。日付は `YYYY-MM-DD` の実在日。全件成功時に `is_processed` を更新し、途中で失敗すると全件を取り消す。複合仕訳対応は2026-11-29、仕訳履歴の段階1は2026-12-03に試用DBへ適用した。
 
 CSVの負数は、読み込み側で反対側の正の金額に振り替えてから中間表に追加する。本登録RPCは負数を含む中間行を従来どおり拒否する。 [CSVの負数変換](../30-features/csv-import.md#単純仕訳の負数)
 
@@ -33,6 +33,13 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 - グループ全行の指定、実際の明細数と全行の予定明細数、連続した明細順、同じ日付、各行が片側だけに科目と正の金額を持つことを検査する。予定数との比較は、貸借が一致したままの明細欠損も検出する。貸借一致と明細の保存は既存関数で処理する。ロックは対象中間行をID順、続いて会計期の採番ロック。
 - 補助科目の反映は、独自形式を含む全形式と適用前から残る未処理行に及ぶ。指定の親科目と会社が一致する補助科目を、仕訳明細の科目として保存する。
 - 戻り値は登録した仕訳件数。グループなしの行だけなら、これまでと同じ件数を返す。仕訳ごとの検証エラーはDETAILに「n件目の仕訳（摘要）」と必要に応じて行番号を付ける。 [変更SQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.sql)
+
+### 仕訳履歴の段階1
+
+- `create_journal_entry`、7引数版の `update_journal_entry`、`import_staging_entries` は、明細の保存後に `record_journal_entry_version` を呼ぶ。引数と戻り値を維持する。履歴の `version_no` は `updated_at` による版照合とは独立している。
+- `bulk_update_journal_entries(p_company_id, p_entry_ids, p_date DEFAULT NULL, p_description DEFAULT NULL)` は指定した日付・摘要を変更する。NULLは維持、摘要の空文字は空文字への変更。両方NULLは `P0001 / INVALID_JOURNAL_BULK_UPDATE`。
+- `bulk_delete_journal_entries(p_company_id, p_entry_ids)` は単票・一括削除に共通。削除前の全明細を残し、削除の失敗時は同時に取り消す。
+- 両一括RPCは同じ会社の現存する対象だけをID順にロックし、期首残高仕訳を拒否する。会計期・確定状態は従来の複合外部キーとトリガーで検査する。戻り値は `void`。RPCと履歴表の権限は [段階1の権限](security-rls.md#仕訳履歴の段階1と段階2) を参照。 [適用手順](../../supabase/manual-migrations/20261203150000_journal_entry_versions_apply.md)
 
 ## 会社作成
 
@@ -71,7 +78,7 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 
 | 処理 | `P0001` の業務コード |
 | --- | --- |
-| 仕訳・期間の日付 | `INVALID_JOURNAL_LINES`、`DEBIT_CREDIT_MISMATCH`、`OUT_OF_PERIOD`、`PERIOD_HAS_OUTSIDE_ENTRIES`、`ENTRY_NOT_FOUND`、`PERIOD_NOT_FOUND`、`OPENING_BALANCE_EDIT_FORBIDDEN`、`ENTRY_PERIOD_CHANGED`、`ENTRY_MODIFIED` |
+| 仕訳・期間の日付 | `INVALID_JOURNAL_LINES`、`DEBIT_CREDIT_MISMATCH`、`OUT_OF_PERIOD`、`PERIOD_HAS_OUTSIDE_ENTRIES`、`ENTRY_NOT_FOUND`、`PERIOD_NOT_FOUND`、`OPENING_BALANCE_EDIT_FORBIDDEN`、`ENTRY_PERIOD_CHANGED`、`ENTRY_MODIFIED`、`INVALID_JOURNAL_BULK_UPDATE`、`JOURNAL_CREATED_AT_IMMUTABLE` |
 | 採番・CSV | `DUPLICATE_REFERENCE_NUMBER`、`INVALID_REFERENCE_NUMBER`、`INVALID_STAGING_ROWS`、`INVALID_DATE`、`COMPANY_MISMATCH` |
 | 会社・科目 | `INVALID_COMPANY`、`COMPANY_KIND_IMMUTABLE`、`COMPANY_ID_IMMUTABLE`、`INVALID_ACCOUNT_HIERARCHY`、`INVALID_CARRY_FORWARD_ACCOUNT` |
 | 期首残高 | `OPENING_BALANCE_INVALID_LINES`、`OPENING_BALANCE_INVALID_ACCOUNT`、`OPENING_BALANCE_UNBALANCED`、`OPENING_BASE_UNDETERMINED`、`CARRY_FORWARD_NOT_SET`、`REFERENCE_NOT_FOUND_OR_OTHER_COMPANY` |
@@ -86,7 +93,7 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 | `23503` | 手動期首設定の期参照 → `OPENING_BALANCE_MANUAL_SET_EXISTS`、同明細の科目参照 → `OPENING_BALANCE_ACCOUNT_IN_USE`。仕訳の期、仕訳明細の仕訳、テンプレート明細の親への参照 → `REFERENCE_NOT_FOUND_OR_OTHER_COMPANY`。それ以外 → `ACCOUNT_NOT_FOUND`。 |
 | `42501` | `PERMISSION_DENIED`。 |
 
-## 通常関数一覧（26本）
+## 通常関数一覧（30本）
 
 引数名はRPCで使う名前。`uuid`・`date` などの型はDB定義に従う。実行権限は [RLS と権限](security-rls.md#関数の実行権限) を参照。
 
@@ -94,9 +101,13 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 
 | 関数と引数 | 戻り値 | 役割 |
 | --- | --- | --- |
-| `create_journal_entry(p_period_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text DEFAULT NULL)` | `jsonb` | 新規のヘッダーと明細を保存する。 |
-| `update_journal_entry(p_entry_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text DEFAULT NULL)` | `void` | ヘッダーを更新し、明細を全置換する。試用DBの7引数の定義は [仕訳の版照合](#仕訳の版照合) を参照。 |
-| `import_staging_entries(p_period_id uuid, p_staging_ids uuid[])` | `integer` | 指定した中間行を仕訳へ一括登録する。 |
+| `create_journal_entry(p_period_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text DEFAULT NULL)` | `jsonb` | 新規のヘッダーと明細を保存し `CREATE` の版を残す。 |
+| `update_journal_entry(p_entry_id uuid, p_date date, p_description text, p_reference_number integer, p_lines jsonb, p_supplement text DEFAULT NULL, p_expected_updated_at timestamptz DEFAULT NULL)` | `void` | 版を照合し、ヘッダー更新と明細の全置換後に `UPDATE` の版を残す。 |
+| `import_staging_entries(p_period_id uuid, p_staging_ids uuid[])` | `integer` | 指定した中間行を一括登録し、各仕訳に `CSV_IMPORT` の版を残す。 |
+| `bulk_update_journal_entries(p_company_id uuid, p_entry_ids uuid[], p_date date DEFAULT NULL, p_description text DEFAULT NULL)` | `void` | 一括変更した各仕訳に `BULK_UPDATE` の版を残す。 |
+| `bulk_delete_journal_entries(p_company_id uuid, p_entry_ids uuid[])` | `void` | 単票・一括削除の直前に `DELETE` の版を残す。 |
+| `lock_journal_entries_for_batch(p_company_id uuid, p_entry_ids uuid[])` | `uuid[]` | 一括RPCの内部関数。会社内の対象をID順に行ロックし、期首残高仕訳を拒否する。 |
+| `record_journal_entry_version(p_entry_id uuid, p_op text)` | `void` | 内部関数。仕訳行ロック下で次の版番号を付けて全明細を記録する。 |
 | `validate_journal_lines(p_lines jsonb)` | `void` | 仕訳明細の形式・借貸を検証する（`STABLE`）。 |
 | `insert_journal_lines(p_entry_id uuid, p_lines jsonb)` | `void` | 明細を再検証し、配列順の行番号を付けて挿入する。 |
 | `lock_period_for_numbering(p_period_id uuid)` | `void` | 期別の採番用アドバイザリロックを取得し、期の存在を確認する。 |
@@ -136,7 +147,7 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 | `guard_period_range(p_company_id uuid, p_period_id uuid, p_start date)` | `void` | 確定済みの期の終了日以前に始まる別の期の作成・変更を拒否する。 |
 | `period_assert_open(p_period_id uuid)` | `void` | 期の行を `FOR SHARE` で読み、確定済みなら拒否する。 |
 
-## 行トリガー関数一覧（30本）
+## 行トリガー関数一覧（32本）
 
 すべて引数なし、戻り値は `trigger`。同じ関数を複数の表で使う場合がある。個別の発火条件は [行トリガー一覧](triggers-constraints.md#行トリガー一覧) を参照。
 
@@ -154,6 +165,7 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 | `fill_journal_line_company` | `journal_lines` |
 | `fill_opening_balance_company` | `period_opening_balance_lines`、`period_opening_balance_logs`、`period_opening_balance_sets` |
 | `fill_template_line_company` | `journal_template_lines` |
+| `fix_journal_entry_created_at` | `journal_entries` |
 | `forbid_company_id_change` | `accounts`、`fiscal_periods`、`import_staging`、`journal_entries`、`journal_lines`、`journal_template_lines`、`journal_templates`、`mapping_rules`、`period_opening_balance_lines`、`period_opening_balance_logs`、`period_opening_balance_sets` |
 | `forbid_company_kind_change` | `companies` |
 | `forbid_opening_balance_period_change` | `period_opening_balance_lines`、`period_opening_balance_sets` |
@@ -172,6 +184,7 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 | `inherit_parent_account_attrs` | `accounts` |
 | `log_journal_entry_changes` | `journal_entries` |
 | `propagate_parent_account_attrs` | `accounts` |
+| `touch_journal_entry_updated_at` | `journal_entries` |
 
 ## イベントトリガー用関数（1本）
 

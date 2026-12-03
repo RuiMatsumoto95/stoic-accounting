@@ -1,9 +1,9 @@
 ---
 status: 採用
 decided: 2026-11-01
-verified: 2026-11-24 @ cc4d9d2
+verified: 2026-12-03 @ 76c9a92 # 段階1反映後の旧ログ定義を未コミットの作業ツリーで照合
 code: [supabase/schema.sql, supabase/manual-migrations/20261101000000_suppress_chained_update_logs.sql, supabase/manual-migrations/20261101180000_atomic_journal_save.test.sql, lib/journal-save.ts]
-related: [README.md, ADR-0002, ../20-database/triggers-constraints.md, ../20-database/security-rls.md]
+related: [README.md, ADR-0002, ADR-0018, ../20-database/triggers-constraints.md, ../20-database/security-rls.md]
 ---
 
 # ADR-0012 仕訳の訂正削除履歴に変更前の明細を残す
@@ -16,6 +16,8 @@ related: [README.md, ADR-0002, ../20-database/triggers-constraints.md, ../20-dat
 ## 決定
 
 `journal_entries` の更新・削除の直前に、変更前のヘッダーと明細を `journal_entry_logs.before_data` にJSONで記録する。明細トリガーから連鎖したヘッダーのUPDATEは履歴から除く。編集RPCはヘッダーを先に更新してから明細を置き換える。
+
+仕訳の版履歴の正本は段階1で追加した `journal_entry_versions`。`journal_entry_logs` は従来形式の変更前ログとして使い続ける。`schema.sql` に両方の定義を収録し、段階1の反映前後で旧ログ表・旧トリガー・記録関数の定義が一致することを照合した。完全な版履歴の起点は段階2のコミット時点。 [ADR-0018](ADR-0018-journal-entry-versions.md)
 
 ## 検討して採らなかった案
 

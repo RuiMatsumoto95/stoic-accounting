@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-30 @ 8c527f3
+verified: 2026-12-03 @ 76c9a92 # 仕訳履歴の段階1の画面確認を利用者報告と照合
 code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/ledger.md, ../30-features/subsidiary-ledger.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
@@ -42,7 +42,7 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 
 ## 元帳の仕訳編集
 
-2026-11-30に、WindowsのEdge 158.0.4370.45（ヘッドレス）で、本番ビルドをローカルで起動して確認した。架空データ、保存、版照合の応答にはループバック上の模擬APIを使った。元帳の編集UIを試用DBに接続した画面確認は未実施。試用DBでの画面確認は日記帳の編集・保存と一括変更まで。 [総勘定元帳](../30-features/ledger.md#仕訳の編集) [補助元帳](../30-features/subsidiary-ledger.md#仕訳の編集) [引継ぎメモ](../90-notes/ledger-edit-handoff.md#1-現在地)
+2026-11-30に、WindowsのEdge 158.0.4370.45（ヘッドレス）で、本番ビルドをローカルで起動して確認した。架空データ、保存、版照合の応答にはループバック上の模擬APIを使った。同日の試用DBでの確認は日記帳の編集・保存と一括変更。2026-12-03の試用DBでの元帳の競合通知は、下の段階1の記録を参照。 [総勘定元帳](../30-features/ledger.md#仕訳の編集) [補助元帳](../30-features/subsidiary-ledger.md#仕訳の編集) [引継ぎメモ](../90-notes/ledger-edit-handoff.md#1-現在地)
 
 | 項目 | 結果 |
 | --- | --- |
@@ -56,6 +56,18 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 | 8. 印刷とPDF | 一部実施。印刷メディアで保存済み行を表示し、編集行と科目候補が隠れることを確認した。両PDFルートでPDFを生成した。印刷プレビューと生成したPDFの目視確認は未実施。 |
 
 変更のない編集では書き込みが発生しなかった。模擬APIで通常の保存エラーを返したときは、行の近くに理由を表示し、編集と入力が保持された。
+
+## 仕訳履歴の段階1
+
+2026-12-03に、利用者がローカルで起動したアプリをSupabase試用DBに接続し、次の5操作を同じ環境で確認した。
+
+| 画面 | 確認した操作 |
+| --- | --- |
+| 仕訳日記帳 | 一括変更、単票削除、一括削除 |
+| 元帳 | 仕訳編集の競合通知 |
+| CSVインポート | 本登録 |
+
+SQLテストと実効権限の結果は適用記録を参照。 [適用・検証記録](../../supabase/manual-migrations/20261203150000_journal_entry_versions_apply.md)
 
 ## 弥生CSVの複合仕訳
 

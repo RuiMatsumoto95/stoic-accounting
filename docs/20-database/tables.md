@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-11-29 @ d2017b5
-code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
-related: [README.md, triggers-constraints.md, security-rls.md, ADR-0016]
+verified: 2026-12-03 @ 76c9a92 # 段階1を作業ツリーの定義と照合
+code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
+related: [README.md, triggers-constraints.md, security-rls.md, ADR-0016, ADR-0018]
 ---
 
 # テーブルとビュー
 
-`public` には17表と `ledger_view` がある。列・キーの定義は [スキーマ](../../supabase/schema.sql) に基づく。CHECK の許容値やトリガーの検査は [トリガーと制約](triggers-constraints.md) を参照。
+`public` には18表と `ledger_view` がある。列・キーの定義は [スキーマ](../../supabase/schema.sql) に基づく。CHECK の許容値やトリガーの検査は [トリガーと制約](triggers-constraints.md) を参照。
 
 列の「可」は `NULL` を許すことを表す。既定値の「—」は明示の既定値がない列。外部キーの削除時動作は、個別に記載したもの以外は `NO ACTION`。
 
@@ -151,6 +151,8 @@ related: [README.md, triggers-constraints.md, security-rls.md, ADR-0016]
 | `supplement` | `text` | 可 | — |
 | `company_id` | `uuid` | 不可 | — |
 
+`created_at` の列既定値は `now()`。実際の挿入値は `BEFORE INSERT` トリガーが `clock_timestamp()` に設定し、`BEFORE UPDATE` で値の変更を拒否する。既存のNULLは維持する。`updated_at` は仕訳の版照合に使い、更新時に別のトリガーが進める。 [仕訳のトリガー](triggers-constraints.md#仕訳の整合性と訂正削除履歴)
+
 - 主キー `(id)`
 - 一意制約 `(id, company_id)`
 - 外部キー `(period_id, company_id)` → `fiscal_periods(id, company_id)`
@@ -197,6 +199,20 @@ related: [README.md, triggers-constraints.md, security-rls.md, ADR-0016]
 - 主キー `(id)`
 - インデックス `idx_journal_entry_logs_changed_at` `(changed_at)`
 - インデックス `idx_journal_entry_logs_entry_id` `(entry_id)`
+
+### `journal_entry_versions`（段階1）
+
+| カラム | 型 | 内容 |
+| --- | --- | --- |
+| `entry_id` | `uuid` | 仕訳ID。`version_no` と複合主キー |
+| `version_no` | `bigint` | 仕訳ごとの1始まりの番号 |
+| `company_id` | `uuid` | 記録時点の会社ID |
+| `period_id` | `uuid` | 記録時点の会計期ID |
+| `op` | `text` | `CREATE`、`CSV_IMPORT`、`UPDATE`、`BULK_UPDATE`、`DELETE`、`BASELINE`。段階1では `BASELINE` を作成しない |
+| `recorded_at` | `timestamptz` | 版の記録時刻。既定値 `clock_timestamp()` |
+| `snapshot` | `jsonb` | `entry` にヘッダー、`lines` に `line_number, id` 順の全明細。削除は直前の状態 |
+
+全列 `NOT NULL`。`version_no` は正の整数で、`(entry_id, version_no)` が主キー。現行仕訳・会社・会計期への外部キーを持たないため、元データの削除後も参照できる。補足や税区分、入力日時を含む行全体を保存する。RLSは有効でポリシーはなく、`PUBLIC`・`anon`・`authenticated`・`service_role` への表権限はない。 [ADR-0018](../40-decisions/ADR-0018-journal-entry-versions.md)・[変更SQL](../../supabase/manual-migrations/20261203150000_journal_entry_versions.sql)・[RLSと権限](security-rls.md#仕訳履歴の段階1と段階2)
 
 ## 期首残高
 
