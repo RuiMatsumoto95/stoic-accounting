@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-03 @ 76c9a92 # 段階1の試用DBでの検証記録を照合
+verified: 2026-12-03 @ 31b9b91 # 段階2の適用済みの定義を照合
 code: [supabase/schema.sql, supabase/manual-migrations, .github/workflows/test.yml]
 related: [README.md, manual-verification.md, ../20-database/migrations.md, ../20-database/triggers-constraints.md, ../50-operations/db-change-procedure.md]
 ---
@@ -29,6 +29,7 @@ related: [README.md, manual-verification.md, ../20-database/migrations.md, ../20
 
 ## 記録にある検証範囲
 
+- 2026-12-03に利用者がSupabase試用DB（PostgreSQL 17.6）のSQL Editorで仕訳履歴の段階2を適用し、実効権限（対象表16行・関数3行）が期待どおりであることと、段階2専用テスト、仕訳保存88項目（88/88）、伝票番号45項目、年度確定169項目がいずれも `TEST RESULT: ALL PASSED` であることを確認した。独立した検証DBがないため、テストは試用DBで実行し、各テストは最後の意図的な例外でデータを取り消した。4,104件の仕訳すべてに `BASELINE` が1件ずつ追加され、余分な `BASELINE` は0件だった。実際の変更SQLをまたぐ `BASELINE` の検証（段階1の検証DBが必要）、残りの既存SQLテスト、2接続での競合と実コミット時の遅延検査は未実施。 [段階2の適用・テスト手順](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md)
 - 2026-12-03に利用者がSupabase試用DBのSQL Editorで、仕訳履歴の段階1と既存の版照合の2本を実行し、いずれも `TEST RESULT: ALL PASSED` を確認しました。適用前の `created_at` のNULLは0件で、適用後の新履歴表・記録関数・一括RPCの実効権限は想定どおりでした。独立した検証DBでの再実行、残りの既存SQLテスト、2接続によるロック競合・コミット時の遅延制約は未実施です。 [適用・検証記録](../../supabase/manual-migrations/20261203150000_journal_entry_versions_apply.md)
 
 - 2026-11-30に隔離したローカルのPostgreSQL 17.12で、仕訳の版照合テストと既存の仕訳保存88項目、貸借一致18項目、伝票番号45項目、年度確定165項目が成功しました。2接続で一括変更との競合を確認し、先行した変更が保持されました。ロールバックで旧RPCのシグネチャに戻ることも確認しました。PostgREST 16.6では、版を省略した現行アプリと同じ引数と、版が一致する引数でHTTP 204になり、古い版では `P0001 / ENTRY_MODIFIED` が返りました。 [版照合の検証手順](../../supabase/manual-migrations/20261130223000_journal_edit_version_apply.md#3-適用後の確認)

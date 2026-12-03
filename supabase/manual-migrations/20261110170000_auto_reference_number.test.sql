@@ -93,7 +93,7 @@ begin
     v_fails := array_append(v_fails, 'A4: 旧シグネチャ（p_reference_number text）の関数が残っていないこと');
   end if;
 
-  -- 権限: anon / authenticated は実行可・PUBLIC には付いていない
+  -- 公開RPCは実行可。採番の内部関数は段階2から実行不可。
   foreach v_fn in array array[
     'public.lock_period_for_numbering(uuid)',
     'public.next_reference_number(uuid)',
@@ -106,9 +106,17 @@ begin
   ] loop
     v_total := v_total + 1;
     v_oid := v_fn::regprocedure;
-    if not has_function_privilege('anon', v_oid, 'EXECUTE') or not has_function_privilege('authenticated', v_oid, 'EXECUTE') then
-      v_fails := array_append(v_fails, 'A5: anon / authenticated に EXECUTE があること: ' || v_fn);
-    end if;
+    declare
+      v_expected boolean := not (v_fn in ('public.lock_period_for_numbering(uuid)',
+        'public.next_reference_number(uuid)', 'public.check_reference_number(uuid, integer, uuid)')
+        and exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'journal_entries'
+          and policyname = 'allow_select_journal_entries'));
+    begin
+      if has_function_privilege('anon', v_oid, 'EXECUTE') is distinct from v_expected
+         or has_function_privilege('authenticated', v_oid, 'EXECUTE') is distinct from v_expected then
+        v_fails := array_append(v_fails, 'A5: anon / authenticated の EXECUTE が期待値と異なる: ' || v_fn);
+      end if;
+    end;
     if exists (select 1 from pg_proc p, aclexplode(p.proacl) a where p.oid = v_oid and a.grantee = 0) then
       v_fails := array_append(v_fails, 'A5: PUBLIC に EXECUTE が付いていないこと: ' || v_fn);
     end if;

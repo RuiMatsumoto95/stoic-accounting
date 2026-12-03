@@ -488,10 +488,13 @@ begin
   --   (b) 実際に anon へ切り替えて RPC を呼ぶ。スキップするのは「ロールを切り替えられない」場合だけ。
   --       切り替えた後のエラー（EXECUTE 権限不足・テーブル権限不足・RLS など）は、すべて FAIL にする
   -- ============================================================
-  -- (a) anon / authenticated は実行できる、PUBLIC は実行できない
+  -- (a) 公開RPCは実行可。明細用の補助関数は段階2から実行不可。
   declare
     f text;
     r text;
+    v_stage2 boolean := exists (select 1 from pg_policies
+      where schemaname = 'public' and tablename = 'journal_entries' and policyname = 'allow_select_journal_entries');
+    v_expected boolean;
   begin
     foreach f in array array[
       'validate_journal_lines(jsonb)',
@@ -502,10 +505,11 @@ begin
         else 'update_journal_entry(uuid,date,text,integer,jsonb,text,timestamptz)' end,
       'import_staging_entries(uuid,uuid[])'
     ] loop
+      v_expected := not (v_stage2 and f in ('validate_journal_lines(jsonb)', 'insert_journal_lines(uuid,jsonb)'));
       foreach r in array array['anon', 'authenticated'] loop
         v_total := v_total + 1;
-        if not has_function_privilege(r, 'public.' || f, 'execute') then
-          v_fails := v_fails || format('PERM-a %s に %s の EXECUTE 権限がない', r, f);
+        if has_function_privilege(r, 'public.' || f, 'execute') is distinct from v_expected then
+          v_fails := v_fails || format('PERM-a %s の %s の EXECUTE が期待値と異なる（期待: %s）', r, f, v_expected);
         end if;
       end loop;
       v_total := v_total + 1;

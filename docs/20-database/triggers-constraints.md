@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-03 @ 76c9a92 # 版照合と段階1を作業ツリーの定義と照合
-code: [supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close_concurrency.md, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql]
+verified: 2026-12-03 @ 31b9b91 # 段階2の適用済みの定義を照合
+code: [supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close_concurrency.md, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql]
 related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 ---
 
@@ -49,6 +49,12 @@ related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 | 確定済み期に関わる科目・繰越先の変更 | 更新対象行 → 会社単位の共有アドバイザリロック。 |
 
 採番には期の行ロックを使わず、`stoic.journal_reference_number` と期IDをキーにしたトランザクション単位のアドバイザリロックを使う。採番で先に期の行を `FOR UPDATE` すると、仕訳行から期を `FOR SHARE` する直接更新と逆順になる。年度確定・解除は1トランザクションにつき1期とする。複数期をまとめて処理すると、別トランザクションによる期の日付変更との間で `40P01` が発生し得る。再現条件は [同時実行テスト C10](../../supabase/manual-migrations/20261115120000_period_close_concurrency.md) を参照。
+
+### 段階2適用時のテーブルロック
+
+通常保存の行ロックとは別に、移行では `journal_entries` → `journal_lines` → `journal_entry_logs` をテーブル単位で `ACCESS EXCLUSIVE` ロックする。`lock_timeout` は3秒。ロック保持中は通常の `SELECT` も待機する。権限の取消と `BASELINE` の追加を同じトランザクションで確定する。`BASELINE` の採番は記録関数内で親仕訳行を `FOR UPDATE` して行う。 [適用手順](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md)
+
+試用DBの PostgreSQL 17.6 では遅延トリガーの実行時にロールが戻っている場合がある。段階2のポリシーはアプリロールの仕訳・明細への `SELECT` を残し、貸借の遅延検査で必要なデータを読めるようにする。実コミットでの確認は検証DB用の手順に記載する。 [2接続の検証](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md#5-独立した2接続の検証)
 
 ## CHECK 制約（23件）
 

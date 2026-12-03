@@ -1,8 +1,8 @@
 ---
 status: 採用
 decided: 2026-12-03
-verified: 2026-12-03 @ 76c9a92 # 段階1を適用済みSQLと未コミットの作業ツリーで照合
-code: [supabase/schema.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.test.sql, app/journals/page.tsx, lib/journal-save.ts]
+verified: 2026-12-03 @ 31b9b91 # 段階2の適用済みの定義を照合
+code: [supabase/schema.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.test.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.test.sql, app/journals/page.tsx, lib/journal-save.ts]
 related: [README.md, ADR-0012, ../20-database/tables.md, ../20-database/security-rls.md]
 ---
 
@@ -43,6 +43,6 @@ related: [README.md, ADR-0012, ../20-database/tables.md, ../20-database/security
 ## 権限と適用順
 
 1. 段階1は版照合の7引数版を前提とする。新履歴表はRLSを有効にし、アプリロールや `service_role` に表権限を付与しない。`postgres` 所有の `SECURITY DEFINER` の書き込みRPCから内部の記録関数を呼ぶ。既存の仕訳表と旧ログのACL・RLSは維持する。2026-12-03に試用DBへ適用し、日記帳の一括変更と単票・一括削除のRPC経路を画面で確認した。段階1と7引数版の定義を `schema.sql` に反映した。 [適用・検証記録](../../supabase/manual-migrations/20261203150000_journal_entry_versions_apply.md)
-2. 段階2はアプリ切り替え後に、通常ロールの直接書き込み・明細用RPCの権限と旧ログのINSERT権限・ポリシーを取り消す。`service_role` の `TRUNCATE`・`REFERENCES`・`TRIGGER`、通常ロールの `MAINTAIN` を見直し、仕訳表・明細表の `TRUNCATE` も閉じる。現存仕訳には閉鎖時点の `BASELINE` を次の版として追加する。完全性の起点は段階2のコミット時点で、段階1の版には旧経路による変更が欠け得る。
+2. 段階2は2026-12-03に試用DBへ適用した。アプリ切り替え後に、通常ロールの直接書き込みと補助関数5本の実行権限、旧ログのINSERT権限・ポリシーを取り消す。仕訳・明細・履歴2表の `TRUNCATE`・`REFERENCES`・`TRIGGER`・`MAINTAIN` を取り消し、仕訳・明細には読み取り専用のポリシーを置く。権限の取消と同じトランザクションで、期首残高仕訳および既に版がある仕訳も含めて、現存する全仕訳に `BASELINE` を次の版として追加する。完全性の起点は段階2の適用時点（2026-12-03、4,104件に `BASELINE` を追加）で、段階1の版には旧経路による変更が欠け得る。ロールバック後は版を保全し、再適用時に新しい `BASELINE` で起点を更新する。 [段階2の適用手順](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md)
 
 表の所有者や管理者には定義・データを変更する権限がある。個人の操作者は識別しない。会社IDの照合は対象データの整合性を確かめるもので、利用者ごとの認可は現行の運用範囲に従う。 [段階1の適用手順](../../supabase/manual-migrations/20261203150000_journal_entry_versions_apply.md)

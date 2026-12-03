@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-12-03 @ 76c9a92 # 作業ツリーの定義の件数を照合
+verified: 2026-12-03 @ 31b9b91 # 段階2を適用済みの定義を照合
 code: [supabase/schema.sql, supabase/manual-migrations]
 related: [../README.md, tables.md, functions-rpc.md, triggers-constraints.md, security-rls.md, migrations.md]
 ---
 
 # データベース
 
-[スキーマ](../../supabase/schema.sql) は2026-11-29に試用DBから取得した `public` の定義ダンプ（`pg_dump` 17.11、`--schema=public --schema-only --no-owner`）を基に、版照合と仕訳履歴の段階1を変更SQLから反映したもの。18表、1ビュー、63関数、47の行トリガー、15のRLSポリシーを収録する。下の各ページは、このスキーマとアプリの実装をもとに仕様を記載する。 [適用記録](migrations.md#変更sqlの順序と本番適用履歴)
+[スキーマ](../../supabase/schema.sql) は2026-11-29に試用DBから取得した `public` の定義ダンプ（`pg_dump` 17.11、`--schema=public --schema-only --no-owner`）を基に、版照合と仕訳履歴を変更SQLから反映したもの。段階2のACL・ポリシーは2026-12-03に試用DBへ適用済み（適用後の定義ダンプとの突合は未実施）。これらを含め、18表、1ビュー、63関数、47の行トリガー、14のRLSポリシーを収録する。 [適用記録](migrations.md#変更sqlの順序と本番適用履歴)
 
 | ページ | 内容 |
 | --- | --- |

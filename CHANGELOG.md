@@ -1,5 +1,10 @@
 # 変更履歴
 
+## 2026-12-03（仕訳履歴の段階2）
+
+- 仕訳・明細と旧履歴の直接書き込みを閉じ、同じトランザクションで現存仕訳に `BASELINE` を追加する変更SQLを用意した。段階2の適用・検証手順とロールバックを追加した。 [段階2の適用手順](supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md)
+- 利用者がSupabase試用DBへ手動適用し、実効権限と4本のSQLテスト（段階2、仕訳保存、採番、年度確定）を確認した。4,104件の仕訳すべてに `BASELINE` を追加し、この時点から通常の書き込み経路の履歴が完全になる。日記帳・元帳・CSV本登録・読み取り画面は利用者が画面確認した。独立した検証DBでの `BASELINE` 検証と2接続の確認は未実施。 [適用・検証記録](supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md)
+
 ## 2026-12-03（仕訳履歴の段階1）
 
 - 新規・CSV本登録・訂正・一括変更・削除の全明細付きの版を保存する変更SQLを追加した。新規仕訳はDBが入力日時を付け、その値を固定する。一括変更、単票・一括削除は日記帳から専用RPCを呼ぶ。 [段階1の適用手順](supabase/manual-migrations/20261203150000_journal_entry_versions_apply.md)

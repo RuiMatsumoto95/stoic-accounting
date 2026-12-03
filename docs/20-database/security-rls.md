@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-12-03 @ 76c9a92 # 版照合と段階1を作業ツリーの定義と照合
-code: [supabase/schema.sql, supabase/manual-migrations/20261110170000_auto_reference_number.sql, supabase/manual-migrations/20261114190000_grant_opening_balance_account_ok.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, lib/supabase.ts, lib/company-operations.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
+verified: 2026-12-03 @ 31b9b91 # 段階2の適用済みの定義を照合
+code: [supabase/schema.sql, supabase/manual-migrations/20261110170000_auto_reference_number.sql, supabase/manual-migrations/20261114190000_grant_opening_balance_account_ok.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, lib/supabase.ts, lib/company-operations.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
 related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018]
 ---
 
 # RLS と権限
 
-[スキーマのダンプ](../../supabase/schema.sql) では18表のうち13表で RLS（行レベルセキュリティ）が有効、5表で無効。ポリシーは15件。ポリシーの式には会社や利用者による絞り込みがなく、行に対して使える操作は下記のポリシーとテーブル権限で決まる。
+[スキーマのダンプ](../../supabase/schema.sql) には2026-12-03に試用DBへ適用した段階2のACL・ポリシーを含む。18表のうち13表で RLS（行レベルセキュリティ）が有効、5表で無効。ダンプのポリシーは14件。ポリシーの式には会社や利用者による絞り込みがなく、行に対して使える操作は下記のポリシーとテーブル権限で決まる。
 
 アプリの [Supabaseクライアント](../../lib/supabase.ts) は公開用の anon キーで初期化される。会社の選択やアーカイブはアプリの表示・操作対象を切り替える。複合外部キーは書き込む参照同士の所属会社を一致させる。いずれの仕組みも、DBへのアクセス時に利用者と会社の所属を照合する機能は持たない。
 
@@ -18,7 +18,7 @@ related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018]
 | 有効（13表） | `accounts`、`companies`、`fiscal_period_close_logs`、`fiscal_periods`、`import_staging`、`journal_entries`、`journal_entry_logs`、`journal_entry_versions`、`journal_lines`、`mapping_rules`、`period_opening_balance_lines`、`period_opening_balance_logs`、`period_opening_balance_sets` |
 | 無効（5表） | `account_aliases`、`journal_template_lines`、`journal_templates`、`system_settings`、`tax_codes` |
 
-全15件で `TO` を省略しており、適用先は `PUBLIC`。通常の9件は `FOR ALL`（既定値）で `USING (true) WITH CHECK (true)`。履歴表3つは `SELECT` の `USING (true)` と `INSERT` の `WITH CHECK (true)` を1件ずつ持つ。
+ダンプでは仕訳・明細の2件は `anon`／`authenticated` 専用の `FOR SELECT USING (true)`。ほかは `PUBLIC` が対象で、通常表の7件は `FOR ALL`、期首残高と年度確定の履歴は読み取り・追加、旧仕訳ログは読み取りのポリシーを持つ。
 
 | 表 | ポリシー |
 | --- | --- |
@@ -27,10 +27,10 @@ related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018]
 | `fiscal_period_close_logs` | `allow_insert_fiscal_period_close_logs`、`allow_select_fiscal_period_close_logs` |
 | `fiscal_periods` | `allow_all_fiscal_periods` |
 | `import_staging` | `allow_all_import_staging` |
-| `journal_entries` | `allow_all_journal_entries` |
-| `journal_entry_logs` | `allow_insert_journal_entry_logs`、`allow_select_journal_entry_logs` |
+| `journal_entries` | `allow_select_journal_entries` |
+| `journal_entry_logs` | `allow_select_journal_entry_logs` |
 | `journal_entry_versions` | なし |
-| `journal_lines` | `allow_all_journal_lines` |
+| `journal_lines` | `allow_select_journal_lines` |
 | `mapping_rules` | `allow_all_mapping_rules` |
 | `period_opening_balance_lines` | `allow_all_period_opening_balance_lines` |
 | `period_opening_balance_logs` | `allow_insert_period_opening_balance_logs`、`allow_select_period_opening_balance_logs` |
@@ -42,26 +42,26 @@ related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018]
 
 | 付与 | 対象 |
 | --- | --- |
-| `SELECT`、`INSERT`、`UPDATE`、`DELETE`、`MAINTAIN` | `account_aliases`、`accounts`、`fiscal_periods`、`import_staging`、`journal_entries`、`journal_lines`、`journal_template_lines`、`journal_templates`、`mapping_rules`、`system_settings`、`tax_codes` |
+| `SELECT`、`INSERT`、`UPDATE`、`DELETE`、`MAINTAIN` | `account_aliases`、`accounts`、`fiscal_periods`、`import_staging`、`journal_template_lines`、`journal_templates`、`mapping_rules`、`system_settings`、`tax_codes` |
 | `SELECT`、`INSERT`、`UPDATE`、`MAINTAIN` | `companies` |
 | `SELECT`、`INSERT`、`UPDATE`、`DELETE` | `period_opening_balance_lines`、`period_opening_balance_sets` |
-| `SELECT`、`INSERT`、`MAINTAIN` | `journal_entry_logs` |
+| `SELECT` | `journal_entries`、`journal_lines`、`journal_entry_logs` |
 | `SELECT`、`INSERT` | `fiscal_period_close_logs`、`period_opening_balance_logs` |
 | `SELECT`、`MAINTAIN` | `ledger_view` |
 
 - `accounts.pl_category` と `accounts.bs_category` には、表の `SELECT` に加えて列単位の `SELECT` も記録されている。
-- ダンプの表とビューのACLには、`anon`／`authenticated` に対する `TRUNCATE`・`REFERENCES`・`TRIGGER` の付与がない。`service_role` には段階1より前の17表とビューに対する `REFERENCES`・`TRIGGER`・`TRUNCATE`・`MAINTAIN` が明示される。新履歴表には付与されない。
+- 段階2の適用後、仕訳・明細・履歴2表について `PUBLIC`・`anon`・`authenticated`・`service_role` の `TRUNCATE`・`REFERENCES`・`TRIGGER`・`MAINTAIN` を取り消す。対象外の表とビューのACLは従来どおり。
 - `postgres` が今後 `public` に作る表の既定権限には、`anon`／`authenticated`／`service_role` への `REFERENCES`・`TRIGGER`・`TRUNCATE`・`MAINTAIN` が含まれる。新規表では、表そのもののACLとRLSポリシーを確認する。
 - `anon`／`authenticated` の既存表・ビューに残る `MAINTAIN` と、新規表に対するその既定付与は、権限を最小化する際の見直し項目。
-- 履歴3表は `anon`／`authenticated` に `INSERT` を許す。履歴の追加自体から操作の真正性を保証することはできない。`journal_entry_logs.changed_by` の既定値は `'user'` で、トリガーは操作者IDを設定しない。
+- 年度確定・期首残高の履歴表は `anon`／`authenticated` に `INSERT` を許す。旧仕訳ログの直接追加は段階2の適用後に拒否する。`journal_entry_logs.changed_by` の既定値は `'user'` で、トリガーは操作者IDを設定しない。
 
 ## 関数の実行権限
 
 仕訳保存、採番、会社作成、期首残高、年度確定・解除の公開RPCには、ダンプで `PUBLIC` への `REVOKE ALL` と `anon`／`authenticated` への実行権限の付与がある。`SECURITY INVOKER` の公開RPCから呼ぶ補助関数には呼び出し側の実行権限が必要になる。`opening_balance_account_ok` の [追加付与](migrations.md) がその例。
 
-`insert_journal_lines` と `validate_journal_lines` は仕訳保存の補助関数で、`public` スキーマにあり `anon`／`authenticated` に `EXECUTE` が付与されている。PostgREST が `public` を公開している構成では、保存RPCの外からも呼び出せる。公開範囲の見直しは未対応。
+段階2の適用後、`insert_journal_lines`、`validate_journal_lines`、`lock_period_for_numbering`、`next_reference_number`、`check_reference_number` の `EXECUTE` は `PUBLIC`・`anon`・`authenticated` から取り消す。期首残高のトリガーも呼ぶ `period_assert_open` の権限は維持する。
 
-ダンプには `anon`／`authenticated` に対する関数の明示的な付与が30本分ある。通常関数28本、版照合トリガー用の `touch_journal_entry_updated_at`、イベントトリガー用の `rls_auto_enable`。`get_pl_data` と `rls_auto_enable` には `PUBLIC` への明示的な `REVOKE` が記録されていない。個別の関数は [DB関数とRPC](functions-rpc.md) を参照。
+段階2の設定を含むダンプには、`anon`／`authenticated` に対する関数の明示的な付与が25本分ある。通常関数23本、版照合トリガー用の `touch_journal_entry_updated_at`、イベントトリガー用の `rls_auto_enable`。`get_pl_data` と `rls_auto_enable` には `PUBLIC` への明示的な `REVOKE` が記録されていない。個別の関数は [DB関数とRPC](functions-rpc.md) を参照。
 
 ## 仕訳履歴の段階1と段階2
 
@@ -69,7 +69,7 @@ related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018]
 
 `journal_entry_versions` はRLS有効・ポリシーなし。`PUBLIC`・`anon`・`authenticated`・`service_role` の表権限はない。新規、訂正、CSV本登録、一括変更、一括削除のRPCは `SECURITY DEFINER` で `search_path` は `pg_catalog, public, pg_temp`。適用先では `postgres` 所有で、ダンプは従来どおり所有者情報を収録しない。一括変更・削除のRPCは `anon` と `authenticated` に実行を許す。版記録用の内部関数にアプリからの実行権限は付与しない。旧ログのトリガーはRPCの実効ロールで動く。表の所有者は定義とデータを変更できる。操作者個人の識別は行わない。
 
-段階2では、通常ロールの仕訳表・明細表への直接書き込みと明細用RPCの実行を閉じ、旧ログの直接INSERT権限とポリシーを取り消す。対象表の `service_role` の `TRUNCATE`・`REFERENCES`・`TRIGGER` と通常ロールの `MAINTAIN` を見直す。仕訳表・明細表の `TRUNCATE` も閉じる。 [ADR-0018](../40-decisions/ADR-0018-journal-entry-versions.md)
+段階2は2026-12-03に試用DBへ適用済み。仕訳・明細の直接書き込みと旧ログの直接追加を閉じ、`BASELINE` を同じトランザクションで追加する。PostgreSQL 17では遅延検査が通常ロールで動くため、仕訳・明細の読み取り権限とポリシーを維持する。既設の外部キー・トリガーを使う通常操作に、外部キーを作る `REFERENCES` とトリガーを作る `TRIGGER` は必要ない。適用後の実効権限は、対象表16行・関数3行とも期待どおりだった。 [ADR-0018](../40-decisions/ADR-0018-journal-entry-versions.md)・[適用手順](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md)
 
 ## `ledger_view`
 

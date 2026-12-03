@@ -1,5 +1,6 @@
 --
 -- PostgreSQL database dump
+-- 仕訳履歴の段階2のACL・ポリシーは2026-12-03に試用DBへ適用済み（適用後の定義ダンプとの突合は未実施）。
 --
 
 -- Dumped from database version 17.6
@@ -3909,20 +3910,6 @@ CREATE POLICY allow_all_import_staging ON public.import_staging USING (true) WIT
 
 
 --
--- Name: journal_entries allow_all_journal_entries; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY allow_all_journal_entries ON public.journal_entries USING (true) WITH CHECK (true);
-
-
---
--- Name: journal_lines allow_all_journal_lines; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY allow_all_journal_lines ON public.journal_lines USING (true) WITH CHECK (true);
-
-
---
 -- Name: mapping_rules allow_all_mapping_rules; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -3951,13 +3938,6 @@ CREATE POLICY allow_insert_fiscal_period_close_logs ON public.fiscal_period_clos
 
 
 --
--- Name: journal_entry_logs allow_insert_journal_entry_logs; Type: POLICY; Schema: public; Owner: -
---
-
-CREATE POLICY allow_insert_journal_entry_logs ON public.journal_entry_logs FOR INSERT WITH CHECK (true);
-
-
---
 -- Name: period_opening_balance_logs allow_insert_period_opening_balance_logs; Type: POLICY; Schema: public; Owner: -
 --
 
@@ -3972,10 +3952,24 @@ CREATE POLICY allow_select_fiscal_period_close_logs ON public.fiscal_period_clos
 
 
 --
+-- Name: journal_entries allow_select_journal_entries; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY allow_select_journal_entries ON public.journal_entries FOR SELECT TO anon, authenticated USING (true);
+
+
+--
 -- Name: journal_entry_logs allow_select_journal_entry_logs; Type: POLICY; Schema: public; Owner: -
 --
 
 CREATE POLICY allow_select_journal_entry_logs ON public.journal_entry_logs FOR SELECT USING (true);
+
+
+--
+-- Name: journal_lines allow_select_journal_lines; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY allow_select_journal_lines ON public.journal_lines FOR SELECT TO anon, authenticated USING (true);
 
 
 --
@@ -4138,8 +4132,7 @@ REVOKE ALL ON FUNCTION public.check_opening_balance_set_balanced() FROM PUBLIC;
 --
 
 REVOKE ALL ON FUNCTION public.check_reference_number(p_period_id uuid, p_reference_number integer, p_exclude_entry_id uuid) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.check_reference_number(p_period_id uuid, p_reference_number integer, p_exclude_entry_id uuid) TO anon;
-GRANT ALL ON FUNCTION public.check_reference_number(p_period_id uuid, p_reference_number integer, p_exclude_entry_id uuid) TO authenticated;
+REVOKE EXECUTE ON FUNCTION public.check_reference_number(p_period_id uuid, p_reference_number integer, p_exclude_entry_id uuid) FROM anon, authenticated;
 
 
 --
@@ -4402,8 +4395,7 @@ REVOKE ALL ON FUNCTION public.inherit_parent_account_attrs() FROM PUBLIC;
 --
 
 REVOKE ALL ON FUNCTION public.insert_journal_lines(p_entry_id uuid, p_lines jsonb) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.insert_journal_lines(p_entry_id uuid, p_lines jsonb) TO anon;
-GRANT ALL ON FUNCTION public.insert_journal_lines(p_entry_id uuid, p_lines jsonb) TO authenticated;
+REVOKE EXECUTE ON FUNCTION public.insert_journal_lines(p_entry_id uuid, p_lines jsonb) FROM anon, authenticated;
 
 
 --
@@ -4421,8 +4413,7 @@ REVOKE ALL ON FUNCTION public.lock_journal_entries_for_batch(p_company_id uuid, 
 --
 
 REVOKE ALL ON FUNCTION public.lock_period_for_numbering(p_period_id uuid) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.lock_period_for_numbering(p_period_id uuid) TO anon;
-GRANT ALL ON FUNCTION public.lock_period_for_numbering(p_period_id uuid) TO authenticated;
+REVOKE EXECUTE ON FUNCTION public.lock_period_for_numbering(p_period_id uuid) FROM anon, authenticated;
 
 
 --
@@ -4430,8 +4421,7 @@ GRANT ALL ON FUNCTION public.lock_period_for_numbering(p_period_id uuid) TO auth
 --
 
 REVOKE ALL ON FUNCTION public.next_reference_number(p_period_id uuid) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.next_reference_number(p_period_id uuid) TO anon;
-GRANT ALL ON FUNCTION public.next_reference_number(p_period_id uuid) TO authenticated;
+REVOKE EXECUTE ON FUNCTION public.next_reference_number(p_period_id uuid) FROM anon, authenticated;
 
 
 --
@@ -4564,8 +4554,7 @@ GRANT ALL ON FUNCTION public.update_journal_entry(p_entry_id uuid, p_date date, 
 --
 
 REVOKE ALL ON FUNCTION public.validate_journal_lines(p_lines jsonb) FROM PUBLIC;
-GRANT ALL ON FUNCTION public.validate_journal_lines(p_lines jsonb) TO anon;
-GRANT ALL ON FUNCTION public.validate_journal_lines(p_lines jsonb) TO authenticated;
+REVOKE EXECUTE ON FUNCTION public.validate_journal_lines(p_lines jsonb) FROM anon, authenticated;
 
 
 --
@@ -4642,18 +4631,18 @@ GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.import_staging TO ser
 -- Name: TABLE journal_entries; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,MAINTAIN,UPDATE ON TABLE public.journal_entries TO anon;
-GRANT SELECT,INSERT,DELETE,MAINTAIN,UPDATE ON TABLE public.journal_entries TO authenticated;
-GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.journal_entries TO service_role;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.journal_entries FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.journal_entries TO anon;
+GRANT SELECT ON TABLE public.journal_entries TO authenticated;
 
 
 --
 -- Name: TABLE journal_entry_logs; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,MAINTAIN ON TABLE public.journal_entry_logs TO anon;
-GRANT SELECT,INSERT,MAINTAIN ON TABLE public.journal_entry_logs TO authenticated;
-GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.journal_entry_logs TO service_role;
+REVOKE INSERT, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.journal_entry_logs FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.journal_entry_logs TO anon;
+GRANT SELECT ON TABLE public.journal_entry_logs TO authenticated;
 
 
 --
@@ -4670,9 +4659,9 @@ REVOKE ALL ON TABLE public.journal_entry_versions FROM service_role;
 -- Name: TABLE journal_lines; Type: ACL; Schema: public; Owner: -
 --
 
-GRANT SELECT,INSERT,DELETE,MAINTAIN,UPDATE ON TABLE public.journal_lines TO anon;
-GRANT SELECT,INSERT,DELETE,MAINTAIN,UPDATE ON TABLE public.journal_lines TO authenticated;
-GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.journal_lines TO service_role;
+REVOKE INSERT, UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER, MAINTAIN ON TABLE public.journal_lines FROM PUBLIC, anon, authenticated, service_role;
+GRANT SELECT ON TABLE public.journal_lines TO anon;
+GRANT SELECT ON TABLE public.journal_lines TO authenticated;
 
 
 --

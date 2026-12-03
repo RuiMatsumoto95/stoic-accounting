@@ -64,6 +64,9 @@ declare
   v_fail text; v_total integer;
   f text;
   r record;
+  v_stage2 boolean := exists (select 1 from pg_policies
+    where schemaname = 'public' and tablename = 'journal_entries' and policyname = 'allow_select_journal_entries');
+  v_direct_error text := case when v_stage2 then 'ERR:42501' else 'PERIOD_CLOSED' end;
 begin
   ----------------------------------------------------------------
   -- 準備: 会社A（法人・3期）と会社B（法人・2期）。作成は postgres ロール
@@ -271,16 +274,22 @@ begin
   perform t_chk('D02 仕訳の編集(RPC)を拒否', t_err(format($q$select update_journal_entry(%L, '2025-03-02', 'x', null,
       jsonb_build_array(jsonb_build_object('side','DEBIT','account_id',%L,'amount','1000','tax_code',null),
                         jsonb_build_object('side','CREDIT','account_id',%L,'amount','1000','tax_code',null)), null)$q$, e1, acash, arev)) = 'PERIOD_CLOSED');
-  perform t_chk('D03 ヘッダーの直接UPDATEを拒否', t_err(format('update journal_entries set description = ''x'' where id = %L', e1)) = 'PERIOD_CLOSED');
-  perform t_chk('D04 日付だけの一括変更相当を拒否', t_err(format('update journal_entries set date = ''2025-03-05'' where id = any(array[%L]::uuid[])', e1)) = 'PERIOD_CLOSED');
-  perform t_chk('D05 ヘッダーの直接DELETEを拒否', t_err(format('delete from journal_entries where id = %L', e1)) = 'PERIOD_CLOSED');
-  perform t_chk('D06 明細の直接UPDATEを拒否', t_err(format('update journal_lines set amount = 1 where entry_id = %L', e1)) = 'PERIOD_CLOSED');
-  perform t_chk('D07 明細の直接DELETEを拒否', t_err(format('delete from journal_lines where entry_id = %L', e1)) = 'PERIOD_CLOSED');
-  perform t_chk('D08 明細の直接INSERTを拒否', t_err(format('insert into journal_lines (entry_id, line_number, side, account_id, amount) values (%L, 9, ''DEBIT'', %L, 1)', e1, acash)) = 'PERIOD_CLOSED');
+  perform t_chk('D03 ヘッダーの直接UPDATEを拒否', t_err(format('update journal_entries set description = ''x'' where id = %L', e1)) = v_direct_error);
+  perform t_chk('D04 日付だけの直接UPDATEを拒否', t_err(format('update journal_entries set date = ''2025-03-05'' where id = any(array[%L]::uuid[])', e1)) = v_direct_error);
+  perform t_chk('D05 ヘッダーの直接DELETEを拒否', t_err(format('delete from journal_entries where id = %L', e1)) = v_direct_error);
+  perform t_chk('D06 明細の直接UPDATEを拒否', t_err(format('update journal_lines set amount = 1 where entry_id = %L', e1)) = v_direct_error);
+  perform t_chk('D07 明細の直接DELETEを拒否', t_err(format('delete from journal_lines where entry_id = %L', e1)) = v_direct_error);
+  perform t_chk('D08 明細の直接INSERTを拒否', t_err(format('insert into journal_lines (entry_id, line_number, side, account_id, amount) values (%L, 9, ''DEBIT'', %L, 1)', e1, acash)) = v_direct_error);
   perform t_chk('D09 確定済みの期から未確定の期へ付け替えを拒否（旧期チェック）',
-    t_err(format('update journal_entries set period_id = %L, date = ''2026-02-01'' where id = %L', pA2, e1)) = 'PERIOD_CLOSED');
+    t_err(format('update journal_entries set period_id = %L, date = ''2026-02-01'' where id = %L', pA2, e1)) = v_direct_error);
   perform t_chk('D10 未確定の期から確定済みの期へ付け替えを拒否（新期チェック）',
-    t_err(format('update journal_entries set period_id = %L, date = ''2025-06-01'' where id = %L', pA1, e2)) = 'PERIOD_CLOSED');
+    t_err(format('update journal_entries set period_id = %L, date = ''2025-06-01'' where id = %L', pA1, e2)) = v_direct_error);
+  if v_stage2 then
+    perform t_chk('D04b 確定済み期の一括変更RPCを拒否',
+      t_err(format('select bulk_update_journal_entries(%L, array[%L]::uuid[], %L)', cA, e1, '2025-03-05')) = 'PERIOD_CLOSED');
+    perform t_chk('D05b 確定済み期の一括削除RPCを拒否',
+      t_err(format('select bulk_delete_journal_entries(%L, array[%L]::uuid[])', cA, e1)) = 'PERIOD_CLOSED');
+  end if;
   perform t_chk('D11 期首残高の保存(RPC)を拒否', t_err(format($q$select save_period_opening_balances(%L, '[]'::jsonb, null, false)$q$, pA1)) = 'PERIOD_CLOSED');
   perform t_chk('D12 期首残高の解除(RPC)は設定が無ければ何もしない', t_err(format('select clear_period_opening_balances(%L)', pA1)) = 'OK');
   perform t_chk('D13 期首残高ヘッダーの直接INSERTを拒否', t_err(format('insert into period_opening_balance_sets (company_id, period_id) values (%L, %L)', cA, pA1)) = 'PERIOD_CLOSED');
@@ -288,6 +297,12 @@ begin
   perform t_chk('D14b 拒否された取込は未処理のまま', (select not is_processed from import_staging where id = sI1));
   reset role;
   perform t_chk('D15 データは変わっていない', (select count(*) from journal_lines where entry_id = e1) = 2 and (select description from journal_entries where id = e1) = 'A1売上');
+  if v_stage2 then
+    perform t_chk('D09b postgres でも確定済み期からの付け替えを拒否',
+      t_err(format('update journal_entries set period_id = %L, date = ''2026-02-01'' where id = %L', pA2, e1)) = 'PERIOD_CLOSED');
+    perform t_chk('D10b postgres でも確定済み期への付け替えを拒否',
+      t_err(format('update journal_entries set period_id = %L, date = ''2025-06-01'' where id = %L', pA1, e2)) = 'PERIOD_CLOSED');
+  end if;
 
   -- 他社・未確定の期は影響を受けない
   set local role anon;
@@ -297,7 +312,9 @@ begin
   perform t_chk('D21 未確定の期の仕訳を編集できる', t_err(format($q$select update_journal_entry(%L, '2026-03-02', 'edited', null,
       jsonb_build_array(jsonb_build_object('side','DEBIT','account_id',%L,'amount','500','tax_code',null),
                         jsonb_build_object('side','CREDIT','account_id',%L,'amount','500','tax_code',null)), null)$q$, e2, acash, arev)) = 'OK');
-  perform t_chk('D22 未確定の期の日付の一括変更ができる', t_err(format('update journal_entries set date = ''2026-03-03'' where id = %L', e3)) = 'OK');
+  perform t_chk('D22 未確定の期の日付の一括変更ができる', t_err(case when v_stage2
+    then format('select bulk_update_journal_entries(%L, array[%L]::uuid[], %L)', cA, e3, '2026-03-03')
+    else format('update journal_entries set date = ''2026-03-03'' where id = %L', e3) end) = 'OK');
   perform t_chk('D23 他社の期は影響を受けない（会社B）', t_err(format($q$select create_journal_entry(%L, '2025-06-01', 'B', null,
       jsonb_build_array(jsonb_build_object('side','DEBIT','account_id',%L,'amount','1','tax_code',null),
                         jsonb_build_object('side','CREDIT','account_id',%L,'amount','1','tax_code',null)), null)$q$, pB1, bcash, brev)) = 'OK');

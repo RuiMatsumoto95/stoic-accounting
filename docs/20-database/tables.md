@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-03 @ 76c9a92 # 段階1を作業ツリーの定義と照合
+verified: 2026-12-03 @ 31b9b91 # 段階2の適用済みの定義を照合
 code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
 related: [README.md, triggers-constraints.md, security-rls.md, ADR-0016, ADR-0018]
 ---
@@ -213,6 +213,8 @@ related: [README.md, triggers-constraints.md, security-rls.md, ADR-0016, ADR-001
 | `snapshot` | `jsonb` | `entry` にヘッダー、`lines` に `line_number, id` 順の全明細。削除は直前の状態 |
 
 全列 `NOT NULL`。`version_no` は正の整数で、`(entry_id, version_no)` が主キー。現行仕訳・会社・会計期への外部キーを持たないため、元データの削除後も参照できる。補足や税区分、入力日時を含む行全体を保存する。RLSは有効でポリシーはなく、`PUBLIC`・`anon`・`authenticated`・`service_role` への表権限はない。 [ADR-0018](../40-decisions/ADR-0018-journal-entry-versions.md)・[変更SQL](../../supabase/manual-migrations/20261203150000_journal_entry_versions.sql)・[RLSと権限](security-rls.md#仕訳履歴の段階1と段階2)
+
+2026-12-03に試用DBへ適用した段階2では、期首残高仕訳と既存の版がある仕訳を含む現存仕訳の全件に、`BASELINE` を次の `version_no` として追加した（適用時点で4,104件、余分な `BASELINE` は0件）。権限の取消と同じトランザクションで確定し、そのコミット時点を履歴の完全性の起点とする。 [段階2の適用手順](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md)
 
 ## 期首残高
 

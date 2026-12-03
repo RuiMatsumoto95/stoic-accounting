@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-03 @ 76c9a92 # 仕訳履歴の段階1の画面確認を利用者報告と照合
+verified: 2026-12-03 @ 76c9a92 # 仕訳履歴の段階1・2の画面確認を利用者報告と照合
 code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/ledger.md, ../30-features/subsidiary-ledger.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
@@ -68,6 +68,19 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 | CSVインポート | 本登録 |
 
 SQLテストと実効権限の結果は適用記録を参照。 [適用・検証記録](../../supabase/manual-migrations/20261203150000_journal_entry_versions_apply.md)
+
+## 仕訳履歴の段階2
+
+2026-12-03に、段階2を試用DBへ適用した後、利用者がローカルで起動したアプリを試用DBに接続し、次の操作を確認した。いずれも問題はなかった。
+
+| 画面 | 確認した操作 |
+| --- | --- |
+| 仕訳日記帳 | 一括変更、単票削除、一括削除、読み取り |
+| 元帳（総勘定元帳・補助元帳） | 仕訳編集と競合通知、読み取り |
+| CSVインポート | 本登録 |
+| 帳票 | 読み取り |
+
+SQLテストと実効権限の結果は適用記録を参照。 [適用・検証記録](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md)
 
 ## 弥生CSVの複合仕訳
 
