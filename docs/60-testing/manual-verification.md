@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 40fe5f6
-code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql, app/journal-history/page.tsx, lib/journal-history.ts, lib/journal-unchanged.ts, __tests__/journal-history.test.ts, __tests__/journal-fixed-id-pdf.test.ts, supabase/manual-migrations/20261204120000_journal_history_read.test.sql]
+verified: 2026-12-04 @ 8de0bbb
+code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/journal-query.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql, app/journal-history/page.tsx, lib/journal-history.ts, lib/journal-unchanged.ts, __tests__/journal-history.test.ts, __tests__/journal-fixed-id-pdf.test.ts, __tests__/journal-full-output.test.ts, __tests__/journal-output-ui.test.ts, supabase/manual-migrations/20261204120000_journal_history_read.test.sql]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/ledger.md, ../30-features/subsidiary-ledger.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
 
@@ -21,6 +21,32 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 結果には、対象コミット、OS・ブラウザー、日本語入力の状態、使った架空データの条件、操作と観察結果を残します。別のブラウザー・入力方式・競合条件は、実行した組み合わせが分かるように記録します。
 
 2026-11-15の利用者による確認では、Windows・Chrome・日本語入力有効の環境で、確定前チェック、確定・解除の順序、確定済みの期での仕訳変更の拒否、期首残高とCSVへの確定済み表示などを確認しています。当時は、Edge・Google日本語入力、複数タブでの同時編集、確定済みの期でのCSV本登録の拒否表示が未確認でした。これらは2026-11-29に利用者が確認し、問題はありませんでした（確認の環境と操作の詳細は未記録）。 [年度の確定と解除](../30-features/settings.md#年度の確定と解除)
+
+## 仕訳日記帳の全件出力（2026-12-04）
+
+`feat/journal-full-output` の `8de0bbb` を基点とする作業ツリーで、要件定義の試験3のうち仕訳帳の全件出力を確認した。試用DBのデータを読み取り専用で参照し、独立した検証DBは使用していない。
+
+- 自動テストはWindows、Node.js 24.14.1で実施した。`npm test` は67ファイル・1,446件が通過し、`npm run typecheck` は成功した。500行上限の模擬APIから1,001件の仕訳と502明細の複合仕訳を取得し、固定ID・明細数・貸借合計を照合した。途中の取得失敗、重複、補助科目、同一明細上の金額条件、保存後の一覧再取得もテストした。
+- `npm run build` は、WindowsでTurbopackが `@react-pdf/renderer` のジャンクションを作成する際にアクセスを拒否され、基点でも同じエラーになった。`npm run build -- --webpack` は成功した。文書検査は `node scripts/check-docs.mjs` と `node scripts/check-docs.mjs --drift` で実施した。
+
+### 1,674件の会計期でのブラウザー確認
+
+Windows 11のヘッドレスChrome 158で最終のWebpackビルドを開いた。年次全件の一覧を出し、画面の最後の表示範囲に移動して、CSV、ブラウザー印刷のPDF保存、アプリのPDFダウンロードを実行した。3媒体で一意な固定IDが1,674件ずつ一致した。ブラウザー印刷は92ページ、アプリのPDFは112ページで、全ページに列見出しがあり、最後の仕訳を各最終ページで確認した。アプリPDFは最初と最後のページ、および複合仕訳が続く2・3ページを画像化して、同じ固定ID、貸借の列、文字の見切れがないことを確認した。ブラウザー印刷も最初と最後のページを画像化して確認した。
+
+日付・金額・科目・摘要を組み合わせた検索と、印刷ボタンの処理が該当行を渡すことを確認した。0件時は該当なし、取得失敗時は再取得案内が印刷用に描画され、過去の表は含まれなかった。計測は全件の画面表示まで約3.8秒、CSVのダウンロード操作から約0.17秒、印刷用の表の生成に約0.12秒、PDFのダウンロード操作から約26.1秒だった。
+
+ブラウザーの印刷プレビューを利用者がCtrl+Pで開く操作、紙への出力、印刷プレビュー自体の所要時間、日本語IMEの実入力、試用DBの `Max rows` 設定値は未確認。
+
+### PDFの生成時間とメモリ
+
+Windows、Node.js 24.14.1の模擬データで、270継続行のある複合仕訳を含めて計測した。所要時間はページごとの文字を読むテスト用の処理を含む。最大RSSはテストプロセス全体の値。
+
+| 仕訳 | ページ | 所要時間 | 最大RSS | PDFサイズ |
+| ---: | ---: | ---: | ---: | ---: |
+| 1,001件 | 93 | 18.23秒 | 754 MiB | 305,169バイト |
+| 3,000件 | 261 | 46.32秒 | 1,742 MiB | 722,627バイト |
+
+再計測は `__tests__/journal-fixed-id-pdf.test.ts` を対象にし、環境変数 `JOURNAL_PDF_BENCH` に `1001` または `3000` を指定する。
 
 ## 仕訳履歴と固定ID（2026-12-04）
 

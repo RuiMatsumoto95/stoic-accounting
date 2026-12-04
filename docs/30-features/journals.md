@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 40fe5f6
-code: [app/journals/page.tsx, app/globals.css, components/journals, lib/journal-fetch.ts, lib/journal-order.ts, lib/journal-paging.ts, lib/journal-cell-shortcuts.ts, lib/inline-form-navigation.ts, lib/journal-duplicate.ts, lib/journal-lines.ts, lib/ime-free-input.ts, lib/date-input.ts, lib/account-search.ts, lib/amount-sync.ts, lib/reference-number.ts, lib/journal-save.ts, lib/journal-unchanged.ts, lib/csv-export.ts, lib/tax-codes.ts, lib/reports/journal.ts, app/api/pdf/journal/route.ts, components/pdf/documents/JournalDocument.tsx, components/OpeningBalanceImpactNotice.tsx, components/PeriodClosedNotice.tsx, supabase/schema.sql, lib/journal-metadata.ts]
+verified: 2026-12-04 @ 8de0bbb
+code: [app/journals/page.tsx, app/globals.css, components/journals, lib/journal-fetch.ts, lib/journal-query.ts, lib/report-pagination.ts, lib/journal-order.ts, lib/journal-paging.ts, lib/journal-cell-shortcuts.ts, lib/inline-form-navigation.ts, lib/journal-duplicate.ts, lib/journal-lines.ts, lib/ime-free-input.ts, lib/date-input.ts, lib/account-search.ts, lib/amount-sync.ts, lib/reference-number.ts, lib/journal-save.ts, lib/journal-unchanged.ts, lib/csv-export.ts, lib/tax-codes.ts, lib/reports/journal.ts, app/api/pdf/journal/route.ts, components/pdf/documents/JournalDocument.tsx, components/pdf/PDFButton.tsx, components/print/PrintButton.tsx, components/OpeningBalanceImpactNotice.tsx, components/PeriodClosedNotice.tsx, supabase/schema.sql, lib/journal-metadata.ts]
 related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/triggers-constraints.md]
 ---
 
@@ -14,13 +14,14 @@ related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.m
 - 一覧下部の日付・借方・貸方・摘要・補足の欄に入力する。初期状態は借方1行と貸方1行。「借方+」「貸方+」で明細を増やせる。仕訳で補助科目を選んだ場合、明細には補助科目のIDを保存する。
 - 日付は月日3〜4桁または `M/D` 形式で入力でき、会計期の開始月を基準に年を解決する。金額は正の数で、小数第2位まで。借方と貸方が一致することを画面とDBで確認する。税区分候補は会社の事業者タイプに応じて絞る。
 - 借方・貸方が各1行の入力・インライン編集では、金額欄を離れたときや保存時に反対側を補う。変更した金額が正で、反対側が空または変更前の金額と同じときにコピーする。反対側に別の金額がある場合はその入力を保つ。複合仕訳では自動コピーしない。
-- 新規入力は末尾に仮の行を表示し、保存が完了するとDBから返った正式IDと伝票番号に差し替える。採番中の番号は「…」。失敗時は仮の行を除いてエラーを通知する。
+- 新規入力は末尾に仮の行を表示し、保存が完了するとDBから返った正式IDと伝票番号に差し替える。採番中の番号は「…」。保存失敗時は仮の行を除いてエラーを通知する。保存後の再取得では、現在の検索条件に一致する仕訳だけを一覧に残す。
 - 伝票番号は会計期ごとの自動採番。既存仕訳の編集は番号を手入力でき、空欄で保存すると元の番号を維持する。複合仕訳の編集・複製にも番号欄があり、新規扱いの複製では空欄なら採番する。既存の番号なしの仕訳は一覧で「-」と表示する。[採番・保存のDB仕様](../20-database/functions-rpc.md#仕訳保存と伝票番号) を参照。
 
 ## 一覧の検索と並び順
 
 - 検索条件は日付の範囲、明細金額の範囲、摘要の部分一致、科目。親科目を指定するとその補助科目も含む。金額と科目を両方指定した場合、同じ明細が両方の条件を満たす仕訳を表示する。検索条件はURLに反映し、「クリア」で解除する。
-- DB取得時は日付 → 伝票番号（数値順・空欄は最後）→ 作成日時 → IDの昇順。新規保存は検索条件にかかわらず画面の末尾に追加し、最後の表示範囲へ移す。行内編集の保存後は、結果に残る仕訳の並びを維持する。検索やF5で取得順に並び直す。
+- 選択中の会社・期の日付と摘要に合う仕訳を全ページ取得し、対象IDを100件ずつに分けて明細も全ページ取得する。取得した一意IDの数をAPIの総件数と照合し、仕訳ごとに借方・貸方を確認したうえで金額・科目を判定する。採用された仕訳は全明細を表示する。
+- DB取得と出力は日付 → 伝票番号（数値順・空欄は最後）→ 作成日時 → IDの昇順。新規保存・編集・一括変更後は現在の条件で再取得し、画面では結果に残る行の位置を可能な範囲で保つ。検索やF5で取得順に並び直す。
 - 通常は最大12表示行を表示する。複合仕訳の明細は、借方・貸方をそれぞれ行番号順にそろえて並べる。1仕訳の明細を表示範囲の境界で分割せず、13行以上の仕訳もまとめて表示する。
 - 一覧の右端のボタンで、仕訳ごとの補足を開閉する。補足は仕訳単位で、検索条件には含まれない。
 
@@ -56,11 +57,13 @@ related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.m
 
 | 操作 | 出力対象 |
 | --- | --- |
-| 印刷 | 画面の表示範囲にある明細をブラウザーで印刷する。 |
-| PDF | 現在の検索条件をサーバーに送り、仕訳を取得し直す。税区分の表示は略称、名称、IDの順に解決する。ヘッダーと列見出しを各ページに表示する。補足は出力しない。金額範囲は絞り込みに適用するが、PDFの検索条件欄には印字しない。 |
-| CSVエクスポート | 検索条件欄のボタンから、画面で取得済みの一覧全体をUTF-8 BOM付きで出力する。補足と親・補助科目の名前を含み、税区分列は出力しない。[CSVインポート](csv-import.md) の独自形式とは列の構成が異なる。 |
+| 印刷 | 印刷ボタンまたはCtrl+Pで、適用済みの検索条件に一致する全件を印刷専用の表に出力する。会計期と検索条件を掲げ、列見出しを各ページに繰り返す。0件の場合は該当なしと表示する。 |
+| PDF | 適用済みの検索条件をサーバーに送り、画面と共通の処理で仕訳を取得し直す。税区分の表示は略称、名称、IDの順に解決する。ヘッダーと列見出しを各ページに表示する。補足は出力しない。金額範囲は絞り込みに適用するが、PDFの検索条件欄には印字しない。 |
+| CSVエクスポート | 検索条件欄のボタンから、取得が完了した検索結果の全件をUTF-8 BOM付きで出力する。補足と親・補助科目の名前を含み、税区分列は出力しない。[CSVインポート](csv-import.md) の独自形式とは列の構成が異なる。 |
 
 印刷、PDF、CSVには固定IDの全桁と入力日時を含める。印刷とPDFの固定IDは摘要の下に表示し、同じ行の摘要と固定IDを改ページで分けない。複合仕訳のPDFでは継続明細行にも固定IDを表示する。
+
+仕訳の保存・取得が完了するまで出力ボタンは無効になる。取得失敗時は画面から再取得できる。読み込み中や失敗時にCtrl+Pを押すと、印刷には再取得の案内だけが表示される。CSV・印刷は取得済みの確定一覧を使用し、PDFは生成時点のデータを取り直す。媒体間の内容は、出力の間に仕訳や科目マスターが変更されていない状態で照合する。
 
 ## 制約
 
