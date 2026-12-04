@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 40fe5f6
+verified: 2026-12-04 @ e36b1c2
 code: [package.json, package-lock.json, vitest.config.mts, .github/workflows/test.yml, __tests__, lib/journal-lines.ts, components/journals/InlineCompoundEditRow.tsx, components/journals/JournalForm.tsx, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-upload.ts, lib/report-pagination.ts, lib/reports/trial-balance.ts, components/pdf/documents/TrialBalanceDocument.tsx]
 related: [README.md, sql-tests.md, manual-verification.md, ../10-architecture/pdf.md]
 ---
@@ -17,7 +17,9 @@ npm run typecheck
 
 `npm test` は `vitest run`、`npm run typecheck` は `next typegen` に続けて `tsc --noEmit` を実行します。これらにはDB接続やアプリ用の環境変数は不要です。
 
-2026-11-30に `32b7220` のコードで `npm test` を実行し、57ファイル・1,399件が成功しました。環境はWindows・Node.js 24.14.1です。
+2026-12-04に仕訳帳の全件出力（フェーズC、`bd7547c`）のコードで `npm test` を実行し、67ファイル・1,446件が成功しました。`npm run typecheck` も成功しています。500行上限の模擬APIで1,001件以上の仕訳と1仕訳の明細が上限を超える場合を扱うテストは `__tests__/journal-full-output.test.ts` にあります。環境はWindows・Node.js 24.14.1です。
+
+2026-11-30に `32b7220` のコードで `npm test` を実行し、57ファイル・1,399件が成功しました。同じ環境です。
 
 同じ環境で、2026-11-29の負数変換を含む作業ツリー（基点 `f5c68a9`）では55ファイル・1,383件、帳票対応時の `7276fdd` では55ファイル・1,344件、弥生CSVの複合仕訳対応時は53ファイル・1,326件の `npm test` が成功しました。弥生CSVの複合仕訳対応時は `npm run typecheck` と `npm run build` も成功しています。 [SQLテスト](sql-tests.md#記録にある検証範囲) [ブラウザーでの確認](manual-verification.md)
 
