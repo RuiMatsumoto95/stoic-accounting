@@ -11,8 +11,6 @@ import {
   CollapsibleTrigger,
 } from '@/components/ui/collapsible'
 import { Account } from '@/components/journals/JournalLineRow'
-import { JournalEntryWithLines } from '@/components/journals/JournalForm'
-import { exportJournalsToCsv } from '@/lib/csv-export'
 
 export type SearchParams = {
   dateFrom: string
@@ -35,7 +33,7 @@ export const EMPTY_SEARCH: SearchParams = {
 type Props = {
   accounts: Account[]
   params: SearchParams
-  entries: JournalEntryWithLines[]
+  onExportCsv?: () => void
   onSearch: (params: SearchParams) => void
   onClear: () => void
 }
@@ -44,7 +42,7 @@ function hasCondition(params: SearchParams): boolean {
   return Object.values(params).some(v => v !== '')
 }
 
-export default function JournalSearch({ accounts, params, entries, onSearch, onClear }: Props) {
+export default function JournalSearch({ accounts, params, onExportCsv, onSearch, onClear }: Props) {
   const [open, setOpen] = useState(false)
   const [local, setLocal] = useState<SearchParams>(params)
 
@@ -164,8 +162,8 @@ export default function JournalSearch({ accounts, params, entries, onSearch, onC
               <Button
                 size="sm"
                 variant="outline"
-                disabled={entries.length === 0}
-                onClick={() => exportJournalsToCsv(entries, accounts)}
+                disabled={!onExportCsv}
+                onClick={onExportCsv}
               >
                 CSVエクスポート
               </Button>

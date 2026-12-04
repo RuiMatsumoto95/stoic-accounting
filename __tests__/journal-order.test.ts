@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { JournalEntryWithLines as Entry } from '@/components/journals/JournalForm'
-import { applyJournalFetch, classifyF5, commitEntry, getFetchKeepIds, isLatestFetch, keepCurrentOrder, reorderWithFetched, shouldApplyReload } from '@/lib/journal-order'
+import { applyJournalFetch, classifyF5, commitEntry, isLatestFetch, keepCurrentOrder, reorderWithFetched, shouldApplyReload } from '@/lib/journal-order'
 
 const entry = (id: string, date = '2026-04-01'): Entry => ({
   id, date, description: id, reference_number: null, supplement: null, is_opening_balance: false, journal_lines: [],
@@ -123,15 +123,12 @@ describe('取得順と保存完了の競合', () => {
   for (const merge of [keepCurrentOrder, reorderWithFetched]) {
     describe(merge.name, () => {
       it('検索条件外でも保存中の仮IDを残す', () => {
-        const keepIds = getFetchKeepIds(new Set(['temp']), new Map(), 1)
-        expect(ids(merge(current, fetched, keepIds))).toEqual(['april', 'temp'])
+        expect(ids(merge(current, fetched, new Set(['temp'])))).toEqual(['april', 'temp'])
       })
 
-      it('取得開始後に完了した正式IDを残し、次の取得では検索条件に従う', () => {
+      it('最新の取得結果に含まれない保存済みの正式IDは除く', () => {
         const committed = commitEntry(current, 'temp', entry('real', '2026-06-05'))
-        const at = new Map([['real', 1]])
-        expect(ids(merge(committed, fetched, getFetchKeepIds(new Set(), at, 1)))).toEqual(['april', 'real'])
-        expect(ids(merge(committed, fetched, getFetchKeepIds(new Set(), at, 2)))).toEqual(['april'])
+        expect(ids(merge(committed, fetched, new Set()))).toEqual(['april'])
       })
 
       it('取得結果に正式IDがあれば二重に追加しない', () => {

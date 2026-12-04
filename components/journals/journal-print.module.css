@@ -1,0 +1,40 @@
+.conditions {
+  margin-bottom: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  font-size: 8pt;
+}
+
+.table thead {
+  display: table-header-group;
+}
+
+.table tr {
+  break-inside: avoid;
+}
+
+.table th,
+.table td {
+  border: 1px solid #aaa;
+  padding: 2pt 3pt;
+  vertical-align: top;
+  overflow-wrap: anywhere;
+}
+
+.date { width: 12%; }
+.reference { width: 8%; }
+.account { width: 13%; }
+
+.amount {
+  width: 13%;
+  text-align: right;
+}
+
+.metadata {
+  font-size: 7pt;
+}

@@ -30,6 +30,7 @@ export function companyDb(seed: Record<string, Row[]>) {
     order(column: string, options?: { ascending: boolean }) { this.ordering = { column, ascending: options?.ascending ?? true }; return this }
     limit(max: number) { this.max = max; return this }
     range(from: number, to: number) { this.bounds = [from, to]; return this }
+    overrideTypes() { return this }
     single() { this.singleRow = true; return this }
     insert(values: Row | Row[]) { this.operation = 'insert'; this.values = values; return this }
     update(values: Row) { this.operation = 'update'; this.values = values; return this }

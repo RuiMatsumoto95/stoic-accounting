@@ -16,6 +16,9 @@ import { Account } from '@/components/journals/JournalLineRow'
 import { useCurrentPeriod } from '@/contexts/FiscalPeriodContext'
 import { getTaxMethod, getAllTaxCodes, TaxMethod, TaxCode } from '@/lib/tax-codes'
 import JournalSearch, { SearchParams, EMPTY_SEARCH } from '@/components/journals/JournalSearch'
+import JournalPrint from '@/components/journals/JournalPrint'
+import { exportJournalsToCsv } from '@/lib/csv-export'
+import type { JournalAccount } from '@/lib/journal-query'
 import PrintButton from '@/components/print/PrintButton'
 import PDFButton from '@/components/pdf/PDFButton'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
@@ -31,7 +34,27 @@ import OpeningBalanceImpactNotice from '@/components/OpeningBalanceImpactNotice'
 import PeriodClosedNotice from '@/components/PeriodClosedNotice'
 import { isPeriodClosed } from '@/lib/period-close-state'
 import { entryToInlineDraft, isSimpleEntry, type InlineDraft } from '@/lib/journal-duplicate'
-import { applyJournalFetch, applySavedJournalInputTimestamp, classifyF5, commitEntry, getFetchKeepIds, isLatestFetch, shouldApplyReload, type JournalFetchResult } from '@/lib/journal-order'
+import { applyJournalFetch, applySavedJournalInputTimestamp, classifyF5, commitEntry, isLatestFetch, shouldApplyReload } from '@/lib/journal-order'
+
+type JournalOutput = {
+  companyId: string
+  periodId: string
+  params: SearchParams
+  entries: JournalEntryWithLines[]
+  accounts: JournalAccount[]
+  accountName: string
+}
+
+function readSearchParams(params: Pick<URLSearchParams, 'get'>): SearchParams {
+  return {
+    dateFrom: params.get('dateFrom') ?? '',
+    dateTo: params.get('dateTo') ?? '',
+    amountMin: params.get('amountMin') ?? '',
+    amountMax: params.get('amountMax') ?? '',
+    keyword: params.get('keyword') ?? '',
+    accountId: params.get('accountId') ?? '',
+  }
+}
 
 function JournalsContent() {
   const company = useCompany()
@@ -51,18 +74,33 @@ function JournalsContent() {
   const reloadRef = useRef<() => void>(() => {})
   const pendingIdsRef = useRef(new Set<string>())
   const batchWritePendingRef = useRef(false)
-  const committedAtRef = useRef(new Map<string, number>())
+  const [pendingWrites, setPendingWrites] = useState(0)
+  const refreshAfterWriteRef = useRef<(companyId: string, periodId?: string) => Promise<boolean>>(async () => false)
+  const scopeRef = useRef({ companyId: company.id, periodId: period?.id })
+  scopeRef.current = { companyId: company.id, periodId: period?.id }
   const [lastPageRequest, setLastPageRequest] = useState(0)
 
   const [accounts, setAccounts] = useState<Account[]>([])
   const [allTaxCodes, setAllTaxCodes] = useState<TaxCode[]>([])
   const [taxMethod, setTaxMethod] = useState<TaxMethod>('EXEMPT')
   const [listState, setListState] = useState<{
-    entries: JournalEntryWithLines[]; reloadViewportRequest: ReloadViewportRequest | null
-  }>({ entries: [], reloadViewportRequest: null })
-  const { entries, reloadViewportRequest } = listState
+    companyId: string
+    periodId?: string
+    entries: JournalEntryWithLines[]
+    reloadViewportRequest: ReloadViewportRequest | null
+    output: JournalOutput | null
+    fetching: boolean
+    fetchError: string | null
+  }>({ companyId: company.id, periodId: period?.id, entries: [], reloadViewportRequest: null, output: null, fetching: false, fetchError: null })
+  const { output, fetching } = listState
+  const ownList = listState.companyId === company.id && listState.periodId === period?.id
+  const entries = ownList ? listState.entries : []
+  const reloadViewportRequest = ownList ? listState.reloadViewportRequest : null
+  const fetchError = ownList ? listState.fetchError : null
   const setEntries = (update: (current: JournalEntryWithLines[]) => JournalEntryWithLines[]) => {
-    setListState(current => ({ ...current, entries: update(current.entries) }))
+    setListState(current => current.companyId === company.id && current.periodId === period?.id
+      ? { ...current, entries: update(current.entries) }
+      : current)
   }
   const [showForm, setShowForm] = useState(false)
   const showFormRef = useRef(showForm)
@@ -72,7 +110,8 @@ function JournalsContent() {
   const [duplicateRequest, setDuplicateRequest] = useState<{ seq: number; draft: InlineDraft } | null>(null)
   const duplicateSeqRef = useRef(0)
   const [loading, setLoading] = useState(true)
-  const [searchParams, setSearchParams] = useState<SearchParams>(EMPTY_SEARCH)
+  const [searchParams, setSearchParams] = useState(() => readSearchParams(searchParamsUrl))
+  const requestedParamsRef = useRef(searchParams)
   const [descriptionSuggestions, setDescriptionSuggestions] = useState<string[]>([])
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set())
@@ -118,61 +157,61 @@ function JournalsContent() {
     setDescriptionSuggestions(suggestions)
   }, [company.id])
 
-  function applyEntries(seq: number, result: JournalFetchResult, keepOrder: boolean, reload: boolean): boolean {
-    const latestSeq = latestFetchSeq.current
-    if (!isLatestFetch(seq, latestSeq) || !result.ok) return false
-    const list = journalListRef.current
-    if (reload && (!list || !shouldApplyReload({
-      seq, latestSeq, editing: list.isEditing(), formOpen: showFormRef.current, pendingFocus: list.hasPendingFocus(),
-    }))) return false
-    // 取得中の移動を尊重し、反映の直前に記録する。
-    const viewport = reload && list ? list.captureViewport() : null
-    const keepIds = getFetchKeepIds(pendingIdsRef.current, committedAtRef.current, seq)
-    // 復元要求は対応する取得結果と一緒に反映する。
-    setListState(current => ({
-      entries: applyJournalFetch(current.entries, result, { seq, latestSeq, keepIds, keepOrder }),
-      reloadViewportRequest: viewport ? { seq, viewport } : null,
-    }))
-    return true
-  }
-
-  async function fetchEntries(params: SearchParams, currentAccounts: Account[], {
+  async function fetchEntries(params: SearchParams, {
     showLoading = true, keepOrder = false, reload = false,
   }: { showLoading?: boolean; keepOrder?: boolean; reload?: boolean } = {}) {
-    const seq = ++latestFetchSeq.current
     if (!period) { setLoading(false); return false }
-    // 古い取得は反映されないため、その取得だけが必要とする履歴を解放する。
-    for (const [id, at] of committedAtRef.current) {
-      if (at < seq) committedAtRef.current.delete(id)
-    }
+    const seq = ++latestFetchSeq.current
+    const { id: periodId } = period
+    const companyId = company.id
+    const isCurrentRequest = () => isLatestFetch(seq, latestFetchSeq.current)
+      && scopeRef.current.companyId === companyId && scopeRef.current.periodId === periodId
     activeFetchesRef.current.add(seq)
+    setListState(current => current.companyId === companyId && current.periodId === periodId
+      ? { ...current, fetching: true }
+      : { companyId, periodId, entries: [], reloadViewportRequest: null, output: null, fetching: true, fetchError: null })
     if (showLoading) setLoading(true)
     try {
-      const result = await readJournalEntries(period.id, params, currentAccounts, company.id)
+      const result = await readJournalEntries(periodId, params, companyId)
+      if (!isCurrentRequest()) return false
       if (!result.ok) {
         console.error(result.error)
-        if (reload && isLatestFetch(seq, latestFetchSeq.current)) toast.error('仕訳の再取得に失敗しました。再度お試しください。')
+        const reason = result.error instanceof Error ? result.error.message : '保存済みの仕訳を読み込めませんでした。'
+        setListState(current => ({ ...current, fetchError: reason }))
         return false
       }
-      return applyEntries(seq, result, keepOrder, reload)
+      const list = journalListRef.current
+      const latestSeq = latestFetchSeq.current
+      if (reload && (!list || !shouldApplyReload({
+        seq, latestSeq, editing: list.isEditing(), formOpen: showFormRef.current, pendingFocus: list.hasPendingFocus(),
+      }))) return false
+      // 取得中の移動と保存中の仮行を尊重する。確定一覧にはDBから届いた行だけを入れる。
+      const viewport = reload && list ? list.captureViewport() : null
+      const keepIds = new Set(pendingIdsRef.current)
+      const output = { companyId, periodId, params, entries: result.entries, accounts: result.accounts, accountName: result.accountName }
+      setListState(current => ({
+        companyId,
+        periodId,
+        entries: applyJournalFetch(current.entries, result, { seq, latestSeq, keepIds, keepOrder }),
+        reloadViewportRequest: viewport ? { seq, viewport } : null,
+        output,
+        fetching: false,
+        fetchError: null,
+      }))
+      setSelectedIds(current => {
+        if (current.size === 0) return current
+        const retained = new Set(result.entries.filter(entry => current.has(entry.id)).map(entry => entry.id))
+        return retained.size === current.size ? current : retained
+      })
+      return true
     } finally {
       activeFetchesRef.current.delete(seq)
-      if (isLatestFetch(seq, latestFetchSeq.current)) setLoading(false)
+      if (isCurrentRequest()) {
+        setListState(current => current.fetching ? { ...current, fetching: false } : current)
+        setLoading(false)
+      }
     }
   }
-
-  // URLから検索条件を復元（初回マウント時のみ）
-  useEffect(() => {
-    const params: SearchParams = {
-      dateFrom:  searchParamsUrl.get('dateFrom')  ?? '',
-      dateTo:    searchParamsUrl.get('dateTo')    ?? '',
-      amountMin: searchParamsUrl.get('amountMin') ?? '',
-      amountMax: searchParamsUrl.get('amountMax') ?? '',
-      keyword:   searchParamsUrl.get('keyword')   ?? '',
-      accountId: searchParamsUrl.get('accountId') ?? '',
-    }
-    setSearchParams(params)
-  }, [company.id]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     fetchAccounts()
@@ -183,10 +222,16 @@ function JournalsContent() {
   }, [fetchAccounts, fetchDescriptionSuggestions, company.id, company.tax_method])
 
   useEffect(() => {
-    if (period) fetchEntries(searchParams, accounts)
-  }, [period]) // eslint-disable-line react-hooks/exhaustive-deps
+    void fetchEntries(requestedParamsRef.current)
+  }, [company.id, period?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  refreshAfterWriteRef.current = (companyId, periodId) => {
+    if (company.id !== companyId || period?.id !== periodId) return Promise.resolve(false)
+    return fetchEntries(requestedParamsRef.current, { showLoading: false, keepOrder: true })
+  }
 
   const handleSearch = async (params: SearchParams) => {
+    requestedParamsRef.current = params
     setSearchParams(params)
     const urlParams = new URLSearchParams()
     if (params.dateFrom)  urlParams.set('dateFrom',  params.dateFrom)
@@ -197,19 +242,20 @@ function JournalsContent() {
     if (params.accountId) urlParams.set('accountId', params.accountId)
     const qs = urlParams.toString()
     router.replace(qs ? `/journals?${qs}` : '/journals', { scroll: false })
-    const applied = await fetchEntries(params, accounts)
+    const applied = await fetchEntries(params)
     if (!applied) return
     setTimeout(() => {
-      if (!showForm) {
+      if (!showFormRef.current && !journalListRef.current?.isEditing()) {
         journalListRef.current?.focusFirstDebitCell()
       }
     }, 0)
   }
 
   const handleClear = () => {
+    requestedParamsRef.current = EMPTY_SEARCH
     setSearchParams(EMPTY_SEARCH)
     router.replace('/journals', { scroll: false })
-    fetchEntries(EMPTY_SEARCH, accounts)
+    void fetchEntries(EMPTY_SEARCH)
   }
 
   function mergeDescriptionSuggestion(prev: string[], text: string): string[] {
@@ -233,10 +279,10 @@ function JournalsContent() {
   }
   const handleNewCommit = (tempId: string, realEntry: JournalEntryWithLines) => {
     pendingIdsRef.current.delete(tempId)
-    committedAtRef.current.set(realEntry.id, latestFetchSeq.current)
     setEntries(prev => commitEntry(prev, tempId, { ...realEntry, inputTimestampStatus: 'loading' }))
     setDescriptionSuggestions(prev => mergeDescriptionSuggestion(prev, realEntry.description))
     if (period) void refreshInputTimestamp(realEntry.id, period.id)
+    void refreshAfterWriteRef.current(company.id, period?.id)
   }
   const handleNewRollback = (tempId: string) => {
     pendingIdsRef.current.delete(tempId)
@@ -250,6 +296,7 @@ function JournalsContent() {
     setDuplicateSource(null)
     setEntries(prev => prev.map(e => e.id === savedEntry.id ? savedEntry : e))
     setDescriptionSuggestions(prev => mergeDescriptionSuggestion(prev, savedEntry.description))
+    void refreshAfterWriteRef.current(company.id, period?.id)
   }
 
   const handleCancel = () => {
@@ -307,11 +354,13 @@ function JournalsContent() {
     if (!deleteTargetId || batchWritePendingRef.current) return
     const id = deleteTargetId
     batchWritePendingRef.current = true
+    setPendingWrites(count => count + 1)
     setDeleteTargetId(null)
     try {
       await bulkDeleteJournalEntries(company.id, [id])
       setEntries(prev => prev.filter(e => e.id !== id))
       toast.success('仕訳を削除しました')
+      await refreshAfterWriteRef.current(company.id, period?.id)
     } catch (e) {
       console.error(e)
       if (isAppError(e)) {
@@ -321,6 +370,7 @@ function JournalsContent() {
       }
     } finally {
       batchWritePendingRef.current = false
+      setPendingWrites(count => count - 1)
     }
   }
 
@@ -350,6 +400,7 @@ function JournalsContent() {
     if (closed) { toast.error(ERROR_CODES.PERIOD_CLOSED.message); return }
     if (selectedIds.size === 0 || batchWritePendingRef.current) return
     batchWritePendingRef.current = true
+    setPendingWrites(count => count + 1)
     setBulkDeleteDialogOpen(false)
     try {
       const ids = [...selectedIds]
@@ -357,11 +408,13 @@ function JournalsContent() {
       setEntries(prev => prev.filter(e => !ids.includes(e.id)))
       setSelectedIds(new Set())
       toast.success(`${ids.length}件の仕訳を削除しました`)
+      await refreshAfterWriteRef.current(company.id, period?.id)
     } catch (e) {
       console.error(e)
       toast.error(isAppError(e) ? e.message : '削除に失敗しました')
     } finally {
       batchWritePendingRef.current = false
+      setPendingWrites(count => count - 1)
     }
   }
 
@@ -380,6 +433,7 @@ function JournalsContent() {
       }
     }
     batchWritePendingRef.current = true
+    setPendingWrites(count => count + 1)
     setBulkEditDialogOpen(false)
     try {
       const ids = [...selectedIds]
@@ -399,35 +453,41 @@ function JournalsContent() {
       }))
       setSelectedIds(new Set())
       toast.success(`${ids.length}件の仕訳を更新しました`)
+      await refreshAfterWriteRef.current(company.id, period?.id)
     } catch (e) {
       console.error(e)
       toast.error(isAppError(e) && e.code !== 'DB_QUERY_FAILED' ? e.message : '更新に失敗しました')
     } finally {
       batchWritePendingRef.current = false
+      setPendingWrites(count => count - 1)
     }
   }
 
   const handleInlineEditSave = async (updated: JournalEntryWithLines, referenceNumber: number | null): Promise<boolean> => {
-    const saved = await saveJournalEdit({
-      entryId: updated.id,
-      isOpeningBalance: updated.is_opening_balance,
-      date: updated.date,
-      description: updated.description,
-      referenceNumber,
-      supplement: updated.supplement ?? '',
-      lines: updated.journal_lines.map(l => ({
-        side: l.side,
-        account_id: l.account_id,
-        amount: l.amount,
-        tax_code: l.tax_code,
-      })),
-    })
-    if (!saved) return false
+    setPendingWrites(count => count + 1)
+    try {
+      const saved = await saveJournalEdit({
+        entryId: updated.id,
+        isOpeningBalance: updated.is_opening_balance,
+        date: updated.date,
+        description: updated.description,
+        referenceNumber,
+        supplement: updated.supplement ?? '',
+        lines: updated.journal_lines.map(l => ({
+          side: l.side,
+          account_id: l.account_id,
+          amount: l.amount,
+          tax_code: l.tax_code,
+        })),
+      })
+      if (!saved) return false
 
-    // 再取得のloading表示で一覧を外すと、編集行のフォーカス復元ができない。
-    await fetchEntries(searchParams, accounts, { showLoading: false, keepOrder: true })
-    setDescriptionSuggestions(prev => mergeDescriptionSuggestion(prev, updated.description))
-    return true
+      await refreshAfterWriteRef.current(company.id, period?.id)
+      setDescriptionSuggestions(prev => mergeDescriptionSuggestion(prev, updated.description))
+      return true
+    } finally {
+      setPendingWrites(count => count - 1)
+    }
   }
 
   const handleInlineEditStart = () => {
@@ -438,8 +498,8 @@ function JournalsContent() {
     // 現状は何もしない
   }
 
-  // ショートカットのeffectから、実行時点の検索・期間・科目を参照する。
-  reloadRef.current = () => { void fetchEntries(searchParams, accounts, { showLoading: false, reload: true }) }
+  // ショートカットのeffectから、実行時点の検索条件・期間を参照する。
+  reloadRef.current = () => { void fetchEntries(requestedParamsRef.current, { showLoading: false, reload: true }) }
 
   useEffect(() => {
     const handleF5 = (e: KeyboardEvent) => {
@@ -519,38 +579,20 @@ function JournalsContent() {
     }
   }, [showForm, closed])
 
-  // PDF URL を組み立て
-  const buildPdfHref = (): string => {
-    if (!period) return ''
-    const p = new URLSearchParams()
-    p.set('periodId', period.id)
-    p.set('periodName', period.name)
-    if (searchParams.dateFrom)  p.set('dateFrom',  searchParams.dateFrom)
-    if (searchParams.dateTo)    p.set('dateTo',    searchParams.dateTo)
-    if (searchParams.keyword)   p.set('keyword',   searchParams.keyword)
-    if (searchParams.accountId) p.set('accountId', searchParams.accountId)
-    if (searchParams.amountMin) p.set('amountMin', searchParams.amountMin)
-    if (searchParams.amountMax) p.set('amountMax', searchParams.amountMax)
-    return `/api/pdf/journal?${p.toString()}`
-  }
+  const outputReady = output && output.companyId === company.id && output.periodId === period?.id
+    && output.params === searchParams && !fetching && !fetchError && pendingWrites === 0 && pendingIdsRef.current.size === 0
+  const confirmed = outputReady ? output : null
 
-  // 印刷専用の検索条件テキスト
-  const buildPrintConditions = (): string => {
+  const buildPrintConditions = ({ params, accountName }: JournalOutput): string => {
     const parts: string[] = []
-    if (searchParams.dateFrom || searchParams.dateTo) {
-      const from = searchParams.dateFrom.replace(/-/g, '/')
-      const to   = searchParams.dateTo.replace(/-/g, '/')
+    if (params.dateFrom || params.dateTo) {
+      const from = params.dateFrom.replaceAll('-', '/')
+      const to = params.dateTo.replaceAll('-', '/')
       parts.push(`期間: ${from}〜${to}`)
     }
-    if (searchParams.keyword) parts.push(`摘要: ${searchParams.keyword}`)
-    if (searchParams.accountId) {
-      const acct = accounts.find(a => a.id === searchParams.accountId)
-      if (acct) {
-        const parent = accounts.find(a => a.id === acct.parent_id)
-        const label = parent ? `${parent.name}/${acct.name}` : acct.name
-        parts.push(`科目: ${label}`)
-      }
-    }
+    if (params.keyword) parts.push(`摘要: ${params.keyword}`)
+    if (accountName) parts.push(`科目: ${accountName}`)
+    if (params.amountMin || params.amountMax) parts.push(`金額: ${params.amountMin}〜${params.amountMax}`)
     return parts.join('　')
   }
 
@@ -559,24 +601,20 @@ function JournalsContent() {
       <datalist id="desc-suggestions">
         {descriptionSuggestions.map(s => <option key={s} value={s} />)}
       </datalist>
-      {/* 印刷時のみ表示するタイトル */}
-      <div className="print-title mb-4">
-        <h2 className="text-xl font-bold">仕訳日記帳</h2>
-        {period && <p className="text-sm mt-1">{period.name}</p>}
-      </div>
-      {buildPrintConditions() && (
-        <div className="print-only text-sm text-muted-foreground mb-4">
-          {buildPrintConditions()}
-        </div>
-      )}
+      <JournalPrint
+        data={confirmed ? { ...confirmed, conditions: buildPrintConditions(confirmed) } : null}
+        periodName={period?.name ?? ''}
+        taxCodes={allTaxCodes}
+      />
 
       {/* 画面表示用ヘッダー（印刷時は非表示） */}
       <div className="flex items-center justify-between mb-6 no-print">
         <h1 className="text-2xl font-bold">仕訳日記帳</h1>
         <div className="flex items-center gap-2">
-          <PrintButton />
+          <PrintButton disabled={!confirmed} />
           <PDFButton
-            href={buildPdfHref()}
+            disabled={!confirmed}
+            href={confirmed ? `/api/pdf/journal?${new URLSearchParams({ periodId: confirmed.periodId, ...confirmed.params })}` : ''}
             filename={`仕訳日記帳_${period?.name ?? ''}.pdf`}
           />
         </div>
@@ -605,7 +643,7 @@ function JournalsContent() {
         <JournalSearch
           accounts={accounts}
           params={searchParams}
-          entries={entries}
+          onExportCsv={confirmed?.entries.length ? () => exportJournalsToCsv(confirmed.entries, confirmed.accounts) : undefined}
           onSearch={handleSearch}
           onClear={handleClear}
         />
@@ -626,48 +664,56 @@ function JournalsContent() {
         </div>
       )}
 
-      {loading && <p className="text-muted-foreground text-sm">読み込み中...</p>}
-      <JournalList
-        readOnly={closed}
-        ref={journalListRef}
-        entries={entries}
-        lastPageRequest={lastPageRequest}
-        reloadViewportRequest={reloadViewportRequest}
-        accounts={accounts}
-        allTaxCodes={allTaxCodes}
-        taxMethod={taxMethod}
-        onDelete={handleDelete}
-        onDuplicate={handleDuplicate}
-        onRetryInputTimestamp={entryId => { if (period) void refreshInputTimestamp(entryId, period.id) }}
-        showInlineForm={!showForm}
-        showForm={showForm}
-        onInlineEditSave={handleInlineEditSave}
-        onInlineEditStart={handleInlineEditStart}
-        onInlineEditEnd={handleInlineEditEnd}
-        selectedIds={selectedIds}
-        onToggleSelect={handleToggleSelect}
-        onToggleAll={handleToggleAll}
-        onNavigateToInlineForm={() => {
-          if (!showForm) inlineFormRef.current?.focusDate()
-        }}
-        inlineFormRows={
-          <InlineJournalForm
-            ref={inlineFormRef}
-            duplicateRequest={duplicateRequest}
-            onDuplicateApplied={handleDuplicateApplied}
-            accounts={accounts}
-            allTaxCodes={allTaxCodes}
-            taxMethod={taxMethod}
-            onNewAdd={handleNewAdd}
-            onNewCommit={handleNewCommit}
-            onNewRollback={handleNewRollback}
-            onNavigateUp={col => journalListRef.current?.focusLastEntryCell(col)}
-          />
-        }
-      />
+      {loading && <p className="no-print text-muted-foreground text-sm">読み込み中...</p>}
+      {fetchError && (
+        <div role="alert" className="no-print mb-2 flex items-center gap-3 text-sm">
+          <span>仕訳の取得に失敗しました。{fetchError}</span>
+          <Button size="sm" variant="outline" disabled={fetching} onClick={() => void fetchEntries(requestedParamsRef.current)}>再取得</Button>
+        </div>
+      )}
+      <div className="no-print">
+        <JournalList
+          readOnly={closed}
+          ref={journalListRef}
+          entries={entries}
+          lastPageRequest={lastPageRequest}
+          reloadViewportRequest={reloadViewportRequest}
+          accounts={accounts}
+          allTaxCodes={allTaxCodes}
+          taxMethod={taxMethod}
+          onDelete={handleDelete}
+          onDuplicate={handleDuplicate}
+          onRetryInputTimestamp={entryId => { if (period) void refreshInputTimestamp(entryId, period.id) }}
+          showInlineForm={!showForm}
+          showForm={showForm}
+          onInlineEditSave={handleInlineEditSave}
+          onInlineEditStart={handleInlineEditStart}
+          onInlineEditEnd={handleInlineEditEnd}
+          selectedIds={selectedIds}
+          onToggleSelect={handleToggleSelect}
+          onToggleAll={handleToggleAll}
+          onNavigateToInlineForm={() => {
+            if (!showForm) inlineFormRef.current?.focusDate()
+          }}
+          inlineFormRows={
+            <InlineJournalForm
+              ref={inlineFormRef}
+              duplicateRequest={duplicateRequest}
+              onDuplicateApplied={handleDuplicateApplied}
+              accounts={accounts}
+              allTaxCodes={allTaxCodes}
+              taxMethod={taxMethod}
+              onNewAdd={handleNewAdd}
+              onNewCommit={handleNewCommit}
+              onNewRollback={handleNewRollback}
+              onNavigateUp={col => journalListRef.current?.focusLastEntryCell(col)}
+            />
+          }
+        />
+      </div>
 
       <Dialog open={deleteTargetId !== null} onOpenChange={(open) => { if (!open) setDeleteTargetId(null) }}>
-        <DialogContent>
+        <DialogContent className="no-print">
           <DialogHeader>
             <DialogTitle>仕訳の削除</DialogTitle>
           </DialogHeader>
@@ -680,7 +726,7 @@ function JournalsContent() {
       </Dialog>
 
       <Dialog open={bulkDeleteDialogOpen} onOpenChange={setBulkDeleteDialogOpen}>
-        <DialogContent>
+        <DialogContent className="no-print">
           <DialogHeader>
             <DialogTitle>一括削除</DialogTitle>
           </DialogHeader>
@@ -693,7 +739,7 @@ function JournalsContent() {
       </Dialog>
 
       <Dialog open={bulkEditDialogOpen} onOpenChange={setBulkEditDialogOpen}>
-        <DialogContent>
+        <DialogContent className="no-print">
           <DialogHeader>
             <DialogTitle>一括変更（{selectedIds.size}件）</DialogTitle>
           </DialogHeader>

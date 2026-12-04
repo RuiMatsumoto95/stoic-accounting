@@ -7,9 +7,10 @@ import { Button } from '@/components/ui/button'
 type Props = {
   href: string
   filename?: string
+  disabled?: boolean
 }
 
-export default function PDFButton({ href, filename = 'document.pdf' }: Props) {
+export default function PDFButton({ href, filename = 'document.pdf', disabled = false }: Props) {
   const [loading, setLoading] = useState(false)
 
   const handleClick = async () => {
@@ -43,7 +44,7 @@ export default function PDFButton({ href, filename = 'document.pdf' }: Props) {
       size="sm"
       className="no-print"
       onClick={handleClick}
-      disabled={loading}
+      disabled={disabled || loading}
     >
       <FileDown className="h-4 w-4 mr-1" />
       {loading ? '生成中...' : 'PDF'}

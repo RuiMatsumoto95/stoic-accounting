@@ -1,10 +1,12 @@
 import { cloneElement, type ReactElement } from 'react'
+import { appendFileSync } from 'node:fs'
 import { renderToBuffer, type DocumentProps } from '@react-pdf/renderer'
 import { expect, it } from 'vitest'
 import { JournalDocument } from '@/components/pdf/documents/JournalDocument'
 import { LedgerDocument } from '@/components/pdf/documents/LedgerDocument'
 import { SubsidiaryLedgerDocument } from '@/components/pdf/documents/SubsidiaryLedgerDocument'
 import { registerFonts } from '@/lib/pdf/fonts'
+import type { JournalDisplayRow } from '@/lib/reports/journal'
 
 type LayoutNode = { value?: string; children?: LayoutNode[] }
 
@@ -57,3 +59,62 @@ it('複数ページの各帳簿PDFで、全桁UUIDと摘要が同じページに
     }
   }
 }, 20000)
+
+it('仕訳帳PDFで1,001件以上を改ページし、複合仕訳の継続明細も固定IDとともに載せる', async () => {
+  registerFonts()
+  const benchmark = process.env.JOURNAL_PDF_BENCH
+  const entryCount = benchmark === '3000' ? 3000 : 1001
+  const entries = Array.from({ length: entryCount }, (_, index): JournalDisplayRow => ({
+    isFirstRow: true, isLastRowOfEntry: true,
+    entryId: `12345678-aaaa-4000-8000-${String(index).padStart(12, '0')}`,
+    date: '2026-04-01', createdAt: '2026-12-04T00:00:00Z', referenceNumber: String(index + 1),
+    description: `【摘要${String(index).padStart(4, '0')}】年間出力の検証`, isOpeningBalance: false,
+    debitAccountDisplay: '借方科目検証', debitAmount: 100, debitTaxCode: null,
+    creditAccountDisplay: '貸方科目検証', creditAmount: 100, creditTaxCode: null,
+  }))
+  const compound = entries[0]
+  const continuationCount = 270
+  const continuations = Array.from({ length: continuationCount }, (_, index): JournalDisplayRow => ({
+    ...compound, isFirstRow: false, isLastRowOfEntry: index === continuationCount - 1,
+    debitAccountDisplay: `継借${String(index).padStart(3, '0')}`,
+    creditAccountDisplay: `継貸${String(index).padStart(3, '0')}`,
+  }))
+  const doc = JournalDocument({ report: {
+    periodName: '検証期',
+    filters: { dateFrom: '', dateTo: '', keyword: '', accountName: '' },
+    rows: [{ ...compound, isLastRowOfEntry: false }, ...continuations, ...entries.slice(1)],
+  } })
+  let pages: string[] = []
+  const rssBefore = process.memoryUsage().rss
+  const started = performance.now()
+  const buffer = await renderToBuffer(cloneElement(doc as ReactElement<DocumentProps>, {
+    onRender: result => {
+      const layout = (result as { _INTERNAL__LAYOUT__DATA_: LayoutNode })._INTERNAL__LAYOUT__DATA_
+      pages = (layout.children ?? []).map(pageText)
+    },
+  }))
+  if (benchmark) {
+    const metrics = JSON.stringify({
+      entryCount, pages: pages.length, elapsedMs: Math.round(performance.now() - started),
+      rssBeforeBytes: rssBefore, rssAfterBytes: process.memoryUsage().rss,
+      processMaxRssKiB: process.resourceUsage().maxRSS, pdfBytes: buffer.byteLength,
+    })
+    console.info(metrics)
+    if (process.env.JOURNAL_PDF_BENCH_FILE) appendFileSync(process.env.JOURNAL_PDF_BENCH_FILE, `${metrics}\n`)
+  }
+
+  expect(buffer.subarray(0, 5).toString()).toBe('%PDF-')
+  expect(pages.length).toBeGreaterThan(1)
+  expect(pages.at(-1)).toContain(entries.at(-1)?.entryId)
+  expect(pages.at(-1)).toContain(`${pages.length} / ${pages.length}`)
+  expect(pages[0]).toContain('2026/12/04 09:00:00')
+  expect(new Set(pages.flatMap(page => page.match(/12345678-aaaa-4000-8000-\d{12}/g) ?? [])))
+    .toEqual(new Set(entries.map(entry => entry.entryId)))
+  const continuationPages = pages.filter(page => page.includes('継借'))
+  expect(continuationPages.length).toBeGreaterThan(1)
+  for (const row of continuations) {
+    const page = continuationPages.find(text => text.includes(row.debitAccountDisplay))
+    expect(page).toContain(row.creditAccountDisplay)
+    expect(page).toContain(compound.entryId)
+  }
+}, process.env.JOURNAL_PDF_BENCH ? 600_000 : 120_000)

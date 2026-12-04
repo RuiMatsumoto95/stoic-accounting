@@ -40,10 +40,6 @@ export function reorderWithFetched(current: Entry[], fetched: Entry[], keepIds: 
   return [...fetched, ...current.filter(entry => keepIds.has(entry.id) && !fetchedIds.has(entry.id))]
 }
 
-export function getFetchKeepIds(pendingIds: ReadonlySet<string>, committedAt: ReadonlyMap<string, number>, seq: number): Set<string> {
-  return new Set([...pendingIds, ...[...committedAt].filter(([, at]) => at >= seq).map(([id]) => id)])
-}
-
 export function isLatestFetch(seq: number, latestSeq: number): boolean {
   return seq === latestSeq
 }

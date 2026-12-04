@@ -32,27 +32,28 @@ const from = vi.mocked(supabase.from)
 const params = { periodId: 'fixture-period', periodName: '架空の会計期間' }
 let taxError: { message: string } | null
 let referenceNumber: number | null
-let linesResult: { data: { entry_id: string }[] | null; error: { message: string } | null }
+const lines = [
+  { id: 'debit', entry_id: 'fixture-entry', line_number: 1, side: 'DEBIT', amount: 11000, tax_code: 'PROP_PURCHASE_10', accounts: null },
+  { id: 'credit', entry_id: 'fixture-entry', line_number: 2, side: 'CREDIT', amount: 11000, tax_code: 'OUT_OF_SCOPE', accounts: null },
+]
+let linesResult: { data: typeof lines | null; count: number | null; error: { message: string } | null }
 const orders: [string, unknown][] = []
 const entryInCalls: [string, string[]][] = []
 
 beforeEach(() => {
   taxError = null
   referenceNumber = null
-  linesResult = { data: [], error: null }
+  linesResult = { data: lines, count: lines.length, error: null }
   orders.length = 0
   entryInCalls.length = 0
   from.mockReset()
   from.mockImplementation(table => {
     const result = table === 'journal_lines' ? linesResult : {
       error: table === 'tax_codes' ? taxError : null,
+      count: table === 'journal_entries' ? 1 : 0,
       data: table === 'fiscal_periods' ? { company_id: 'fixture-company' } : table === 'tax_codes' ? taxCodes : table === 'journal_entries' ? [{
         id: 'fixture-entry', date: '2026-04-01', description: '架空の取引',
         reference_number: referenceNumber, is_opening_balance: false,
-        journal_lines: [
-          { line_number: 1, side: 'DEBIT', amount: 11000, tax_code: 'PROP_PURCHASE_10', accounts: null },
-          { line_number: 2, side: 'CREDIT', amount: 11000, tax_code: 'OUT_OF_SCOPE', accounts: null },
-        ],
       }] : [],
     }
     const query = {
@@ -61,8 +62,10 @@ beforeEach(() => {
       eq: () => query,
       gte: () => query,
       lte: () => query,
+      range: () => query,
+      overrideTypes: () => query,
       in: (column: string, values: string[]) => {
-        if (table === 'journal_entries') entryInCalls.push([column, values])
+        if (table === 'journal_lines') entryInCalls.push([column, values])
         return query
       },
       order: (column: string, options: unknown) => {
@@ -106,19 +109,17 @@ describe('getJournalReport の税区分', () => {
 
 describe('getJournalReport の明細検索', () => {
   it('金額条件による明細の取得失敗は、そのメッセージで例外にする', async () => {
-    linesResult = { data: null, error: { message: '架空の明細取得エラー' } }
+    linesResult = { data: null, count: null, error: { message: '架空の明細取得エラー' } }
 
     await expect(getJournalReport({ ...params, amountMin: '10000' }))
       .rejects.toThrow('架空の明細取得エラー')
   })
 
   it('金額条件に一致した明細の仕訳IDで絞り込み、該当仕訳を返す', async () => {
-    linesResult = { data: [{ entry_id: 'fixture-entry' }], error: null }
-
     const report = await getJournalReport({ ...params, amountMin: '10000' })
 
     expect(from).toHaveBeenCalledWith('journal_lines')
-    expect(entryInCalls).toEqual([['id', ['fixture-entry']]])
+    expect(entryInCalls).toEqual([['entry_id', ['fixture-entry']]])
     expect(report.rows).toHaveLength(1)
     expect(report.rows[0]).toMatchObject({ entryId: 'fixture-entry', description: '架空の取引' })
   })
