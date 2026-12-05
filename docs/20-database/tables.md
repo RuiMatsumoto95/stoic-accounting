@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-05 @ a239e1e
+verified: 2026-12-05 @ 0bc482e
 code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
 related: [README.md, triggers-constraints.md, security-rls.md, ADR-0016, ADR-0018, ADR-0019]
 ---
@@ -361,7 +361,7 @@ CSV取り込みの中間データ。元の文字列、科目・税区分の照�
 
 グループ用の最初の3列はすべて指定するか、すべてNULLとする。`(entry_group_id, group_seq)` は一意。予定は2行以上で、明細順は1から予定数まで。複合仕訳の中間行は借方または貸方の1明細を持つ。元の摘要は各中間行の `raw_description` に保持する。本登録では予定数と実際の行数を比較して欠損を検出する。DB変更は2026-11-29にSupabaseの試用環境へ適用済み。 [変更SQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.sql) [適用記録](migrations.md#変更sqlの順序と本番適用履歴)
 
-#### フェーズEの取込バッチと照合結果（試用DB未適用）
+#### フェーズEの取込バッチと照合結果（DB適用済み・画面確認前）
 
 | 対象 | 変更 |
 | --- | --- |

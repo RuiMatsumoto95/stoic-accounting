@@ -257,3 +257,21 @@ CSV取込画面では、作業中の会社と、選択したバッチの期・�
 - **自動テストとテスト用データ** `__tests__/company-create-scope.test.ts`、`__tests__/company-write-guard.test.ts`、`__tests__/csv-import-groups.test.ts`、`__tests__/csv-import-yayoi.test.ts`、`__tests__/csv-upload.test.ts`、`__tests__/helpers/fake-supabase.ts`、`__tests__/journal-history.test.ts`、`__tests__/journal-save.test.ts`、`__tests__/journal-target-company.test.ts`、`__tests__/period-close-ui.test.ts`、`__tests__/supabase-error-handler.test.ts`、`__tests__/csv-import-batches.test.ts`、`__tests__/helpers/csv-import.ts`
 - **仕様・設計判断・変更履歴** `CHANGELOG.md`、`docs/10-architecture/security.md`、`docs/20-database/functions-rpc.md`、`docs/20-database/migrations.md`、`docs/20-database/tables.md`、`docs/30-features/csv-import.md`、`docs/30-features/journal-history.md`、`docs/40-decisions/README.md`、`docs/40-decisions/ADR-0020-csv-import-trace.md`
 - **手動マイグレーション一式** `supabase/manual-migrations/20261205120000_csv_import_trace.sql`、`supabase/manual-migrations/20261205120000_csv_import_trace.test.sql`、`supabase/manual-migrations/20261205120000_csv_import_trace_apply.md`、`supabase/manual-migrations/20261205120000_csv_import_trace_rollback.sql`
+
+## 試用DBへの適用記録（2026-12-05）
+
+利用者がSQL Editorで実行した結果。DBは試用環境（架空データのみ）。
+
+| 手順 | 結果 |
+| --- | --- |
+| 1 適用前のDB確認 | `postgres`、`read committed`、旧RPCあり、新バッチ表なし。 |
+| 2 適用前の件数 | 仕訳5,257、履歴5,292、中間行7,294、未処理1,148。 |
+| 3 変更SQL | コミット `0619536` 版を適用した（実行時の出力は未記録）。 |
+| 5 テストSQL（1回目） | 本登録で `CSV_IMPORT_REGISTRATION_FAILED`（元CSVの行番号 5）。摘要なしの単純仕訳で `journal_entries.description`（NOT NULL）に NULL を入れていた。許可外のエラーを業務コードにまとめる仕様のため、原因が隠れた。 |
+| 修正 | 変更SQLを `coalesce(r.raw_description, '')` に修正し、適用済みDB用に `20261205120100_csv_import_trace_fix_description.sql`（`register_csv_import_entries` の `create or replace`）を実行した。 |
+| 5 テストSQL（2回目） | 期の確定（284行目付近）が、検証会社に財務諸表区分と繰越先がないため `PERIOD_CLOSE_CHECK_FAILED`（E3・E4）。テストSQLの前提不足で、変更SQLの不具合ではない。 |
+| 5 テストSQL（3回目） | 区分と繰越先の設定を加えたテストSQLが `TEST RESULT: ALL PASSED (phase E CSV import trace)` で終了。 |
+
+**未実施。** 手順4（移行結果の確認。結果は未記録）、独立した2接続の同時実行（同じ会社の同じ期・別の期、貸借の遅延制約の失敗）、アプリ切替後のブラウザー確認（独自形式・弥生形式、再取込の警告、照合CSV、削除後の履歴、生成元表示、中間行の編集、期の削除）、1,001行以上の取込、日本語IME（Edge・Google日本語入力）、`schema.sql` への反映。
+
+**修正前の版を適用する場合の注意。** 修正前の版を適用済みのDBでは、変更SQLを再実行せず修正パッチだけを実行する。これから適用するDBは、修正後の変更SQLだけでよい。

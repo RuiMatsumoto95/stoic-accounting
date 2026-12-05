@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-05 @ cd2c22d
+verified: 2026-12-05 @ 0bc482e
 code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/journal-query.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql, app/journal-history/page.tsx, lib/journal-history.ts, lib/journal-unchanged.ts, __tests__/journal-history.test.ts, __tests__/journal-fixed-id-pdf.test.ts, __tests__/journal-full-output.test.ts, __tests__/journal-output-ui.test.ts, supabase/manual-migrations/20261204120000_journal_history_read.test.sql, lib/ledger-search.ts, lib/ledger-output.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, lib/pdf/ledger-route.ts, lib/ledger-counterparts.ts, lib/account-master.ts, lib/balance-calculator.ts, lib/toast.tsx, __tests__/ledger-output-ui.test.ts, __tests__/ledger-search-output.test.ts, __tests__/ledger-source-pagination.test.ts]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/ledger.md, ../30-features/subsidiary-ledger.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
@@ -229,3 +229,11 @@ SQLテストと実効権限の結果は適用記録を参照。 [適用・検証
 **2026-11-29の確認範囲**。最下行の変更時に、試用環境の小規模データで貸借・損益の試算表を開き、科目別・補助科目の両タブで最下行のラベルと金額を照合しました。
 
 **利用者による確認（2026-11-29、確認環境の詳細は未記録）**。試用環境のSupabaseにある数百件規模の仕訳をブラウザーで表示する経路、負数の赤字表示、PDFを開いての目視を確認し、問題はありませんでした。350仕訳の集計とPDFの生成自体は自動テストの対象です。 [帳票の自動テスト](vitest-and-ci.md#帳票取得残高試算表のテスト)
+
+## フェーズEのDB検証（2026-12-05）
+
+試用DB（架空データ）で、利用者がSQL Editorから実行した結果。詳細な経過は [適用記録](../../supabase/manual-migrations/20261205120000_csv_import_trace_apply.md#試用dbへの適用記録2026-12-05) にある。
+
+- 変更SQLの適用後、テストSQLが `TEST RESULT: ALL PASSED (phase E CSV import trace)` で終了した。権限、再取込の警告（同じ会社の別の期を含む）、本登録失敗時の全取り消し、確定済み期への本登録の拒否、期の削除と未登録バッチの破棄、訂正・削除後の照合結果と履歴の生成元、他社バッチの遮断、結果への生データの非出力を、SQLで確認した。
+- 初回の失敗は、摘要なしの単純仕訳のNOT NULL違反（変更SQLの不具合）と、テストSQLの前提不足（期の確定に必要な区分と繰越先）だった。前者は修正パッチで、後者はテストSQLの修正で解消した。
+- **未確認。** 手順4の移行結果、独立した2接続の同時実行、アプリ切替後のブラウザー確認、1,001行以上の取込と照合CSV、日本語IME（Edge・Google日本語入力）。SQLテストの成功は、画面操作や同時実行の確認の代わりにはならない。

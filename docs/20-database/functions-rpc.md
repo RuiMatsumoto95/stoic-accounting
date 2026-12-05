@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-05 @ a239e1e
+verified: 2026-12-05 @ 0bc482e
 code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, lib/journal-history.ts, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts]
 related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017, ADR-0018, ADR-0019]
 ---
@@ -34,7 +34,7 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 - 補助科目の反映は、独自形式を含む全形式と適用前から残る未処理行に及ぶ。指定の親科目と会社が一致する補助科目を、仕訳明細の科目として保存する。
 - 戻り値は登録した仕訳件数。グループなしの行だけなら、これまでと同じ件数を返す。仕訳ごとの検証エラーはDETAILに「n件目の仕訳（摘要）」と必要に応じて行番号を付ける。 [変更SQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.sql)
 
-### CSV取込の照合（フェーズE・試用DB未適用）
+### CSV取込の照合（フェーズE・DB適用済み・画面確認前）
 
 | RPC | 契約 |
 | --- | --- |
