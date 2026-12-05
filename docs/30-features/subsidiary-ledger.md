@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 40fe5f6
-code: [app/subsidiary-ledger/page.tsx, app/api/pdf/subsidiary-ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/subsidiary-ledger.ts, lib/report-pagination.ts, components/pdf/documents/SubsidiaryLedgerDocument.tsx, lib/balance-calculator.ts, supabase/schema.sql, components/journals/FixedJournalId.tsx]
+verified: 2026-12-05 @ cd2c22d
+code: [app/subsidiary-ledger/page.tsx, app/api/pdf/subsidiary-ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/subsidiary-ledger.ts, lib/reports/ledger.ts, lib/report-pagination.ts, lib/ledger-search.ts, lib/ledger-output.ts, lib/pdf/ledger-route.ts, components/pdf/documents/LedgerDocument.tsx, lib/account-master.ts, lib/balance-calculator.ts, supabase/schema.sql, components/journals/FixedJournalId.tsx]
 related: [README.md, ledger.md, subsidiary-balance.md, opening-balances.md, ../20-database/tables.md]
 ---
 
@@ -25,6 +25,6 @@ related: [README.md, ledger.md, subsidiary-balance.md, opening-balances.md, ../2
 - 保存後は元帳を再取得し、仕訳IDと保存後の明細番号で行を特定する。先に別の操作で更新された場合は、編集内容を破棄して最新の元帳を再取得する。ほかの保存エラーでは入力と理由を表示する。
 - 前期繰越行、期首残高仕訳、確定済みの期は編集不可。編集対象の明細が再取得時に見つからない場合、版がNULLの場合、明細固有の摘要がある場合にも理由を表示する。
 
-## 印刷・PDF
+## 検索・出力
 
-画面とPDFの借方・貸方の「合計」は当期明細の合計。残高欄は期首残高から累積した最終残高で、当期明細がなければ期首残高を表示する。印刷では保存済みの表を使い、編集操作を除く。PDFは期と補助科目を選択するとダウンロードできる。
+日付・金額・摘要の検索、抽出時の通し残高、保存後の再取得、PDFの照合は総勘定元帳と共通。条件の有無にかかわらず、借方・貸方の合計から前期繰越を除く。条件なしで当期明細がなければ、残高欄には期首残高を表示する。年度全体CSVは補助科目ごとに出し、期首残高だけの補助科目も含める。 [検索](ledger.md#検索)・[期首残高と出力](ledger.md#期首残高と出力)

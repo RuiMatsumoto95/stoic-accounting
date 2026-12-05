@@ -3,7 +3,8 @@ import { getCompanyIdByPeriod } from './company-scope'
 import { supabase } from './supabase'
 import { translateSupabaseError } from './supabase-error-handler'
 import { FiscalPeriod } from './fiscal-period'
-import { readAllPages, readAllPagesByIds } from './report-pagination'
+import { readAllCountedPages, readAllPages, readAllPagesByIds } from './report-pagination'
+import type { Account } from './account-master'
 
 export type AccountType = 'ASSET' | 'LIABILITY' | 'EQUITY' | 'REVENUE' | 'EXPENSE'
 
@@ -66,44 +67,38 @@ export async function getClosingBalance(
 // 残高0の科目はMapに含まれない（呼び出し元で0として扱う）
 export async function getOpeningBalancesByType(
   periodId: string,
-  accountTypes: AccountType[]
+  accountTypes: AccountType[],
+  scope?: { companyId: string; accounts: readonly Pick<Account, 'id' | 'type' | 'company_id'>[] },
 ): Promise<Map<string, number>> {
-  const result = new Map<string, number>()
   const companyId = await getCompanyIdByPeriod(periodId)
-
-  const { data, error } = await supabase.rpc('get_opening_balances_for_period', {
-    target_period_id: periodId,
+  if (scope && scope.companyId !== companyId) {
+    throw new Error('会計期と科目一覧の会社が一致しません。')
+  }
+  const rows = await readAllCountedPages<{ id: string; balance: number }>(async (from, to) => {
+    const { data, error, count } = await supabase.rpc('get_opening_balances_for_period',
+      { target_period_id: periodId }, { count: 'exact' }).order('account_id').range(from, to)
+    if (error) throw translateSupabaseError(error)
+    const balances = data as { account_id: string; balance: number | string }[] | null
+    return { data: balances?.map(row => ({ id: row.account_id, balance: Number(row.balance) })) ?? null, count, error }
   })
 
-  if (error) throw translateSupabaseError(error)
-
-  if (!data || (data as unknown[]).length === 0) return result
-
-  const rows = data as { account_id: string; balance: number }[]
-  const accountIds = rows.map(r => r.account_id)
-
-  const { data: accounts, error: accountsError } = await supabase
-    .from('accounts')
-    .select('id, type')
-    .eq('company_id', companyId)
-    .in('id', accountIds)
-    .in('type', accountTypes)
-
-  if (accountsError) throw translateSupabaseError(accountsError)
-
-  if (!accounts || accounts.length === 0) return result
-
-  const accountTypeMap = new Map(
-    (accounts as { id: string; type: AccountType }[]).map(a => [a.id, a.type])
-  )
-
+  const result = new Map<string, number>()
+  if (!rows.length) return result
+  const accounts = scope?.accounts ?? await readAllCountedPages<Pick<Account, 'id' | 'type' | 'company_id'>>(async (from, to) => {
+    const page = await supabase.from('accounts').select('id, type, company_id', { count: 'exact' })
+      .eq('company_id', companyId).order('id').range(from, to)
+    if (page.error) throw translateSupabaseError(page.error)
+    return page
+  })
+  const accountTypeMap = new Map(accounts.filter(account => account.company_id === companyId).map(account => [account.id, account.type]))
   for (const row of rows) {
-    const type = accountTypeMap.get(row.account_id)
-    if (!type) continue
+    const type = accountTypeMap.get(row.id)
+    if (!type) throw new Error('期首残高に対応する科目を取得できませんでした。')
+    if (!accountTypes.includes(type)) continue
 
     // RPCはDEBIT超過が正の生残高。正常残高方向が正になるよう符号を調整する
-    const balance = normalizeOpeningBalance(Number(row.balance), type)
-    if (balance !== 0) result.set(row.account_id, balance)
+    const balance = normalizeOpeningBalance(row.balance, type)
+    if (balance !== 0) result.set(row.id, balance)
   }
 
   return result

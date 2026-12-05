@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-11-24 @ cc4d9d2
-code: [app/opening-balances/page.tsx, components/opening-balances/OpeningBalanceEditor.tsx, lib/opening-balances.ts, lib/opening-balance-impact.ts, components/OpeningBalanceImpactNotice.tsx, components/PeriodClosedNotice.tsx, lib/fiscal-period.ts, supabase/schema.sql]
+verified: 2026-12-05 @ cd2c22d
+code: [app/opening-balances/page.tsx, components/opening-balances/OpeningBalanceEditor.tsx, lib/opening-balances.ts, lib/opening-balance-impact.ts, components/OpeningBalanceImpactNotice.tsx, components/PeriodClosedNotice.tsx, lib/fiscal-period.ts, lib/balance-calculator.ts, lib/report-pagination.ts, supabase/schema.sql]
 related: [README.md, settings.md, journals.md, csv-import.md, ledger.md, balance-sheet.md, ../20-database/functions-rpc.md]
 ---
 
@@ -21,3 +21,4 @@ related: [README.md, settings.md, journals.md, csv-import.md, ledger.md, balance
 - 借方・貸方の合計と差額を表示する。貸借が一致していれば「保存」で反映する。不一致の場合は、繰越先への差額の追加を確認してから保存する。繰越先が未設定の場合、DBは差額の自動調整を拒否する。メモは任意。
 - 手動設定を保存した期では、仕訳を直してもその期の設定値は自動更新されない。明細が0件でも手動設定は有効になる。「手動設定を解除」で確認すると、その期は自動計算に戻る。
 - 期首残高は仕訳明細とは別に保存する。通常の帳票は手動設定があればそれを優先し、なければ過去の仕訳から導出する。通常の仕訳保存とCSV本登録は `is_opening_balance` を `false` にする。手動設定・導出ともに、このフラグを `true` にした仕訳を作るアプリ経路はない。既存DBにフラグ付きの仕訳があるか、その作成経路は未確認。導出や繰越の計算は [DB関数とRPC](../20-database/functions-rpc.md#期首残高の取得手動設定) を参照。
+- 元帳、試算表、補助残高一覧では、取得した期首残高を総件数と照合し、同じ会社の科目一覧で種別を確認する。ゼロ残高の科目は帳票用の残高マップから外す。取得失敗や科目の不一致はエラーとして扱う。 [帳票データの取得](../10-architecture/pdf.md#帳票データの取得)

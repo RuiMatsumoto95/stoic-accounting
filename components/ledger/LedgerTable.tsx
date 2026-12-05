@@ -8,15 +8,16 @@ import type { FiscalPeriod } from '@/lib/fiscal-period'
 import { readJournalEntryForEdit, type JournalEntryForEdit } from '@/lib/journal-fetch'
 import FixedJournalId from '@/components/journals/FixedJournalId'
 import { ledgerCounterpartKey, type LedgerCounterparts } from '@/lib/ledger-counterparts'
+import { ledgerTaxLabel, type ledgerReportSummary } from '@/lib/ledger-output'
 import { buildLedgerEditSave, prepareLedgerEdit, type LedgerChange, type LedgerEdit, type LedgerScope } from '@/lib/ledger-edit'
 import { findSavedLedgerRow, ledgerColumns, ledgerEditAction, ledgerHasChanges, ledgerKeyAction, ledgerReadOnlyReason, ledgerSaveFailure, nextLedgerCell, type LedgerColumn, type LedgerFocus, type LedgerHeader } from '@/lib/ledger-edit-ui'
 import { isPeriodClosed } from '@/lib/period-close-state'
-import type { SubsidiaryLedgerRow } from '@/lib/reports/subsidiary-ledger'
+import type { LedgerReport, LedgerRow } from '@/lib/reports/ledger'
 import type { TaxCode, TaxMethod } from '@/lib/tax-codes'
 import { useToast } from '@/lib/toast'
 import { useJournalEditSave } from '@/lib/use-journal-edit-save'
 
-type Row = SubsidiaryLedgerRow & { account_name?: string }
+type Row = LedgerRow
 type Position = { rowId: string; column: LedgerColumn }
 type ActiveEdit = {
   row: Row
@@ -27,13 +28,11 @@ type ActiveEdit = {
   expanded: boolean
 }
 type Props = {
-  rows: Row[]
-  openingBalance: number
-  isDebitNormal: boolean
+  report: LedgerReport
+  total: ReturnType<typeof ledgerReportSummary>
   period: FiscalPeriod
   companyId: string
   scope: LedgerScope
-  accountName: string
   accounts: AccountWithAliases[]
   taxCodes: TaxCode[]
   taxMethod: TaxMethod
@@ -43,6 +42,7 @@ type Props = {
 }
 
 const openingId = 'opening-balance'
+const emptyId = 'empty-result'
 const columnClasses: Partial<Record<LedgerColumn, string>> = {
   date: 'min-w-24', reference: 'min-w-20', description: 'min-w-36',
   account: 'min-w-28', counter: 'min-w-32', counterSub: 'min-w-28',
@@ -52,8 +52,9 @@ const columnClasses: Partial<Record<LedgerColumn, string>> = {
 const formatAmount = (amount: number) => amount.toLocaleString('ja-JP')
 
 export default function LedgerTable({
-  rows, openingBalance, isDebitNormal, period, companyId, scope, accountName, accounts, taxCodes, taxMethod, counterparts, reload, onBusyChange,
+  report, total, period, companyId, scope, accounts, taxCodes, taxMethod, counterparts, reload, onBusyChange,
 }: Props) {
+  const { rows, openingBalance } = report
   const closed = isPeriodClosed(period)
   const toast = useToast()
   const saveJournalEdit = useJournalEditSave(companyId, closed)
@@ -64,11 +65,12 @@ export default function LedgerTable({
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<{ rowId: string; message: string } | null>(null)
   const table = useRef<HTMLTableElement>(null)
+  const emptyMessage = useRef<HTMLParagraphElement>(null)
   const [startGeneration] = useState(createRequestGeneration)
   const startInFlight = useRef(false)
   const saveInFlight = useRef(false)
   const mounted = useRef(false)
-  const opening = openingBalance !== 0
+  const opening = total.showOpening
   const rowIds = opening ? [openingId, ...rows.map(row => row.id)] : rows.map(row => row.id)
   const cursor = current && rowIds.includes(current.rowId) ? current : { rowId: rowIds[0], column: 'date' }
   const busy = Boolean(active || pending || saving)
@@ -82,6 +84,10 @@ export default function LedgerTable({
 
   useEffect(() => {
     if (!focusRequest) return
+    if (focusRequest.rowId === emptyId) {
+      emptyMessage.current?.focus()
+      return
+    }
     const index = (opening ? [openingId, ...rows.map(row => row.id)] : rows.map(row => row.id)).indexOf(focusRequest.rowId)
     if (index < 0) return
     const col = ledgerColumns.findIndex(([field]) => field === focusRequest.column)
@@ -144,14 +150,14 @@ export default function LedgerTable({
       if (!mounted.current || !refreshed) return
       const row = findSavedLedgerRow(refreshed, focus)
       const rowId = row?.id ?? refreshed[0]?.id
-      if (rowId) requestFocus(rowId, editor.column)
+      requestFocus(rowId ?? (opening ? openingId : emptyId), rowId ? editor.column : 'date')
       if (conflict && rowId) reportError(rowId, '仕訳が別の操作で更新されたため、最新の元帳を表示しています。', false)
       else setNotice(null)
     } catch {
       if (mounted.current) {
         reportError(editor.row.id, conflict
-          ? '仕訳が別の操作で更新されました。最新の元帳を取得できなかったため、画面を再読み込みしてください。'
-          : '仕訳を保存しました。元帳を取得できなかったため、画面を再読み込みしてください。')
+          ? '仕訳が別の操作で更新されました。「元帳を再取得」で再試行してください。'
+          : '仕訳を保存しました。「元帳を再取得」で再試行してください。')
         requestFocus(editor.row.id, editor.column)
       }
     }
@@ -237,30 +243,28 @@ export default function LedgerTable({
     const counterpart = counterparts.get(ledgerCounterpartKey(row))
     const counterAccount = counterpart && accountLabels.get(counterpart.account_id)
     return {
-      date: row.date, reference: row.reference_number ?? '-', account: row.account_name ?? accountName,
+      date: row.date, reference: row.reference_number ?? '-', account: row.account_name,
       counter: row.counter_account_name ?? '-', counterSub: counterAccount?.parent_id ? counterAccount.name : '',
       description: row.entry_description, counterTax: counterpart?.tax_code ? taxLabels.get(counterpart.tax_code) ?? counterpart.tax_code : '',
-      tax: row.tax_code ? taxLabels.get(row.tax_code) ?? row.tax_code : '',
+      tax: ledgerTaxLabel(row.tax_code, taxLabels),
       debit: row.side === 'DEBIT' ? formatAmount(row.amount) : '', credit: row.side === 'CREDIT' ? formatAmount(row.amount) : '',
       balance: formatAmount(row.balance),
     }
   }
 
-  const openingDebit = Math.max(0, isDebitNormal ? openingBalance : -openingBalance)
-  const openingCredit = Math.max(0, isDebitNormal ? -openingBalance : openingBalance)
   const openingValues = {
-    date: period.start_date, reference: '', account: '', counter: '', counterSub: '', description: '前期繰越', counterTax: '', tax: '',
-    debit: openingDebit > 0 ? formatAmount(openingDebit) : '', credit: openingCredit > 0 ? formatAmount(openingCredit) : '',
+    date: report.periodStartDate, reference: '', account: '', counter: '', counterSub: '',
+    description: total.filtered ? '前期繰越（参考）' : '前期繰越', counterTax: '', tax: '',
+    debit: total.openingDebit > 0 ? formatAmount(total.openingDebit) : '', credit: total.openingCredit > 0 ? formatAmount(total.openingCredit) : '',
     balance: formatAmount(Math.abs(openingBalance)),
   }
-  const totalDebit = (scope.kind === 'ledger' ? openingDebit : 0) + rows.filter(row => row.side === 'DEBIT').reduce((total, row) => total + row.amount, 0)
-  const totalCredit = (scope.kind === 'ledger' ? openingCredit : 0) + rows.filter(row => row.side === 'CREDIT').reduce((total, row) => total + row.amount, 0)
-  const closingBalance = rows.at(-1)?.balance ?? openingBalance
   const renderNotice = (rowId: string) => notice?.rowId === rowId ? <tr className="no-print">
     <td colSpan={ledgerColumns.length} role="alert" className="px-2 py-1 text-sm text-destructive">{notice.message}</td>
   </tr> : null
 
-  if (!opening && rows.length === 0) return <p className="text-sm text-muted-foreground">この科目の仕訳データがありません。</p>
+  if (!opening && rows.length === 0) return <p ref={emptyMessage} tabIndex={-1} className="text-sm text-muted-foreground">
+    {total.filtered ? '条件に該当する仕訳がありません。' : 'この科目の仕訳データがありません。'}
+  </p>
   return <div className="overflow-x-auto print:overflow-visible">
     <table ref={table} className="w-full border-collapse text-sm print:table-fixed print:text-[9px] [&_td]:print:min-w-0 [&_td]:print:px-0.5 [&_td]:print:wrap-anywhere [&_th]:print:min-w-0 [&_th]:print:px-0.5">
       <thead><tr className="border-b text-left text-muted-foreground">
@@ -291,8 +295,11 @@ export default function LedgerTable({
         })}
       </tbody>
       <tfoot><tr className="border-t-2 bg-muted/50 font-semibold">
-        <td colSpan={8} className="p-2">合計</td>
-        {[totalDebit, totalCredit, closingBalance].map((amount, index) => <td key={index} className="p-2 text-right tabular-nums">{formatAmount(amount)}</td>)}
+        <td colSpan={8} className="p-2">
+          合計{total.filtered && total.lastBalance !== null && <span className="ml-2 text-xs font-normal">残高欄は最終該当行時点の残高</span>}
+        </td>
+        {[total.totalDebit, total.totalCredit, total.lastBalance].map((amount, index) =>
+          <td key={index} className="p-2 text-right tabular-nums">{amount === null ? '' : formatAmount(amount)}</td>)}
       </tr></tfoot>
     </table>
     {saving && <p className="no-print text-sm" role="status">保存・元帳の再取得中…</p>}

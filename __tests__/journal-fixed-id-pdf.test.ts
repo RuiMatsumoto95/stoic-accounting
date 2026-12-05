@@ -7,6 +7,7 @@ import { LedgerDocument } from '@/components/pdf/documents/LedgerDocument'
 import { SubsidiaryLedgerDocument } from '@/components/pdf/documents/SubsidiaryLedgerDocument'
 import { registerFonts } from '@/lib/pdf/fonts'
 import type { JournalDisplayRow } from '@/lib/reports/journal'
+import type { LedgerReport } from '@/lib/reports/ledger'
 
 type LayoutNode = { value?: string; children?: LayoutNode[] }
 
@@ -24,11 +25,13 @@ it('複数ページの各帳簿PDFで、全桁UUIDと摘要が同じページに
   const periodName = '2026年12月期'
   const date = '2026-12-01'
   const rows = entries.map((entry, index) => ({
-    id: `line-${entry.id}`, entry_id: entry.id, line_number: 1, account_name: '現金', date,
+    id: `line-${entry.id}`, entry_id: entry.id, line_number: 1, account_id: 'cash', account_name: '現金', date,
     side: 'DEBIT' as const, amount: 100, balance: 100 * (index + 1), is_opening_balance: false,
     tax_code: null, reference_number: entry.number, entry_description: entry.description, counter_account_name: '売上高',
   }))
-  const ledger = { periodName, accountName: '現金', openingBalance: 0, isDebitNormal: true, periodStartDate: date, rows }
+  const ledger: LedgerReport = { kind: 'ledger', companyId: 'company', periodId: 'period', periodName,
+    accountId: 'cash', accountCode: '100', accountName: '現金', parentName: '', openingBalance: 0, isDebitNormal: true,
+    periodStartDate: date, periodEndDate: '2026-12-31', search: {}, rows }
   const documents = [
     JournalDocument({ report: {
       periodName, filters: { dateFrom: '', dateTo: '', keyword: '', accountName: '' },
@@ -39,8 +42,8 @@ it('複数ページの各帳簿PDFで、全桁UUIDと摘要が同じページに
         creditAccountDisplay: '売上高', creditAmount: 100, creditTaxCode: null,
       })),
     } }),
-    LedgerDocument({ report: { ...ledger, accountCode: '100' } }),
-    SubsidiaryLedgerDocument({ report: { ...ledger, parentName: '資産' } }),
+    LedgerDocument({ report: ledger, taxNames: new Map() }),
+    SubsidiaryLedgerDocument({ report: { ...ledger, kind: 'subsidiary', parentName: '資産' }, taxNames: new Map() }),
   ]
   for (const document of documents) {
     let pages: string[] = []

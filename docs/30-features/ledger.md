@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 40fe5f6
-code: [app/ledger/page.tsx, app/api/pdf/ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/ledger.ts, lib/report-pagination.ts, components/pdf/documents/LedgerDocument.tsx, lib/balance-calculator.ts, supabase/schema.sql, components/journals/FixedJournalId.tsx]
+verified: 2026-12-05 @ cd2c22d
+code: [app/ledger/page.tsx, app/api/pdf/ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/ledger.ts, lib/report-pagination.ts, lib/ledger-search.ts, lib/ledger-output.ts, lib/pdf/ledger-route.ts, components/pdf/documents/LedgerDocument.tsx, lib/account-master.ts, lib/balance-calculator.ts, supabase/schema.sql, components/journals/FixedJournalId.tsx]
 related: [README.md, subsidiary-ledger.md, opening-balances.md, ../20-database/tables.md]
 ---
 
@@ -12,9 +12,16 @@ related: [README.md, subsidiary-ledger.md, opening-balances.md, ../20-database/t
 ## 科目の選択と明細
 
 - 勘定科目欄の候補は親科目のみ。コード順に「コード 科目名」で表示し、選択すると該当科目と直下の補助科目をまとめて取得する。
-- `ledger_view` を期IDと対象科目IDで絞り、日付 → 仕訳ID → 明細番号 → 明細IDの昇順で全ページを取得する。画面とPDFは同じ取得処理を使い、全件取得後に残高を計算する。
+- `ledger_view` を期IDと対象科目IDで絞り、日付 → 仕訳ID → 明細番号 → 明細IDの昇順で全ページを取得する。総件数・受信件数・一意IDを照合し、欠落や取得失敗があれば出力を止める。
 - 画面は1明細を1行に表示する。列は日付、伝票No、科目、相手科目、相手補助、摘要、相手税区分、税区分、借方、貸方、残高。相手科目はビューの表示を使い、相手が複数明細なら「先頭の科目名 ほか」と表示する。相手が1明細の場合は、その補助科目と税区分も表示する。
 - 残高は資産・費用では借方を加算し、負債・純資産・収益では貸方を加算する。反対側は減算する。
+
+## 検索
+
+- 日付、金額、摘要はチェックした項目をANDで適用する。日付はチェック時に会計期の初日・末日を補い、両端を含める。片方だけでも指定でき、両端を同じ日にすると1日分になる。
+- 金額は「と等しい」「以上」「以下」または両端を含む範囲で指定する。仕訳内のいずれかの明細額、または仕訳合計（借方合計）が一致すれば、選択科目の該当仕訳の全行を出す。小数第2位まで比較する。仕訳日記帳は明細金額で判定するため、複合仕訳では結果が異なる場合がある。
+- 摘要は部分一致または空欄を探す。空文字と空白だけの摘要は空欄と扱う。日付と金額は保存時に必須で、伝票番号の空欄検索は対象外。金額0は有効な検索値で、「と等しい」「以下」では0件、「以上」では全件が金額条件に一致する。
+- 期首からの残高を全明細で計算し、その後で絞り込む。抽出に表示しなかった行の増減も残高に反映する。検索欄を編集中は、直前に適用した条件と結果を表示する。
 
 ## 仕訳の編集
 
@@ -24,12 +31,15 @@ related: [README.md, subsidiary-ledger.md, opening-balances.md, ../20-database/t
 - 日付、伝票番号、摘要、補足は仕訳全体の値。補足は編集中に摘要欄の下に表示する。自分の明細の税区分も編集できる。
 - 単純仕訳はその行の貸借の側の金額を編集でき、反対側も同額になる。相手の科目・補助科目・税区分を編集できる。自分の親科目は固定し、補助科目は同じ親の配下で選ぶか、補助なしにできる。同じ仕訳の両明細が同じ元帳に出る場合は両行を表示し、相手の科目と補助科目を読み取り専用にする。
 - 複合仕訳は、日付、伝票番号、摘要、補足と自分の税区分をセルで編集する。金額または相手科目のセルから編集を始めると、行の下に貸借左右の全明細を展開する。同じ元帳に表示される明細はすべて、借貸・科目・補助科目を固定し、削除を制限する。各明細の金額は編集できる。
-- Enter、保存ボタン、またはフォーカスを編集行の外へ移して保存する。行内の入力欄や候補一覧への移動中は保存せず、Escで取り消す。変更のない編集は書き込まない。保存後は元帳を再取得し、仕訳IDと保存後の明細番号で行を探してフォーカスを戻す。
+- Enter、保存ボタン、またはフォーカスを編集行の外へ移して保存する。行内の入力欄や候補一覧への移動中は保存せず、Escで取り消す。変更のない編集は書き込まない。保存後は適用済み条件で再取得し、仕訳IDと保存後の明細番号で行を探してフォーカスを戻す。条件から外れた場合は、表示中の明細、繰越、または0件の案内に移る。
 - 他の操作で更新済みの仕訳は、保存時の版照合で拒否される。編集内容を破棄し、元帳を再取得して理由を表示する。ほかの保存エラーでは入力を保持する。 [仕訳保存と採番](../20-database/functions-rpc.md#仕訳保存と伝票番号)
 - 前期繰越行、期首残高仕訳、確定済みの期は編集不可。編集開始時に、明細が変更済み、編集に使う版がNULL、または明細固有の摘要があると判明した場合も、理由を表示して編集を開始しない。
 
 ## 期首残高と出力
 
 - 資産・負債・純資産では、親と補助科目の期首残高を合算して累積の開始値にする。0以外の場合は、会計期の開始日で「前期繰越」行を表示する。仕訳がなくても期首残高があれば表示する。
-- 画面とPDFの「合計」の借方・貸方には前期繰越を含め、残高欄には最後の明細の残高を表示する。明細がなければ期首残高を表示する。
-- 「印刷」は保存済みの表を印刷する。入力欄、候補、展開編集などの操作要素は印刷から除く。PDFは期と科目を選択するとダウンロードでき、対象期・対象科目でサーバー側から明細を取り直す。
+- 条件なしの借方・貸方合計には前期繰越を含める。抽出時は該当明細だけを合計し、前期繰越を参考表示する。抽出時の末尾残高は最終該当行時点の値とし、0件なら「該当明細0件」を表示する。
+- 印刷は画面と同じ確定済み結果を用い、適用条件、件数、繰越の扱いと通し残高の説明を付ける。取得中や取得失敗時は、ボタンとCtrl+Pのいずれでも古い表を出力しない。
+- PDFは同じ条件でサーバーから取り直す。明細の順序と内容、期首残高、条件、件数・合計などの帳票データを画面と同じ規則で整形し、Web CryptoでSHA-256を計算して照合する。変わっていればHTTP 409で再検索を案内する。
+- CSVは「表示中の科目」と「年度全体」を選べる。表示中の科目には適用済み条件を反映する。年度全体は条件なしで、親科目ごとに補助科目分を一度だけ含める。期首残高だけの科目は繰越行を出し、期首残高も明細もない科目は先頭の項目に記載する。
+- CSVの先頭に出力日時、会社、会計期、科目、条件、明細件数、繰越の扱いと通し残高の説明を出す。明細行には固定IDの全桁を載せ、繰越行は区分で明示する。年度全体では科目一覧、期首残高、全科目の明細の取得が完了してから出力する。

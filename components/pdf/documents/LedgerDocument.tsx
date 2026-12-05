@@ -3,6 +3,7 @@ import type { LedgerReport } from '@/lib/reports/ledger'
 import { PDFHeader } from '../common/PDFHeader'
 import { PDFFooter } from '../common/PDFFooter'
 import { fmt } from '@/lib/pdf/pdf-utils'
+import { ledgerBalanceNote, ledgerReportSummary, ledgerTaxLabel } from '@/lib/ledger-output'
 
 const s = StyleSheet.create({
   page: {
@@ -18,6 +19,7 @@ const s = StyleSheet.create({
     color: '#444',
     marginBottom: 8,
   },
+  condition: { fontSize: 8, marginBottom: 3 },
   table: { width: '100%' },
   colHeader: {
     flexDirection: 'row',
@@ -63,6 +65,7 @@ const s = StyleSheet.create({
   colRef:     { width: 42 },
   colAccount: { width: 78 },
   colCounter: { width: 88 },
+  colTax:     { width: 66 },
   colDesc:    { flex: 1, minWidth: 0 },
   fixedId:    { fontSize: 6.5, color: '#555', marginTop: 1 },
   colAmount:  { width: 72, textAlign: 'right' },
@@ -76,71 +79,54 @@ function fmtOrEmpty(n: number | null, show: boolean): string {
   return fmt(n)
 }
 
-type Props = { report: LedgerReport }
+type Props = { report: LedgerReport; taxNames: ReadonlyMap<string, string> }
 
-export function LedgerDocument({ report }: Props) {
+export function LedgerDocument({ report, taxNames }: Props) {
   const {
-    periodName,
-    accountCode,
-    accountName,
-    openingBalance,
-    isDebitNormal,
-    periodStartDate,
-    rows,
+    kind, periodName, accountCode, accountName, parentName, openingBalance, periodStartDate, rows,
   } = report
-
-  const showOpeningRow = openingBalance !== 0
-
-  // 前期繰越行の借方・貸方振り分け（LedgerTable.tsx と同一ロジック）
-  const openingDebit = isDebitNormal
-    ? (openingBalance > 0 ? openingBalance : 0)
-    : (openingBalance < 0 ? -openingBalance : 0)
-  const openingCredit = isDebitNormal
-    ? (openingBalance < 0 ? -openingBalance : 0)
-    : (openingBalance > 0 ? openingBalance : 0)
-
-  const totalDebit =
-    openingDebit + rows.filter(r => r.side === 'DEBIT').reduce((s, r) => s + r.amount, 0)
-  const totalCredit =
-    openingCredit + rows.filter(r => r.side === 'CREDIT').reduce((s, r) => s + r.amount, 0)
-  const closingBalance =
-    rows.length > 0 ? rows[rows.length - 1].balance : openingBalance
+  const total = ledgerReportSummary(report)
+  const subsidiary = kind === 'subsidiary'
 
   return (
     <Document>
       <Page size="A4" orientation="landscape" style={s.page}>
-        <PDFHeader title="総勘定元帳" periodName={periodName} />
+        <PDFHeader title={subsidiary ? '補助元帳' : '総勘定元帳'} periodName={periodName} />
 
         <Text style={s.accountInfoRow}>
-          コード：{accountCode}　科目名：{accountName}
+          {subsidiary ? '親科目：' + parentName + '　補助科目：' + accountName : 'コード：' + accountCode + '　科目名：' + accountName}
         </Text>
+        <Text style={s.condition}>{total.conditions}</Text>
+        <Text style={s.condition}>{total.countLabel}　{total.openingRule}　{ledgerBalanceNote}</Text>
 
         <View style={s.table}>
           {/* 列ヘッダー */}
           <View style={s.colHeader}>
             <Text style={[s.colDate,    s.colHeaderText]}>日付</Text>
             <Text style={[s.colRef,     s.colHeaderText]}>伝票No</Text>
-            <Text style={[s.colAccount, s.colHeaderText]}>科目</Text>
+            {!subsidiary && <Text style={[s.colAccount, s.colHeaderText]}>科目</Text>}
             <Text style={[s.colCounter, s.colHeaderText]}>相手科目</Text>
             <Text style={[s.colDesc,    s.colHeaderText]}>摘要</Text>
+            <Text style={[s.colTax,     s.colHeaderText]}>税区分</Text>
             <Text style={[s.colAmount,  s.colHeaderText]}>借方</Text>
             <Text style={[s.colAmount,  s.colHeaderText]}>貸方</Text>
             <Text style={[s.colAmount,  s.colHeaderText]}>残高</Text>
           </View>
 
           {/* 前期繰越行 */}
-          {showOpeningRow && (
-            <View style={s.openingRow}>
+          {total.showOpening && (
+            <View style={s.openingRow} wrap={false}>
               <Text style={s.colDate}>{periodStartDate}</Text>
               <Text style={[s.colRef,     s.muted]}>-</Text>
-              <Text style={[s.colAccount, s.muted]}>-</Text>
+              {!subsidiary && <Text style={[s.colAccount, s.muted]}>-</Text>}
               <Text style={[s.colCounter, s.muted]}>-</Text>
-              <Text style={[s.colDesc,    s.bold]}>前期繰越</Text>
+              <Text style={[s.colDesc,    s.bold]}>{total.filtered ? '前期繰越（参考）' : '前期繰越'}</Text>
+              <Text style={s.colTax} />
               <Text style={s.colAmount}>
-                {openingDebit > 0 ? fmt(openingDebit) : ''}
+                {fmtOrEmpty(total.openingDebit, true)}
               </Text>
               <Text style={s.colAmount}>
-                {openingCredit > 0 ? fmt(openingCredit) : ''}
+                {fmtOrEmpty(total.openingCredit, true)}
               </Text>
               <Text style={[s.colAmount, s.bold]}>
                 {fmt(Math.abs(openingBalance))}
@@ -149,7 +135,7 @@ export function LedgerDocument({ report }: Props) {
           )}
 
           {/* 明細行なし */}
-          {rows.length === 0 && !showOpeningRow && (
+          {rows.length === 0 && !total.showOpening && !total.filtered && (
             <Text style={s.emptyMsg}>この科目の仕訳データがありません。</Text>
           )}
 
@@ -158,12 +144,13 @@ export function LedgerDocument({ report }: Props) {
             <View key={`${row.id}-${row.line_number}`} style={s.row} wrap={false}>
               <Text style={s.colDate}>{row.date}</Text>
               <Text style={s.colRef}>{row.reference_number ?? '-'}</Text>
-              <Text style={s.colAccount}>{row.account_name}</Text>
+              {!subsidiary && <Text style={s.colAccount}>{row.account_name}</Text>}
               <Text style={s.colCounter}>{row.counter_account_name ?? '-'}</Text>
               <View style={s.colDesc}>
-                <Text>{row.entry_description}</Text>
+                <Text>{row.entry_description ?? ''}</Text>
                 <Text style={s.fixedId}>固定ID {row.entry_id}</Text>
               </View>
+              <Text style={s.colTax}>{ledgerTaxLabel(row.tax_code, taxNames)}</Text>
               <Text style={s.colAmount}>
                 {fmtOrEmpty(row.amount, row.side === 'DEBIT')}
               </Text>
@@ -175,16 +162,17 @@ export function LedgerDocument({ report }: Props) {
           ))}
 
           {/* 合計行 */}
-          {(rows.length > 0 || showOpeningRow) && (
-            <View style={s.totalRow}>
+          {(rows.length > 0 || total.showOpening) && (
+            <View style={s.totalRow} wrap={false}>
               <Text style={[s.colDate, s.bold]}>合計</Text>
               <Text style={s.colRef} />
-              <Text style={s.colAccount} />
+              {!subsidiary && <Text style={s.colAccount} />}
               <Text style={s.colCounter} />
-              <Text style={s.colDesc} />
-              <Text style={[s.colAmount, s.bold]}>{fmt(totalDebit)}</Text>
-              <Text style={[s.colAmount, s.bold]}>{fmt(totalCredit)}</Text>
-              <Text style={[s.colAmount, s.bold]}>{fmt(closingBalance)}</Text>
+              <Text style={s.colDesc}>{total.filtered && total.lastBalance !== null ? '残高欄は最終該当行時点の残高' : ''}</Text>
+              <Text style={s.colTax} />
+              <Text style={[s.colAmount, s.bold]}>{fmt(total.totalDebit)}</Text>
+              <Text style={[s.colAmount, s.bold]}>{fmt(total.totalCredit)}</Text>
+              <Text style={[s.colAmount, s.bold]}>{total.lastBalance === null ? '' : fmt(total.lastBalance)}</Text>
             </View>
           )}
         </View>

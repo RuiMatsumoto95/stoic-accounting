@@ -1,12 +1,15 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { companyDb } from './helpers/company-supabase'
+import { companyDb, countedRpc } from './helpers/company-supabase'
 import { AccountingError, ERROR_CODES, ValidationError } from '@/lib/errors'
 import { translateSupabaseError as translate } from '@/lib/supabase-error-handler'
 import { PostgrestError, type SupabaseClient } from '@supabase/supabase-js'
 
 let fixture: ReturnType<typeof companyDb>
 const rpc = vi.fn()
-vi.mock('@/lib/supabase', () => ({ supabase: { from: (table: string) => fixture.client.from(table), rpc: (...args: unknown[]) => rpc(...args) } }))
+vi.mock('@/lib/supabase', () => ({ supabase: {
+  from: (table: string) => fixture.client.from(table),
+  rpc: (...args: unknown[]) => args[2] ? countedRpc(rpc(...args)) : rpc(...args),
+} }))
 import { getOpeningBalancesByType } from '@/lib/balance-calculator'
 import { getBSData, getIndividualBSData } from '@/lib/financial-statements'
 import { deletePeriodForCompany } from '@/lib/fiscal-period-operations'

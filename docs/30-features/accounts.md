@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-11-29 @ 48f33a6 # このコミットを基点に、未コミットの登録導線を照合
-code: [app/accounts/page.tsx, lib/account-master.ts, lib/account-master-options.ts, lib/accounts.ts, lib/account-search.ts, components/layout/NavLinks.tsx, supabase/schema.sql]
+verified: 2026-12-05 @ cd2c22d
+code: [app/accounts/page.tsx, lib/account-master.ts, lib/account-master-options.ts, lib/accounts.ts, lib/account-search.ts, lib/report-pagination.ts, components/layout/NavLinks.tsx, supabase/schema.sql]
 related: [README.md, journals.md, opening-balances.md, ../20-database/tables.md, ../20-database/triggers-constraints.md]
 ---
 
@@ -12,6 +12,7 @@ related: [README.md, journals.md, opening-balances.md, ../20-database/tables.md,
 ## 一覧と登録
 
 - 一覧は科目コード順の親科目と、その直下の補助科目を表示する。「＋ 新規登録」または各行の編集ボタンで入力欄を開く。
+- 勘定科目画面・元帳・仕訳履歴が共用する科目マスタの取得では、作業中の会社で絞り、科目コードとIDの順で全ページを取得する。受信行と一意IDの件数をAPIの総件数と照合する。
 - 親科目では科目コード・科目名・科目区分・財務諸表区分が必須。法人と個人で表示する区分候補が異なる。例えば個人ではB/Sの資産に事業主貸、負債に事業主借を選べる。
 - 新規登録で親科目を指定すると、補助科目のコードを「親コード-4桁」で自動入力する。既存の同じ親の該当コードから最大の末尾番号を取り、1を足す。補助科目の編集時は末尾4桁を入力でき、親・科目区分・財務諸表区分は固定表示。科目区分と財務諸表区分はDBで親から継承する。
 - CSVインポートの「補助科目を新規作成」で別タブを開くと、親科目と補助科目名を入れた新規登録ダイアログが開く。親科目は選択中の会社のトップレベル科目から確認し、該当しなければ理由を表示する。保存・キャンセル・理由表示の際にURLから親科目IDと補助科目名を取り除く。 [CSVインポート](csv-import.md#科目照合エラーの解消)

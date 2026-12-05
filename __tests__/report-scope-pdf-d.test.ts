@@ -1,11 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
 import type { ReactElement } from 'react'
-import { companyDb } from './helpers/company-supabase'
+import { companyDb, countedRpc } from './helpers/company-supabase'
 
 let fixture: ReturnType<typeof companyDb>
 const rendered = vi.hoisted(() => [] as ReactElement<{ report: { kind?: string; periodName: string; data?: unknown } }>[])
-vi.mock('@/lib/supabase', () => ({ supabase: { from: (table: string) => fixture.client.from(table), rpc: async () => ({ data: [], error: null }) } }))
+vi.mock('@/lib/supabase', () => ({ supabase: {
+  from: (table: string) => fixture.client.from(table),
+  rpc: (_name: string, _args: unknown, options?: { count?: string }) => {
+    const result = Promise.resolve({ data: [], error: null })
+    return options?.count ? countedRpc(result) : result
+  },
+} }))
 vi.mock('@/lib/pdf/fonts', () => ({ registerFonts: vi.fn() }))
 vi.mock('@react-pdf/renderer', async importOriginal => ({
   ...await importOriginal<typeof import('@react-pdf/renderer')>(),
@@ -19,6 +25,7 @@ import { assertSameReportCompany, assertReportAccount, reportErrorStatus } from 
 import { getPLReport } from '@/lib/reports/income-statement'
 import { getBSReport } from '@/lib/reports/balance-sheet'
 import { getLedgerReport } from '@/lib/reports/ledger'
+import { ledgerReportDigest } from '@/lib/ledger-output'
 import { getSubsidiaryLedgerReport } from '@/lib/reports/subsidiary-ledger'
 import { getJournalReport } from '@/lib/reports/journal'
 import { getPLData, getBSData, getIndividualPLData, getIndividualBSData } from '@/lib/financial-statements'
@@ -38,7 +45,7 @@ import { IndividualBSDocument } from '@/components/pdf/documents/IndividualBSDoc
 
 const routes = [income, balance, journal, ledger, subsidiaryLedger, trial, plTrial, subsidiaryBalance, tax]
 function request(periodId: string, query = '') {
-  return new NextRequest(`http://localhost/api/pdf/fixture?periodId=${periodId}&periodName=FORGED&accountId=${periodId === 'bp' ? 'b-sales' : 'a-sales'}&accountType=REVENUE&startDate=1900-01-01&endDate=2100-12-31&${query}`)
+  return new NextRequest(`http://localhost/api/pdf/fixture?periodId=${periodId}&periodName=FORGED&accountId=${periodId === 'bp' ? 'b-sales' : 'a-sales'}&accountType=REVENUE&startDate=1900-01-01&endDate=2100-12-31&digest=${'0'.repeat(64)}&${query}`)
 }
 
 beforeEach(() => {
@@ -125,7 +132,10 @@ describe('D: 全9 PDFルートの整合と文書選択（描画器はfake）', (
   it.each(routes)('正式な期名を文書に渡し、URLの名称を無視する', async route => {
     const req = request('ap')
     // 科目フィルターを使わない帳票も含め、正常な期・名称の経路を確認する。
-    if (route !== ledger && route !== subsidiaryLedger) req.nextUrl.searchParams.delete('accountId')
+    if (route === ledger || route === subsidiaryLedger) {
+      const report = await getLedgerReport({ periodId: 'ap', accountId: 'a-sales' }, route === ledger ? 'ledger' : 'subsidiary')
+      req.nextUrl.searchParams.set('digest', await ledgerReportDigest(report, new Map()))
+    } else req.nextUrl.searchParams.delete('accountId')
     expect((await route(req)).status).toBe(200)
     expect(rendered.at(-1)?.props.report.periodName).toBe('法人の正式期名')
   })

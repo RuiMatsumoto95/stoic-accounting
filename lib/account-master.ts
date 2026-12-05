@@ -4,6 +4,7 @@ import type { Company } from './company'
 import { normalizeText } from './account-search'
 import { translateSupabaseError, wrapSupabase } from './supabase-error-handler'
 import { retainValidCategories, taxCodeFromForm, type AccountType } from './account-master-options'
+import { readAllCountedPages } from './report-pagination'
 
 export type Account = {
   id: string
@@ -42,9 +43,13 @@ export function getParentAccountOptions(accounts: AccountWithAliases[], editId?:
 }
 
 export async function fetchAccountMaster(companyId: string): Promise<AccountWithAliases[]> {
-  return wrapSupabase(await supabase.from('accounts')
-    .select('*, account_aliases(id, alias, normalized_alias, alias_type, sort_order)')
-    .eq('company_id', companyId)) as AccountWithAliases[]
+  return readAllCountedPages<AccountWithAliases>(async (from, to) => {
+    const page = await supabase.from('accounts')
+      .select('*, account_aliases(id, alias, normalized_alias, alias_type, sort_order)', { count: 'exact' })
+      .eq('company_id', companyId).order('code').order('id').range(from, to)
+    if (page.error) throw translateSupabaseError(page.error)
+    return page
+  })
 }
 
 export async function saveAccountMaster({ company, form, code, editTarget, aliases }: {

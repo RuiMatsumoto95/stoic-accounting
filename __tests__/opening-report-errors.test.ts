@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { NextRequest } from 'next/server'
-import { companyDb } from './helpers/company-supabase'
+import { companyDb, countedRpc } from './helpers/company-supabase'
 import { ERROR_CODES } from '@/lib/errors'
 
 let fixture: ReturnType<typeof companyDb>
 const rpc = vi.fn()
-vi.mock('@/lib/supabase', () => ({ supabase: { from: (table: string) => fixture.client.from(table), rpc: (...args: unknown[]) => rpc(...args) } }))
+vi.mock('@/lib/supabase', () => ({ supabase: {
+  from: (table: string) => fixture.client.from(table),
+  rpc: (...args: unknown[]) => args[2] ? countedRpc(rpc(...args)) : rpc(...args),
+} }))
 vi.mock('@/lib/pdf/fonts', () => ({ registerFonts: vi.fn() }))
 vi.mock('@react-pdf/renderer', async importOriginal => ({ ...await importOriginal<typeof import('@react-pdf/renderer')>(), renderToBuffer: vi.fn() }))
 import { renderToBuffer } from '@react-pdf/renderer'
@@ -42,7 +45,7 @@ describe('期首取得失敗が画面用帳票・PDFへ届く', () => {
     ['試算表', trialPDF, ''], ['損益試算表', plTrialPDF, ''], ['法人BS', bsPDF, ''], ['個人BS', bsPDF, ''],
   ] as const)('%s PDF は日本語JSONのHTTPエラーを返し、PDF描画を呼ばない', async (label, route, accountId) => {
     if (label === '個人BS') fixture.tables.companies[0].kind = 'INDIVIDUAL'
-    const response = await route(new NextRequest(`http://localhost/api/pdf/test?periodId=p&accountType=ASSET${accountId ? `&accountId=${accountId}` : ''}`))
+    const response = await route(new NextRequest(`http://localhost/api/pdf/test?periodId=p&accountType=ASSET&digest=${'0'.repeat(64)}${accountId ? `&accountId=${accountId}` : ''}`))
     expect(response.status).toBe(400)
     expect(await response.json()).toEqual({ error: ERROR_CODES.CARRY_FORWARD_NOT_SET.message })
     expect(renderToBuffer).not.toHaveBeenCalled()

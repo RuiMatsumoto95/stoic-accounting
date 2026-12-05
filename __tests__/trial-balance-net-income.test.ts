@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { companyDb } from './helpers/company-supabase'
+import { companyDb, countedRpc } from './helpers/company-supabase'
 
 let fixture: ReturnType<typeof companyDb>
 let openingBalances: { account_id: string; balance: number }[]
 vi.mock('@/lib/supabase', () => ({ supabase: {
   from: (table: string) => fixture.client.from(table),
-  rpc: async () => ({ data: openingBalances, error: null }),
+  rpc: () => countedRpc(Promise.resolve({ data: openingBalances, error: null })),
 } }))
 import { getTrialBalanceReport } from '@/lib/reports/trial-balance'
 import { TrialBalanceDocument } from '@/components/pdf/documents/TrialBalanceDocument'

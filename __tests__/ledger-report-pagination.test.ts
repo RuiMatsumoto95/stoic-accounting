@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn() } }))
 vi.mock('@/lib/company-scope', () => ({ getCompanyIdByPeriod: async () => 'company' }))
-vi.mock('@/lib/reports/scope', () => ({ getReportPeriod: async () => ({ name: '検証期' }) }))
+vi.mock('@/lib/reports/scope', () => ({ getReportPeriod: async () => ({
+  id: 'period', company_id: 'company', name: '検証期', start_date: '2026-01-01', end_date: '2026-12-31',
+}) }))
 vi.mock('@/lib/balance-calculator', () => ({ getOpeningBalancesByType: async () => new Map([['parent', 11], ['sub', 7]]) }))
 
 import { supabase } from '@/lib/supabase'
@@ -20,6 +22,10 @@ const orders: string[] = []
 const filters: [string, unknown][] = []
 const pageFailure = { code: 'TEST', message: '2ページ目の取得失敗' }
 let failOnSecondPage: boolean
+const accounts = [
+  { id: 'parent', company_id: 'company', name: '親科目', code: '100', type: 'ASSET', parent_id: null },
+  { id: 'sub', company_id: 'company', name: '補助科目', code: '101', type: 'ASSET', parent_id: 'parent' },
+]
 
 beforeEach(() => {
   ranges.length = 0
@@ -33,13 +39,11 @@ beforeEach(() => {
       in: (column: string, value: unknown) => { filters.push([column, value]); return query },
       order: (column: string) => { if (table === 'ledger_view') orders.push(column); return query },
       range: async (from: number, to: number) => {
+        if (table === 'accounts') return { data: accounts, count: accounts.length, error: null }
         ranges.push([from, to])
-        return failOnSecondPage && from === 1000 ? { data: null, error: pageFailure } : { data: ledgerRows.slice(from, to + 1), error: null }
+        return failOnSecondPage && from === 500 ? { data: null, error: pageFailure, count: null }
+          : { data: ledgerRows.slice(from, Math.min(from + 500, to + 1)), count: ledgerRows.length, error: null }
       },
-      then: (resolve: (value: unknown) => unknown) => Promise.resolve({
-        data: [{ id: 'parent', name: '親科目', code: '100', parent_id: null }, { id: 'sub', name: '補助科目', code: '101', parent_id: 'parent' }],
-        error: null,
-      }).then(resolve),
     }
     return query as unknown as ReturnType<typeof supabase.from>
   })
@@ -51,9 +55,9 @@ describe.each([
 ])('$name', ({ read, filter, opening }) => {
   it('安定した順序で1,000件超を全件取得し、期首残高から最後まで集計する', async () => {
     const report = await read()
-    expect(ranges).toEqual([[0, 999], [1000, 1999]])
+    expect(ranges).toEqual([[0, 999], [500, 1499], [1000, 1999]])
     const order = ['date', 'entry_id', 'line_number', 'id']
-    expect(orders).toEqual([...order, ...order])
+    expect(orders).toEqual([...order, ...order, ...order])
     expect(filters).toContainEqual(['company_id', 'company'])
     expect(filters).toContainEqual(['account_id', filter])
     expect(filters).toContainEqual(['period_id', 'period'])
@@ -65,6 +69,6 @@ describe.each([
 
   it('途中の取得に失敗したら部分的な残高を返さない', async () => {
     failOnSecondPage = true
-    await expect(read()).rejects.toEqual(pageFailure)
+    await expect(read()).rejects.toThrow(pageFailure.message)
   })
 })

@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-29 @ 7276fdd
+verified: 2026-12-05 @ cd2c22d
 code: [app/pl-trial-balance/page.tsx, app/api/pdf/pl-trial-balance/route.ts, lib/reports/trial-balance.ts, lib/reports/scope.ts, lib/report-pagination.ts, components/pdf/documents/TrialBalanceDocument.tsx, lib/pdf/pdf-utils.ts, lib/balance-calculator.ts, __tests__/trial-balance-net-income.test.ts]
 related: [README.md, trial-balance.md, income-statement.md, ../10-architecture/pdf.md]
 ---
