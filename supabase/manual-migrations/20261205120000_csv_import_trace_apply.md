@@ -93,6 +93,7 @@ CSV取込画面では、作業中の会社と、選択したバッチの期・�
    ```
 
 3. **変更SQLはファイル全体を1回で実行する。** 期待結果は `COMMIT` まで完了し、Phase Eの表・RPCが存在すること。
+   - 修正前の版（コミット `0619536`）を適用済みのDBには、変更SQLを再実行せず、`20261205120100_csv_import_trace_fix_description.sql`（摘要なしの単純仕訳で `description` のNOT NULL違反になる不具合の修正）をファイル全体で1回実行する。これから適用するDBは、修正済みの変更SQLだけでよい。
 4. **移行結果を確認する。以下の1文を1回だけ実行する。** 期待結果は `entries`、`versions`、`staging` が適用前と同じで、`assigned_pending + unassigned_pending` が適用前の `pending` と同じであること。
 
    ```sql

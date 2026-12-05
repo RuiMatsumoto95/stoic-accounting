@@ -12,6 +12,7 @@ declare
   v_credit uuid;
   v_other_debit uuid;
   v_other_credit uuid;
+  v_carry uuid;
   v_batch uuid := gen_random_uuid();
   v_duplicate uuid := gen_random_uuid();
   v_other_batch uuid := gen_random_uuid();
@@ -52,6 +53,12 @@ begin
     values (v_company, 'E CSV 破棄試験期', '2101-01-01', '2101-12-31') returning id into v_discard_period;
   insert into public.accounts (company_id, code, name, type) values (v_company, 'T1', 'E CSV 借方', 'ASSET') returning id into v_debit;
   insert into public.accounts (company_id, code, name, type) values (v_company, 'T2', 'E CSV 貸方', 'REVENUE') returning id into v_credit;
+  -- 期の確定（手順の最後）に必要な財務諸表区分と繰越先を、検証会社に設定する。
+  update public.accounts set bs_category = 'CURRENT_ASSETS' where id = v_debit;
+  update public.accounts set pl_category = 'REVENUE' where id = v_credit;
+  insert into public.accounts (company_id, code, name, type, bs_category)
+    values (v_company, 'T3', 'E CSV 繰越先', 'EQUITY', 'EQUITY') returning id into v_carry;
+  update public.companies set carry_forward_account_id = v_carry where id = v_company;
   insert into public.accounts (company_id, code, name, type) values (v_other_company, 'T1', 'E CSV 借方', 'ASSET') returning id into v_other_debit;
   insert into public.accounts (company_id, code, name, type) values (v_other_company, 'T2', 'E CSV 貸方', 'REVENUE') returning id into v_other_credit;
 

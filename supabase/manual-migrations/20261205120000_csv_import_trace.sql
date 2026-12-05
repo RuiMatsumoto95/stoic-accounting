@@ -438,7 +438,8 @@ begin
     v_group_count := 0;
     v_expected_group_count := null;
     v_source_row := r.source_row;
-    v_description := r.raw_description;
+    -- 摘要なしは空文字で保存する（journal_entries.description は NOT NULL）。
+    v_description := coalesce(r.raw_description, '');
     v_lines := '[]'::jsonb;
     v_stage_map := '[]'::jsonb;
 
