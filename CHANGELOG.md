@@ -1,5 +1,9 @@
 # 変更履歴
 
+## 2026-12-06（日本語入力の実機確認）
+
+- Edge + Microsoft IME、Edge + Google日本語入力、Chrome + Google日本語入力で、仕訳日記帳の入力フォームと行内編集の摘要・補足、履歴画面のキーワード欄を確認し、問題はなかった。両元帳の検索・編集欄は個別に未確認。 [確認記録](docs/60-testing/manual-verification.md#日本語入力の実機確認2026-12-06)
+
 ## 2026-12-05（CSV取込の照合・試用DBにDB変更を適用済み、画面確認前）
 
 - 未処理CSVをファイル単位に選び、確認・除外・未登録バッチの破棄・本登録ができるようにした。同一ファイルの再取込を確認し、確定結果・照合CSVから登録時の固定IDと貸借合計を確認できる。切断後は同じバッチIDで結果を取り直す。履歴の画面とCSVに生成元を表示する。 [CSV取込](docs/30-features/csv-import.md)・[DB変更と検証手順](supabase/manual-migrations/20261205120000_csv_import_trace_apply.md)
