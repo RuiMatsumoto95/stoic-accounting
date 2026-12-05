@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 8de0bbb
-code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/journal-query.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql, app/journal-history/page.tsx, lib/journal-history.ts, lib/journal-unchanged.ts, __tests__/journal-history.test.ts, __tests__/journal-fixed-id-pdf.test.ts, __tests__/journal-full-output.test.ts, __tests__/journal-output-ui.test.ts, supabase/manual-migrations/20261204120000_journal_history_read.test.sql]
+verified: 2026-12-05 @ cd2c22d
+code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/journal-query.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql, app/journal-history/page.tsx, lib/journal-history.ts, lib/journal-unchanged.ts, __tests__/journal-history.test.ts, __tests__/journal-fixed-id-pdf.test.ts, __tests__/journal-full-output.test.ts, __tests__/journal-output-ui.test.ts, supabase/manual-migrations/20261204120000_journal_history_read.test.sql, lib/ledger-search.ts, lib/ledger-output.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, lib/pdf/ledger-route.ts, lib/ledger-counterparts.ts, lib/account-master.ts, lib/balance-calculator.ts, lib/toast.tsx, __tests__/ledger-output-ui.test.ts, __tests__/ledger-search-output.test.ts, __tests__/ledger-source-pagination.test.ts]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/ledger.md, ../30-features/subsidiary-ledger.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
 
@@ -21,6 +21,34 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 結果には、対象コミット、OS・ブラウザー、日本語入力の状態、使った架空データの条件、操作と観察結果を残します。別のブラウザー・入力方式・競合条件は、実行した組み合わせが分かるように記録します。
 
 2026-11-15の利用者による確認では、Windows・Chrome・日本語入力有効の環境で、確定前チェック、確定・解除の順序、確定済みの期での仕訳変更の拒否、期首残高とCSVへの確定済み表示などを確認しています。当時は、Edge・Google日本語入力、複数タブでの同時編集、確定済みの期でのCSV本登録の拒否表示が未確認でした。これらは2026-11-29に利用者が確認し、問題はありませんでした（確認の環境と操作の詳細は未記録）。 [年度の確定と解除](../30-features/settings.md#年度の確定と解除)
+
+## 総勘定元帳・補助元帳の検索とCSV（2026-12-05）
+
+`cd2c22d` を基点に、試験3・4のうち、両元帳の検索と出力を確認した。
+
+- Windows 11とNode.js 24.14.1で、変更前のテスト67ファイル・1,446件、変更後のテスト70ファイル・1,515件が通過した。模擬APIの上限を500件にして、1,001件以上の元帳明細、複合仕訳の全明細、科目一覧、期首残高、途中エラー・重複・件数違いを確認した。
+- ヘッドレスChrome 158と架空データの模擬APIで、両元帳の検索、印刷ボタンと印刷用レンダリング、PDFと摘要訂正後の409、表示科目・年度全体CSV、取得失敗と再試行を確認した。総勘定元帳では遅い取得結果の破棄、単純仕訳の編集で行が検索結果から外れた場合のフォーカス復元、複合仕訳の編集後に再取得が失敗した場合の出力停止と再試行も確認した。両元帳のPDFと印刷用PDFを画像化し、条件、繰越、固定ID、残高を確認した。
+- `npm run typecheck` と `npm run build -- --webpack` は成功した。サンドボックス内の標準ビルドでは変更前・変更後ともにTurbopackのジャンクション作成がアクセス拒否となり、サンドボックス外での再実行は成功した。
+- 金額0の登録拒否はアプリのテストで確認した。DB側の拒否は既存のSQLテストNG-41にあり、試用DBでは今回再実行していない。 [金額0のSQLテスト](../../supabase/manual-migrations/20261101180000_atomic_journal_save.test.sql#L385)
+
+### 利用者によるフェーズDの実機確認
+
+利用者が `codex/ledger-search-csv` の両元帳をブラウザーで操作し、確認した範囲では動作に問題はなかったと報告した。
+
+- 総勘定元帳・補助元帳の検索（条件なし、日付、金額の各指定方式、条件の組合せ、摘要の空欄）。複合仕訳は、仕訳内のいずれかの明細額または仕訳合計が条件に合う場合に、仕様どおり表示された。
+- 抽出時の残高は期首からの通しで、件数・合計の集計対象は該当明細のみだった。
+- 印刷、PDF、表示中の科目と年度全体のCSV。PDFでは、別タブで摘要を訂正した場合の再検索の案内も確認した。
+- 既存の元帳編集（単純仕訳・複合仕訳）。
+
+OS、ブラウザー、日本語入力の状態、使った架空データの詳細、各操作の手順と個別の結果は未記録。
+
+未確認の項目は次のとおり。
+
+- Ctrl+Pのプレビューと紙への出力
+- 日本語IMEの変換確定・キャンセル、Edge・Google日本語入力
+- 1,001行以上の試用DBデータでの元帳出力と、試用DBでの科目一覧・期首残高の取得上限超過
+
+利用者は、フェーズD全体の実装後に検索結果を弥生会計の表示と比較し、表示をまとめて修正する予定。
 
 ## 仕訳日記帳の全件出力（2026-12-04）
 
