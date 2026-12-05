@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-05 @ 0bc482e
+verified: 2026-12-06 @ 28be649
 code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql]
 related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md, ../60-testing/manual-verification.md, ADR-0016, ADR-0017]
 ---
@@ -71,7 +71,7 @@ related: [README.md, settings.md, journals.md, opening-balances.md, ../20-databa
 - 複合仕訳の行ごとの摘要は中間表に保持し、仕訳明細の摘要には引き継がない。負数変換時は、仕訳全体に採用される摘要だけに変換情報を追記する。 [バックログ](../70-ideas/backlog.md#csv取込とデータの持ち出し)
 - ルール管理で会社別にキーワード、トップレベルの対象科目、優先度を登録でき、一覧は優先度の降順。CSV読み込み時は正規化したキーワードの完全一致を使い、優先度で並べ替えてから照合する処理はない。補助科目へのルールは取込エラーから登録できる。
 
-## フェーズEの照合結果仕様（DB適用済み・画面確認前）
+## フェーズEの照合結果仕様（試用DB・ブラウザーで確認済み）
 
 本登録の結果はCSVファイルごとに確定し、元CSVの行数、中間行数、登録仕訳件数、成功・スキップ・拒否の元行数を表示する。本登録時に1件でも失敗すると仕訳・履歴・照合結果をまとめて取り消し、確認用データは再試行できるように保持する。確定した取込結果の拒否件数は0件。読込時の全件拒否は、理由を読込画面にのみ表示する。
 

@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-05 @ 0bc482e
+verified: 2026-12-06 @ 28be649
 code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/journal-query.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql, app/journal-history/page.tsx, lib/journal-history.ts, lib/journal-unchanged.ts, __tests__/journal-history.test.ts, __tests__/journal-fixed-id-pdf.test.ts, __tests__/journal-full-output.test.ts, __tests__/journal-output-ui.test.ts, supabase/manual-migrations/20261204120000_journal_history_read.test.sql, lib/ledger-search.ts, lib/ledger-output.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, lib/pdf/ledger-route.ts, lib/ledger-counterparts.ts, lib/account-master.ts, lib/balance-calculator.ts, lib/toast.tsx, __tests__/ledger-output-ui.test.ts, __tests__/ledger-search-output.test.ts, __tests__/ledger-source-pagination.test.ts]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/ledger.md, ../30-features/subsidiary-ledger.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
@@ -236,4 +236,20 @@ SQLテストと実効権限の結果は適用記録を参照。 [適用・検証
 
 - 変更SQLの適用後、テストSQLが `TEST RESULT: ALL PASSED (phase E CSV import trace)` で終了した。権限、再取込の警告（同じ会社の別の期を含む）、本登録失敗時の全取り消し、確定済み期への本登録の拒否、期の削除と未登録バッチの破棄、訂正・削除後の照合結果と履歴の生成元、他社バッチの遮断、結果への生データの非出力を、SQLで確認した。
 - 初回の失敗は、摘要なしの単純仕訳のNOT NULL違反（変更SQLの不具合）と、テストSQLの前提不足（期の確定に必要な区分と繰越先）だった。前者は修正パッチで、後者はテストSQLの修正で解消した。
-- **未確認。** 手順4の移行結果、独立した2接続の同時実行、アプリ切替後のブラウザー確認、1,001行以上の取込と照合CSV、日本語IME（Edge・Google日本語入力）。SQLテストの成功は、画面操作や同時実行の確認の代わりにはならない。
+- 手順4の移行結果、独立した2接続の同時実行、アプリ切替後のブラウザー確認、1,001行以上の取込と照合CSVは、下の「フェーズEの実機・同時実行の確認（2026-12-06）」で確認した。日本語IME（Edge・Google日本語入力）は未確認。SQLテストの成功は、画面操作や同時実行の確認の代わりにはならない。
+
+## フェーズEの実機・同時実行の確認（2026-12-06）
+
+`main` の `28be649` に対応するアプリで、試用DB（架空データ）を使い、適用手順の4〜7とE-2の同時実行を確認した。
+
+- **移行結果（手順4）**。仕訳5,257件、履歴5,292件、中間行7,294件、未処理1,148件（取込バッチ未割当）で、適用前の件数と一致した。取込バッチに割り当て済みの未処理行は0件。
+- **独立した2接続の同時実行（E-2）**。psql 17.11（サーバー17.6）の2接続で、どちらも `READ COMMITTED`、バックエンドのプロセスIDは別だった。固定IDの検証用の会社・期・バッチ2件を使い、接続を維持できる接続方式で実施した。
+  1. 同じ会計期。接続Aが本登録を未コミットで保持している間、接続Bの本登録は待機した。Aのコミット後、Bは `CSV_IMPORT_CONFIRM_DUPLICATE` で拒否され、Aのバッチだけが確定して登録仕訳1件、Bは未確定で登録件数なしだった。
+  2. 別の会計期（日付を別の期に置き、同じハッシュを渡した）。結果は1と同じ。
+  3. 貸借の遅延制約。Aが本登録の後に借方を1円増やしてコミットすると、`DEBIT_CREDIT_MISMATCH` で失敗した。Bから見ると、バッチは未確定のまま、照合結果・仕訳・履歴は0件だった。
+  各ケースの後は片付け用のDOブロックで検証用データを削除した。コンソールの文字コードの影響で日本語を含むSQLが `invalid byte sequence for encoding "UTF8"` になったため、準備用SQLの科目名を英字にして実施した。エラーの詳細文も文字化けしたが、内容は貸借の合計の不一致と読めた。
+- **アプリ切替後のブラウザー確認（E-3〜E-6）**。利用者が、架空のCSV5本（独自形式、弥生形式の単純仕訳・複合仕訳・負数・摘要なし・未対応フラグのスキップ、読込時に全件拒否されるCSV、本登録で失敗するCSV、1,200仕訳のCSV）で、手順6・7のブラウザー確認を実施した。結果は、いずれも想定どおりと報告があった。個別の画面の観察結果、OS・ブラウザーとバージョン、日本語入力の状態は未記録。
+- **1,200仕訳の取込（E-6）**。「1200件の仕訳（1599行）を取り込みました（負数を変換したCSV行 133行）」と表示された。取込警告は266件（負数変換133件、未対応フラグ `2200` のスキップ133件）が1画面に並んだ。待ち時間が長く、ブラウザーが固まった。所要時間は未計測で、原因の切り分け（警告・確認一覧の描画、本登録RPC）は今後の検討事項とする。
+- 検証用の会社は、確認後にSQLで削除し、会社・会計期・仕訳・取込バッチの件数が0であることを確認した。
+
+`schema.sql` は、同日に試用DBのダンプで置き換えた。未確認は、日本語IME（Edge・Google日本語入力）、E-3〜E-6の画面ごとの個別結果、E-6の所要時間である。自動テストとSQLテストの成功は、ここでの確認の代わりにはならない。

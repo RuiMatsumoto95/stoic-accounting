@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-29 @ c2d0f87
+verified: 2026-12-06 @ 28be649
 code: [README.md, .env.example, package.json, lib/supabase.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, app/layout.tsx, app/settings/page.tsx, supabase/schema.sql]
 related: [README.md, backup-restore.md, ../10-architecture/security.md, ../20-database/migrations.md, ../60-testing/README.md]
 ---
@@ -24,7 +24,7 @@ related: [README.md, backup-restore.md, ../10-architecture/security.md, ../20-da
 | 項目 | 残っている確認・整備 |
 | --- | --- |
 | 税区分マスタ | `schema.sql` には表の定義を収録しています。`tax_codes` の初期データの投入は未整備です。マスタが空だと仕訳の候補や消費税集計に出ず、税区分を指定するCSVは参照制約に従って拒否されます。 |
-| スキーマの適用 | `schema.sql` は2026-11-29の複合仕訳対応を適用した後のDBの定義ダンプです。空のDBへ全体を適用できるかは未検証です。スキーマの適用はpsqlを前提とします。初期状態の `public`、参照するロール、既定権限の差を考慮し、環境に合った適用方法が必要です。 [適用記録](../20-database/migrations.md#変更sqlの順序と本番適用履歴) [ダンプの収録手順](db-change-procedure.md#定義ダンプをリポジトリへ収録する) |
+| スキーマの適用 | `schema.sql` は2026-12-06に取得した、フェーズEまでの変更を適用した後のDBの定義ダンプです。空のDBへ全体を適用できるかは未検証です。スキーマの適用はpsqlを前提とします。初期状態の `public`、参照するロール、既定権限の差を考慮し、環境に合った適用方法が必要です。 [適用記録](../20-database/migrations.md#変更sqlの順序と本番適用履歴) [ダンプの収録手順](db-change-procedure.md#定義ダンプをリポジトリへ収録する) |
 | Supabaseでの再確認 | 新規プロジェクトの設定によるRLS・権限の差を確認し、アプリが使うロールから会社作成・保存・帳票を検証する作業が残っています。 |
 
 旧検証記録では、隔離したPostgreSQLとAPI層を使い、会社作成・仕訳保存・主要帳票まで確認しました。新規Supabaseへの適用は未確認です。 [RLSと権限](../20-database/security-rls.md)・[手動マイグレーション](../20-database/migrations.md)

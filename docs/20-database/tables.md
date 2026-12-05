@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-12-05 @ 0bc482e
+verified: 2026-12-06 @ 28be649
 code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
 related: [README.md, triggers-constraints.md, security-rls.md, ADR-0016, ADR-0018, ADR-0019]
 ---
 
 # テーブルとビュー
 
-`public` には18表と `ledger_view` がある。列・キーの定義は [スキーマ](../../supabase/schema.sql) に基づく。CHECK の許容値やトリガーの検査は [トリガーと制約](triggers-constraints.md) を参照。
+`public` には20表と `ledger_view` がある。列・キーの定義は [スキーマ](../../supabase/schema.sql) に基づく。CHECK の許容値やトリガーの検査は [トリガーと制約](triggers-constraints.md) を参照。
 
 列の「可」は `NULL` を許すことを表す。既定値の「—」は明示の既定値がない列。外部キーの削除時動作は、個別に記載したもの以外は `NO ACTION`。
 
