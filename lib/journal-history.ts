@@ -58,6 +58,8 @@ export type JournalHistoryVersion = {
       supplement: string | null
       reference_number: number | null
       created_at: string | null
+      entry_origin?: 'MANUAL' | 'CSV_IMPORT' | null
+      csv_import_batch_id?: string | null
     }
     lines: SnapshotLine[]
   }
@@ -143,6 +145,12 @@ export function historyTaxLabel(code: string | null, names: HistoryNames): strin
   return code ? names.taxCodes.get(code) ?? code : ''
 }
 
+export function historyOriginLabel(entry: JournalHistoryVersion['snapshot']['entry']): string {
+  if (entry.entry_origin === 'MANUAL') return '手入力'
+  if (entry.entry_origin !== 'CSV_IMPORT') return '不明（既存）'
+  return entry.csv_import_batch_id && UUID.test(entry.csv_import_batch_id) ? `CSV取込（${entry.csv_import_batch_id}）` : 'CSV取込'
+}
+
 export function buildJournalHistoryCsv(entryId: string, versions: readonly JournalHistoryVersion[], names: HistoryNames): string {
   const headers = ['固定ID', '版番号', '操作', '記録日時', '入力日時', '取引日', '伝票番号', '摘要', '補足',
     '期ID', '明細行', '借貸', '科目ID', '科目名', '金額', '税区分', '生成元']
@@ -154,7 +162,7 @@ export function buildJournalHistoryCsv(entryId: string, versions: readonly Journ
       ...(line ? [String(line.line_number), historySideLabel(line.side), line.account_id,
         names.accounts.get(line.account_id) ?? line.account_id, String(line.amount), historyTaxLabel(line.tax_code, names)]
         : ['', '', '', '', '', '']),
-      '',
+      historyOriginLabel(entry),
     ]),
   )
   return buildCsv(headers, rows)

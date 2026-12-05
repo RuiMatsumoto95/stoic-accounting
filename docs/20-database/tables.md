@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 40fe5f6
-code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
+verified: 2026-12-05 @ a239e1e
+code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
 related: [README.md, triggers-constraints.md, security-rls.md, ADR-0016, ADR-0018, ADR-0019]
 ---
 
@@ -360,6 +360,17 @@ CSV取り込みの中間データ。元の文字列、科目・税区分の照�
 | `created_at` | `timestamptz` | 可 | `now()` | 並べ替え用の取込時刻。既存行はNULL |
 
 グループ用の最初の3列はすべて指定するか、すべてNULLとする。`(entry_group_id, group_seq)` は一意。予定は2行以上で、明細順は1から予定数まで。複合仕訳の中間行は借方または貸方の1明細を持つ。元の摘要は各中間行の `raw_description` に保持する。本登録では予定数と実際の行数を比較して欠損を検出する。DB変更は2026-11-29にSupabaseの試用環境へ適用済み。 [変更SQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.sql) [適用記録](migrations.md#変更sqlの順序と本番適用履歴)
+
+#### フェーズEの取込バッチと照合結果（試用DB未適用）
+
+| 対象 | 変更 |
+| --- | --- |
+| `csv_import_batches` | ファイル単位のUUID、会社・期、読込日時、SHA-256、元行数と中間行数、再取込元、確定日時、件数、本登録前後の借方・貸方合計を保存する。既存未処理行のバッチはハッシュと元ファイルの行数をNULLにする。 |
+| `csv_import_result_rows` | 照合明細のUUID、バッチ・会社、元CSV行番号、中間行ID、登録時点の仕訳ID・日付・貸借金額、結果と理由コードを保存する。元CSVの本文やファイル名は保存項目に含めない。仕訳削除後も取込時の記録を参照できる。 |
+| `import_staging` | `csv_import_batch_id` と `csv_import_excluded_at` を追加する。除外した行は本登録対象の一覧から外れ、確定結果に残る。 |
+| `journal_entries` と `journal_entry_versions` | `journal_entries` に `entry_origin` と `csv_import_batch_id` を追加する。新規仕訳の版はこの値を `snapshot.entry` に記録する。既存の生成元が不明な仕訳はNULLを保持する。 |
+
+複合外部キーは、期・バッチ・仕訳の所属会社と、仕訳とバッチの期が一致することを検証する。通常ロールは新設の2表を専用RPC経由で扱う。 [フェーズEの適用手順](../../supabase/manual-migrations/20261205120000_csv_import_trace_apply.md)
 
 ### `mapping_rules`
 

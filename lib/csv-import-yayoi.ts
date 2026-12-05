@@ -263,7 +263,7 @@ export async function parseYayoiCsvFile(
     } else if (SINGLE_FLAGS.has(flag)) {
       rows.push(...parseRow(input, false).lines)
     } else if (!interruptedCompound) {
-      warnings.push({ row: input.row, column: '識別フラグ', value: flag, message: '未対応の識別フラグのためスキップしました' })
+      warnings.push({ kind: 'unsupported-flag', row: input.row, column: '識別フラグ', value: flag, message: '未対応の識別フラグのためスキップしました' })
     }
   }
   if (pending) reportUnclosed(pending.parts[0])

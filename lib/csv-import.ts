@@ -3,12 +3,14 @@ import { supabase } from '@/lib/supabase'
 import { normalizeText } from '@/lib/account-search'
 import { parseSignedCsvAmount } from '@/lib/csv-amount'
 import { appendNegativeAmountDescription, describeNegativeAmountWarning, getOriginalNegativeAmounts, getSingleReversalAmount } from '@/lib/csv-import-negative'
-import { readAllPages } from '@/lib/report-pagination'
+import { readAllCountedPages } from '@/lib/report-pagination'
+import { translateCsvImportError, type CsvImportTarget } from './csv-import-batches'
 
 // --- Public Types ---
 
 export type StagingRow = {
   id: string
+  csv_import_batch_id?: string | null
   created_at: string | null
   entry_group_id: string | null
   group_seq: number | null
@@ -43,14 +45,14 @@ export type CsvImportError = {
 }
 
 export type CsvImportWarning = {
-  kind?: 'negative-amount'
+  kind?: 'negative-amount' | 'unsupported-flag'
   row: number
   column?: string
   value?: string
   message: string
 }
 
-export type ParsedStagingRow = Omit<StagingRow, 'id' | 'created_at' | 'raw_date' | 'raw_description' | 'raw_debit_amount' | 'raw_credit_amount'> & {
+export type ParsedStagingRow = Omit<StagingRow, 'id' | 'csv_import_batch_id' | 'created_at' | 'raw_date' | 'raw_description' | 'raw_debit_amount' | 'raw_credit_amount'> & {
   raw_date: string
   raw_description: string
   raw_debit_amount: number
@@ -392,10 +394,10 @@ function cleanInput(text: string): string {
 // --- Staging ---
 
 export function fetchStagingRows(companyId: string): Promise<StagingRow[]> {
-  return readAllPages<StagingRow>((from, to) => supabase.from('import_staging')
-    .select('*')
+  return readAllCountedPages<StagingRow>((from, to) => supabase.from('import_staging')
+    .select('*', { count: 'exact' })
     .eq('company_id', companyId)
-    .eq('is_processed', false)
+    .not('is_processed', 'is', true)
     .order('raw_date', { ascending: true })
     .order('created_at', { ascending: true, nullsFirst: true })
     .order('source_row', { ascending: true, nullsFirst: false })
@@ -403,11 +405,21 @@ export function fetchStagingRows(companyId: string): Promise<StagingRow[]> {
     .range(from, to))
 }
 
-export async function insertStagingRows(rows: ParsedStagingRow[], companyId: string): Promise<void> {
-  assertActiveCompany(companyId)
-  const { error } = await supabase.from('import_staging').insert(
-    rows.map((r) => ({
-      company_id: companyId,
+export type CsvStagingTarget = CsvImportTarget & { hash: string }
+
+export async function insertStagingRows(
+  rows: ParsedStagingRow[], target: CsvStagingTarget, sourceRowCount: number, skippedRows: number[],
+): Promise<void> {
+  assertActiveCompany(target.companyId)
+  const { data, error } = await supabase.rpc('stage_csv_import', {
+    p_company_id: target.companyId,
+    p_period_id: target.periodId,
+    p_batch_id: target.batchId,
+    p_hash: target.hash,
+    p_source_row_count: sourceRowCount,
+    p_skipped_rows: skippedRows,
+    p_confirmed_batch_id: target.confirmedBatchId ?? null,
+    p_rows: rows.map((r) => ({
       entry_group_id: r.entry_group_id,
       group_seq: r.group_seq,
       group_line_count: r.group_line_count,
@@ -429,8 +441,8 @@ export async function insertStagingRows(rows: ParsedStagingRow[], companyId: str
       credit_sub_account_id: r.credit_sub_account_id,
       credit_tax_code_id: r.credit_tax_code_id,
       parse_warnings: r.parse_warnings,
-      is_processed: false,
-    }))
-  )
-  if (error) throw error
+    })),
+  })
+  if (error) throw translateCsvImportError(error)
+  if (data !== target.batchId) throw new Error('取込バッチを確認できませんでした。取込一覧を再読み込みしてください。')
 }

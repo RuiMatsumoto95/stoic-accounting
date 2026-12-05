@@ -12,6 +12,7 @@ vi.mock('@/lib/company-scope', () => ({
 import { amountToRpcString, createJournalEntry, updateJournalEntry, importStagingEntries, type SaveLineInput } from '@/lib/journal-save'
 import { supabase } from '@/lib/supabase'
 import { ERROR_CODES, ValidationError } from '@/lib/errors'
+import { csvBatch, csvTarget } from './helpers/csv-import'
 
 describe('仕訳保存RPC: 補足の引数', () => {
   const rpc = vi.mocked(supabase.rpc)
@@ -103,9 +104,13 @@ describe('伝票番号のRPC契約', () => {
   })
 
   it('CSV本登録の配列順・引数・件数の契約は不変', async () => {
-    rpc.mockResolvedValue(response(3))
-    expect(await importStagingEntries('period-id', ['c', 'a', 'b'], 'fixture-company')).toBe(3)
-    expect(rpc).toHaveBeenCalledExactlyOnceWith('import_staging_entries', { p_period_id: 'period-id', p_staging_ids: ['c', 'a', 'b'] })
+    const batch = csvBatch({ registered_entry_count: 3 })
+    rpc.mockResolvedValue(response(batch))
+    expect(await importStagingEntries(csvTarget, ['c', 'a', 'b'])).toEqual(batch)
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('import_staging_entries', {
+      p_company_id: csvTarget.companyId, p_period_id: csvTarget.periodId, p_batch_id: csvTarget.batchId,
+      p_confirmed_batch_id: null, p_staging_ids: ['c', 'a', 'b'],
+    })
   })
 })
 

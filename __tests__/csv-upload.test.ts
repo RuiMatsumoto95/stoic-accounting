@@ -9,6 +9,7 @@ import { decodeCsvText, formatCsvImportSuccess, parseCsvRecords, prepareCsvRows,
 import { countStagingEntries } from '@/lib/csv-import-groups'
 import { registerActiveCompany } from '@/lib/company-guard'
 import { customRow, fakeDb, ID, resetFakeDb, yayoiRow } from '@/__tests__/helpers/fake-supabase'
+import { csvStagingTarget } from './helpers/csv-import'
 
 // 弥生の出力 CSV を模した架空データ（Shift-JIS・CRLF・見出し行なし・25列・和暦）。
 // 単純仕訳 2 件と、複合仕訳（2110・2101）1 組。バイト列で持つのは、ソースを UTF-8 のまま Shift-JIS の入力を再現するため
@@ -149,7 +150,7 @@ describe('弥生の出力 CSV（Shift-JIS・見出し行なし・和暦）を取
     expect(prepared.ok).toBe(true)
     if (!prepared.ok) return
 
-    const { rows, errors, warnings } = await stageCsvRows('yayoi', prepared.rows, 'fixture-company', parsed.sourceRows)
+    const { rows, errors, warnings } = await stageCsvRows('yayoi', prepared.rows, csvStagingTarget, parsed.sourceRows)
 
     expect(errors).toEqual([])
     // 複合仕訳を警告でスキップしていた旧仕様から、分割明細3行の挿入に変更した。
@@ -181,9 +182,20 @@ describe('弥生の出力 CSV（Shift-JIS・見出し行なし・和暦）を取
   })
 
   it('グループが閉じていなければ、正常な単純仕訳も含めファイル全体を挿入しない', async () => {
-    const result = await stageCsvRows('yayoi', [yayoiRow({}), yayoiRow({ flag: '2110' })], 'fixture-company')
+    const result = await stageCsvRows('yayoi', [yayoiRow({}), yayoiRow({ flag: '2110' })], csvStagingTarget)
     expect(result.rows).toHaveLength(1)
     expect(result.errors).toMatchObject([{ row: 2, message: expect.stringContaining('2101で閉じていません') }])
+    expect(fakeDb.tables.import_staging).toBeUndefined()
+  })
+
+  it('未対応フラグだけを元CSVのスキップ行としてRPCに渡す', async () => {
+    await stageCsvRows('yayoi', [yayoiRow({ debitTax: '未知の区分' }), yayoiRow({ flag: '2999' })], csvStagingTarget, [2, 5])
+    expect(fakeDb.tables.csv_import_batches).toEqual([expect.objectContaining({ source_row_count: 2, skipped_rows: [5] })])
+    expect(fakeDb.tables.import_staging).toEqual([expect.objectContaining({ source_row: 2, csv_import_batch_id: csvStagingTarget.batchId })])
+  })
+
+  it('引用符の構文エラーは日付や摘要の入力値を含めず、元CSV行で拒否する', () => {
+    expect(() => parseCsvRecords('a,b\n1,"非公開の摘要')).toThrow('2行目の引用符の形式を確認してください。')
     expect(fakeDb.tables.import_staging).toBeUndefined()
   })
 })
@@ -203,7 +215,7 @@ describe('負数CSVのアップロード', () => {
       yayoiRow({ flag: '2101', debitAmount: '0', creditAmount: '200', description: '採用する摘要' }).join(','),
     ].join('\r\n')
     const parsed = parseCsvRecords(csv)
-    const { rows, errors, warnings } = await stageCsvRows('yayoi', parsed.rows, 'fixture-company', parsed.sourceRows)
+    const { rows, errors, warnings } = await stageCsvRows('yayoi', parsed.rows, csvStagingTarget, parsed.sourceRows)
 
     expect(errors).toEqual([])
     expect(warnings).toMatchObject([
@@ -229,7 +241,7 @@ describe('負数CSVのアップロード', () => {
     const parsed = parseCsvRecords(csv)
     const prepared = prepareCsvRows('custom', parsed.rows)
     if (!prepared.ok) throw new Error(prepared.message)
-    const result = await stageCsvRows('custom', prepared.rows, 'fixture-company', parsed.sourceRows.slice(1))
+    const result = await stageCsvRows('custom', prepared.rows, csvStagingTarget, parsed.sourceRows.slice(1))
 
     expect(result.errors).toEqual([])
     expect(result.warnings).toMatchObject([{ row: 5, column: '借方金額', kind: 'negative-amount' }])
@@ -244,7 +256,7 @@ describe('負数CSVのアップロード', () => {
     const result = await stageCsvRows(format, [
       makeRow({ debitAmount: '-100', creditAmount: '-100' }),
       makeRow({ debitAmount: '100', creditAmount: '-100' }),
-    ], 'fixture-company')
+    ], csvStagingTarget)
     expect(result.rows).toHaveLength(1)
     expect(result.errors[0]?.message).toContain('正数と負数が混在')
     expect(fakeDb.tables.import_staging).toBeUndefined()

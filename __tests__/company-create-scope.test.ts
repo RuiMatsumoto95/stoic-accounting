@@ -1,8 +1,11 @@
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { companyDb } from './helpers/company-supabase'
 let fixture: ReturnType<typeof companyDb>
-vi.mock('@/lib/supabase', () => ({ supabase: { from: (table: string) => fixture.client.from(table) } }))
-import { insertStagingRows, type ParsedStagingRow } from '@/lib/csv-import'
+const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }))
+vi.mock('@/lib/supabase', () => ({ supabase: { from: (table: string) => fixture.client.from(table), rpc } }))
+import { insertStagingRows, type CsvStagingTarget, type ParsedStagingRow } from '@/lib/csv-import'
+import type { CsvImportTarget } from '@/lib/csv-import-batches'
+import { csvStagingTarget } from './helpers/csv-import'
 import { createMappingRule } from '@/lib/mapping-rules'
 import { createTemplate, updateTemplate, deleteTemplate } from '@/lib/journal-templates'
 import { getTaxMethod, updateTaxMethod } from '@/lib/tax-codes'
@@ -10,6 +13,7 @@ import { createJournalEntry, updateJournalEntry, importStagingEntries } from '@/
 import { registerActiveCompany } from '@/lib/company-guard'
 
 beforeEach(() => {
+  rpc.mockReset()
   fixture = companyDb({
     companies: [{ id: 'a', tax_method: 'EXEMPT' }, { id: 'b', tax_method: 'SIMPLE' }],
     journal_templates: [{ id: 'a-template', company_id: 'a', name: 'A' }, { id: 'b-template', company_id: 'b', name: 'B' }],
@@ -29,13 +33,17 @@ describe('作成系の会社ID', () => {
     debit_tax_code_id: null, credit_sub_account_id: null, credit_tax_code_id: null, parse_warnings: [], is_processed: false,
   }
   const template = { name: '新規', default_description: null, lines: [{ line_number: 1, side: 'DEBIT' as const, account_id: 'a-cash', amount: 100, tax_code: null, description: null }] }
+  const target = { ...csvStagingTarget, companyId: 'a' }
 
   it('取込の全行、置換ルール、テンプレートの親に company_id を渡す', async () => {
-    await insertStagingRows([row, row], 'a')
+    rpc.mockResolvedValue({ data: target.batchId, error: null })
+    await insertStagingRows([row, { ...row, source_row: 3 }], target, 2, [])
     await createMappingRule({ keyword: 'cash', account_id: 'a-cash', priority: 10 }, 'a')
     await createTemplate(template, 'a')
-    expect(fixture.tables.import_staging).toHaveLength(2)
-    expect(fixture.tables.import_staging.every(value => value.company_id === 'a')).toBe(true)
+    expect(rpc).toHaveBeenCalledExactlyOnceWith('stage_csv_import', expect.objectContaining({
+      p_company_id: 'a', p_period_id: target.periodId, p_batch_id: target.batchId,
+      p_rows: [expect.objectContaining({ source_row: 2 }), expect.objectContaining({ source_row: 3 })],
+    }))
     expect(fixture.tables.mapping_rules[0]).toMatchObject({ company_id: 'a', keyword: 'cash' })
     expect(fixture.tables.journal_templates.at(-1)).toMatchObject({ company_id: 'a', name: '新規' })
     // 明細の会社IDは既存のDBトリガーが親テンプレートから設定する。
@@ -49,18 +57,19 @@ describe('作成系の会社ID', () => {
   it('書き込みの companyId は型でも必須', () => {
     expectTypeOf<Parameters<typeof createJournalEntry>[0]>().toExtend<{ companyId: string }>()
     expectTypeOf<Parameters<typeof updateJournalEntry>[0]>().toExtend<{ companyId: string }>()
-    expectTypeOf<Parameters<typeof importStagingEntries>>().toEqualTypeOf<[string, string[], string]>()
-    expectTypeOf<Parameters<typeof insertStagingRows>>().toEqualTypeOf<[ParsedStagingRow[], string]>()
+    expectTypeOf<Parameters<typeof importStagingEntries>>().toEqualTypeOf<[CsvImportTarget, string[]]>()
+    expectTypeOf<Parameters<typeof insertStagingRows>>().toEqualTypeOf<[ParsedStagingRow[], CsvStagingTarget, number, number[]]>()
     expectTypeOf<Parameters<typeof createTemplate>[1]>().toEqualTypeOf<string>()
     expectTypeOf<Parameters<typeof updateTaxMethod>>().toEqualTypeOf<[string, Parameters<typeof updateTaxMethod>[1]]>()
     expectTypeOf<Parameters<typeof createMappingRule>[1]>().toEqualTypeOf<string>()
   })
   it('古い会社の画面からは作成系を通信前に拒否する', async () => {
     document.cookie = 'sa_company_id=b'
-    for (const save of [() => insertStagingRows([row], 'a'), () => createMappingRule({ keyword: 'cash', account_id: 'a-cash', priority: 10 }, 'a'), () => createTemplate(template, 'a')]) {
+    for (const save of [() => insertStagingRows([row], target, 1, []), () => createMappingRule({ keyword: 'cash', account_id: 'a-cash', priority: 10 }, 'a'), () => createTemplate(template, 'a')]) {
       await expect(save()).rejects.toMatchObject({ code: 'STALE_COMPANY' })
     }
     expect(fixture.calls).toEqual([])
+    expect(rpc).not.toHaveBeenCalled()
   })
 })
 

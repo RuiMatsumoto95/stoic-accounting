@@ -6,6 +6,8 @@ import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import type { StagingRow } from '@/lib/csv-import'
 import type { StagingEntry } from '@/lib/csv-import-groups'
+import { excludeCsvImportEntry } from '@/lib/csv-import-batches'
+import { isAppError } from '@/lib/errors'
 
 type Account = {
   id: string
@@ -21,6 +23,7 @@ type TaxCode = {
 }
 
 type Props = {
+  batchId: string
   entries: StagingEntry[]
   accounts: Account[]
   taxCodes: TaxCode[]
@@ -39,7 +42,7 @@ function formatDate(raw: string | null): string {
 
 const selectClass = 'block border rounded px-2 py-1 text-sm bg-background'
 
-export default function StagingTable({ entries, accounts, taxCodes, onWrite, onError }: Props) {
+export default function StagingTable({ batchId, entries, accounts, taxCodes, onWrite, onError }: Props) {
   const company = useCompany()
   if (entries.length === 0) {
     return <p className="text-sm text-muted-foreground">インポートデータがありません</p>
@@ -57,33 +60,28 @@ export default function StagingTable({ entries, accounts, taxCodes, onWrite, onE
 
   const parentAccounts = accounts.filter(account => account.parent_id === null)
 
-  const persist = (write: () => PromiseLike<{ error: unknown }>, failureMessage: string) => {
+  const persist = (write: () => Promise<void>, failureMessage: string) => {
     if (!canWrite()) return
     onWrite(async () => {
       try {
-        const { error } = await write()
-        if (error) throw error
+        await write()
       } catch (error) {
-        console.error(error)
-        onError(failureMessage)
+        onError(isAppError(error) ? error.message : failureMessage)
       }
     })
   }
 
-  const updateRow = (id: string, values: Partial<StagingRow>, failureMessage: string) =>
-    persist(() => supabase.from('import_staging')
-      .update(values)
-      .eq('company_id', company.id)
-      .eq('is_processed', false)
-      .eq('id', id), failureMessage)
+  const updateRow = (id: string, values: Partial<Omit<StagingRow, 'raw_debit_amount' | 'raw_credit_amount'>> & {
+    raw_debit_amount?: string; raw_credit_amount?: string
+  }, failureMessage: string) => persist(async () => {
+    const { data, error } = await supabase.from('import_staging').update(values)
+      .eq('company_id', company.id).eq('csv_import_batch_id', batchId).not('is_processed', 'is', true)
+      .eq('id', id).select('id')
+    if (error || !data || data.length !== 1) throw new Error(failureMessage)
+  }, failureMessage)
 
   const handleDelete = (entry: StagingEntry) => {
-    persist(() => {
-      const query = supabase.from('import_staging').delete()
-        .eq('company_id', company.id)
-        .eq('is_processed', false)
-      return entry.groupId === null ? query.eq('id', entry.rows[0].id) : query.eq('entry_group_id', entry.groupId)
-    }, entry.groupId === null ? '行の削除に失敗しました' : '複合仕訳の削除に失敗しました')
+    persist(() => excludeCsvImportEntry(company.id, batchId, entry.rows[0].id), '仕訳の除外に失敗しました')
   }
 
   const renderSide = (row: StagingRow, side: keyof typeof SIDES, compound: boolean) => {
@@ -139,7 +137,19 @@ export default function StagingTable({ entries, accounts, taxCodes, onWrite, onE
             {taxCodes.map(tax => <option key={tax.id} value={tax.id}>{tax.short_name ?? tax.name}</option>)}
           </select>
         </TableCell>
-        <TableCell className="text-right">{amount !== 0 ? amount.toLocaleString() : ''}</TableCell>
+        <TableCell className="text-right">
+          <input key={`${row.id}-${amount}`} aria-label={side + '金額'} inputMode="decimal"
+            className={selectClass + ' w-28 text-right'} defaultValue={amount === 0 ? '' : String(amount)}
+            onBlur={event => {
+              const value = event.currentTarget.value.trim().replace(/,/g, '') || '0'
+              if (!/^\d{1,13}(?:\.\d{1,2})?$/.test(value) || (compound && Number(value) === 0)) {
+                event.currentTarget.value = amount === 0 ? '' : String(amount)
+                onError(compound ? '金額は小数第2位までの正の数を入力してください' : '金額は小数第2位までの0以上の数を入力してください')
+                return
+              }
+              if (Number(value) !== amount) updateRow(row.id, { [fields.amount]: value }, '金額の更新に失敗しました')
+            }} />
+        </TableCell>
       </>
     )
   }
@@ -182,7 +192,7 @@ export default function StagingTable({ entries, accounts, taxCodes, onWrite, onE
                   </TableCell>
                   <TableCell>
                     <Button variant="ghost" size="sm" onClick={() => handleDelete(entry)} className="text-destructive">
-                      仕訳ごと削除（{entry.rows.length}行）
+                      仕訳ごと除外（{entry.rows.length}行）
                     </Button>
                   </TableCell>
                 </TableRow>
@@ -203,7 +213,7 @@ export default function StagingTable({ entries, accounts, taxCodes, onWrite, onE
                   <TableCell>
                     {!compound && (
                       <Button variant="ghost" size="sm" onClick={() => handleDelete(entry)} className="text-destructive">
-                        削除
+                        除外
                       </Button>
                     )}
                   </TableCell>

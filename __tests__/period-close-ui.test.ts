@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { Children, isValidElement, type ReactElement, type ReactNode } from 'react'
 import type { FiscalPeriod } from '@/lib/fiscal-period'
 import type { JournalEntryWithLines } from '@/components/journals/JournalForm'
+import { csvBatch, csvTarget } from './helpers/csv-import'
 
 // 実際のハンドラーとJSXを検証する。DOM・ブラウザ・IMEの実機確認を代替しない。
 const hooks = vi.hoisted(() => {
@@ -20,6 +21,7 @@ const hooks = vi.hoisted(() => {
   }
 })
 const mocks = vi.hoisted(() => ({ check: vi.fn(), close: vi.fn(), reopen: vi.fn(), all: vi.fn(), from: vi.fn(), rpc: vi.fn(), staging: vi.fn(), register: vi.fn(), refresh: vi.fn(), error: vi.fn(), success: vi.fn(), period: { id: 'p', name: '2025年', start_date: '2025-01-01', end_date: '2025-12-31', is_current: true, closed_at: null as string | null } }))
+const csv = vi.hoisted(() => ({ batches: vi.fn(), read: vi.fn(), duplicate: vi.fn(), stage: vi.fn(), details: vi.fn(), download: vi.fn() }))
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), useState: hooks.useState, useRef: hooks.useRef,
   useEffect: hooks.useEffect, useCallback: <T,>(fn: T) => fn, useMemo: <T,>(compute: () => T) => compute(),
   useTransition: () => [false, (fn: () => unknown) => fn()] }))
@@ -29,8 +31,14 @@ vi.mock('@/lib/csv-import', async original => ({
   ...await original<typeof import('@/lib/csv-import')>(), fetchStagingRows: mocks.staging,
 }))
 vi.mock('@/lib/journal-save', async original => ({
-  ...await original<typeof import('@/lib/journal-save')>(), importStagingEntries: mocks.register,
+  ...await original<typeof import('@/lib/journal-save')>(), registerCsvImportWithRecovery: mocks.register,
 }))
+vi.mock('@/lib/csv-import-batches', async original => ({
+  ...await original<typeof import('@/lib/csv-import-batches')>(), readCsvImportBatches: csv.batches,
+  readCsvImportBatch: csv.read, readCsvImportDuplicate: csv.duplicate, readCsvImportResultRows: csv.details,
+}))
+vi.mock('@/lib/csv-upload', async original => ({ ...await original<typeof import('@/lib/csv-upload')>(), stageCsvRows: csv.stage }))
+vi.mock('@/lib/csv-export', async original => ({ ...await original<typeof import('@/lib/csv-export')>(), downloadCsv: csv.download }))
 vi.mock('@/lib/company-guard', () => ({ assertActiveCompany: vi.fn() }))
 vi.mock('@/contexts/CompanyContext', () => ({ useCompany: () => ({ id: 'a' }) }))
 vi.mock('@/contexts/FiscalPeriodContext', () => ({ useCurrentPeriod: () => ({ period: mocks.period, refresh: mocks.refresh }) }))
@@ -50,7 +58,10 @@ import CsvImportPage from '@/app/csv-import/page'
 import OpeningBalancesPage from '@/app/opening-balances/page'
 import PeriodClosedNotice from '@/components/PeriodClosedNotice'
 import CsvUploader from '@/components/csv-import/CsvUploader'
-import { ERROR_CODES } from '@/lib/errors'
+import { ConflictError, ERROR_CODES } from '@/lib/errors'
+import CsvDuplicateNotice from '@/components/csv-import/CsvDuplicateNotice'
+import CsvImportResult from '@/components/csv-import/CsvImportResult'
+import { CSV_IMPORT_REJECTION_NOTE } from '@/lib/csv-import-output'
 
 type Props = { children?: ReactNode; onClick?: () => unknown; onChange?: (event: { target: { value: string } }) => void; disabled?: boolean; role?: string; value?: string }
 function elements(node: ReactNode): ReactElement<Props>[] {
@@ -65,6 +76,10 @@ function button(node: ReactNode, text: string) {
 function renderWithHooks(render: () => ReactNode) { return () => { hooks.begin(); return render() } }
 const period = (closed = false): FiscalPeriod => ({ ...mocks.period, closed_at: closed ? '2026-11-15T00:00:00Z' : null })
 const entry = { id: 'e', is_opening_balance: false } as JournalEntryWithLines
+const batch = csvBatch({ company_id: 'a', period_id: 'p', committed_at: null })
+const committedBatch = csvBatch({ company_id: 'a', period_id: 'p', registered_entry_count: 2 })
+const stashedRow = { id: 'single', csv_import_batch_id: csvTarget.batchId, entry_group_id: null, predicted_account_id: 'debit', counter_account_id: 'credit' }
+const duplicate = { id: 'other-batch', loaded_at: '2026-11-10T00:00:00Z', period_id: 'other-period', source_row_count: 6, registered_entry_count: 4, committed_at: '2026-11-10T00:01:00Z' }
 
 beforeEach(() => {
   hooks.reset(); vi.clearAllMocks(); mocks.period.closed_at = null
@@ -153,11 +168,11 @@ describe('確定済みの常時表示と入力の案内', () => {
     expect(PeriodClosedNotice({ period: null })).toBeNull()
     expect(label(PeriodClosedNotice({ period: period(true) }))).toContain('この期は確定済みです（変更できません）')
   })
-  it('CSV取込の上部に当期を渡し、アップロードと確認欄を無効にする', () => {
+  it('CSV取込の上部に当期を渡し、確定済み期のアップロードを無効にする', () => {
     mocks.period.closed_at = '2026-11-15T00:00:00Z'
     const render = renderWithHooks(CsvImportPage), node = render()
     expect(elements(node).some(e => e.type === PeriodClosedNotice)).toBe(true)
-    expect(elements(node).filter(e => e.type === 'fieldset').map(e => e.props.disabled)).toEqual([true, true])
+    expect(elements(node).filter(e => e.type === 'fieldset').map(e => e.props.disabled)).toEqual([true])
   })
   it('期首残高は画面で選んだ期の状態を表示し、当期と混同しない', async () => {
     mocks.all.mockResolvedValue([{ ...period(), id: 'selected', closed_at: '2026-11-15T00:00:00Z' }])
@@ -181,34 +196,40 @@ describe('CSV取込の確認画面', () => {
     mocks.from.mockReturnValue(query)
     mocks.staging.mockReset()
     mocks.register.mockReset()
+    csv.batches.mockReset().mockResolvedValue([batch])
+    csv.read.mockReset()
+    csv.duplicate.mockReset()
+    csv.stage.mockReset()
+    csv.details.mockReset()
   })
 
   it('表示順で本登録し、戻り値の仕訳件数を通知する', async () => {
-    const group = { entry_group_id: 'g', group_line_count: 2 }
+    const group = { entry_group_id: 'g', group_line_count: 2, csv_import_batch_id: batch.id }
     mocks.staging.mockResolvedValue([
       { ...group, id: 'credit-line', group_seq: 2, raw_debit_amount: 0, raw_credit_amount: 20, counter_account_id: 'credit' },
-      { id: 'single', entry_group_id: null, predicted_account_id: 'debit', counter_account_id: 'credit' },
+      stashedRow,
+      { ...stashedRow, id: 'other-line', csv_import_batch_id: 'other-batch' },
       { ...group, id: 'debit-line', group_seq: 1, raw_debit_amount: 20, raw_credit_amount: 0, predicted_account_id: 'debit' },
     ])
-    mocks.register.mockResolvedValue(2)
+    mocks.register.mockResolvedValue(committedBatch)
     const render = renderWithHooks(CsvImportPage)
     render(); hooks.flush()
     await vi.waitFor(() => button(render(), '本登録'))
     button(render(), '本登録').props.onClick!()
-    await vi.waitFor(() => expect(mocks.register).toHaveBeenCalledExactlyOnceWith('p', ['debit-line', 'credit-line', 'single'], 'a'))
+    await vi.waitFor(() => expect(mocks.register).toHaveBeenCalledExactlyOnceWith({ companyId: 'a', periodId: 'p', batchId: batch.id, confirmedBatchId: undefined }, ['debit-line', 'credit-line', 'single']))
     expect(mocks.success).toHaveBeenCalledWith('2件の仕訳を登録しました。')
   })
 
   it('取得失敗後は表示済みの一覧を保ち、再取得するまで本登録を無効にする', async () => {
-    mocks.staging.mockResolvedValueOnce([{ id: 'single', entry_group_id: null, predicted_account_id: 'debit', counter_account_id: 'credit' }])
+    mocks.staging.mockResolvedValueOnce([stashedRow])
       .mockRejectedValueOnce(new Error('取得失敗'))
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       const render = renderWithHooks(CsvImportPage)
       render(); hooks.flush()
       await vi.waitFor(() => button(render(), '本登録'))
-      const uploader = elements(render()).find(element => element.type === CsvUploader) as ReactElement<{ onUploaded: () => Promise<void> }>
-      await uploader.props.onUploaded()
+      const uploader = elements(render()).find(element => element.type === CsvUploader) as ReactElement<{ onUploaded: (id: string) => Promise<void> }>
+      await uploader.props.onUploaded(batch.id)
       const node = render()
       expect(label(node)).toContain('取込データ確認（1件）')
       expect(label(node)).toContain('取込データを取得できませんでした')
@@ -218,5 +239,84 @@ describe('CSV取込の確認画面', () => {
     } finally {
       log.mockRestore()
     }
+  })
+
+  it('本登録時の再取込警告をキャンセルでき、確認したときだけ候補IDを付ける', async () => {
+    mocks.staging.mockResolvedValue([stashedRow])
+    // 1回目と2回目は警告、確認操作の3回目だけが成功する。
+    mocks.register.mockReset().mockRejectedValueOnce(new ConflictError('CSV_IMPORT_CONFIRM_DUPLICATE', '再取込'))
+      .mockRejectedValueOnce(new ConflictError('CSV_IMPORT_CONFIRM_DUPLICATE', '再取込')).mockResolvedValueOnce(committedBatch)
+    csv.duplicate.mockResolvedValue(duplicate)
+    const render = renderWithHooks(CsvImportPage)
+    const notice = () => elements(render()).find(element => element.type === CsvDuplicateNotice) as ReactElement<Parameters<typeof CsvDuplicateNotice>[0]> | undefined
+    render(); hooks.flush()
+    await vi.waitFor(() => button(render(), '本登録')).then(item => item.props.onClick!())
+    await vi.waitFor(() => expect(notice()?.props.duplicate).toEqual(duplicate))
+    await vi.waitFor(() => expect(elements(render()).filter(element => element.type === 'fieldset').map(item => item.props.disabled)).toEqual([false, false]))
+    notice()!.props.onCancel()
+    expect(mocks.register).toHaveBeenCalledOnce()
+    button(render(), '本登録').props.onClick!()
+    await vi.waitFor(() => expect(notice()).toBeDefined())
+    await vi.waitFor(() => expect(elements(render()).filter(element => element.type === 'fieldset').map(item => item.props.disabled)).toEqual([false, false]))
+    notice()!.props.onConfirm()
+    await vi.waitFor(() => expect(mocks.register).toHaveBeenLastCalledWith(expect.objectContaining({ batchId: batch.id, confirmedBatchId: duplicate.id }), ['single']))
+  })
+
+  it('読込前の重複警告を確認してから同じファイルを読込RPCへ渡す', async () => {
+    csv.duplicate.mockResolvedValue(duplicate)
+    csv.stage.mockResolvedValue({ rows: [stashedRow], errors: [], warnings: [] })
+    const props = { accounts: [], accountsStatus: 'ready' as const, periodId: 'p', periodLabel: (id: string) => id,
+      onUploaded: vi.fn(), onUploadFinished: async () => {}, onUploadingChange: vi.fn(), onMappingRuleCreated: vi.fn() }
+    const render = renderWithHooks(() => CsvUploader(props))
+    const file = new File(['日付,摘要\n2026-01-01,テスト'], '非公開の名前.csv')
+    const getNotice = () => elements(render()).find(item => item.type === CsvDuplicateNotice) as ReactElement<Parameters<typeof CsvDuplicateNotice>[0]> | undefined
+    const input = elements(render()).find(item => item.type === 'input' && (item.props as { type?: string }).type === 'file')
+    const change = input?.props.onChange as (event: unknown) => void
+    change({ target: { files: [file] } })
+    await vi.waitFor(() => expect(getNotice()?.props.duplicate).toEqual(duplicate))
+    expect(csv.stage).not.toHaveBeenCalled()
+    getNotice()!.props.onCancel()
+    expect(csv.stage).not.toHaveBeenCalled()
+    change({ target: { files: [file] } })
+    await vi.waitFor(() => expect(getNotice()).toBeDefined())
+    getNotice()!.props.onConfirm()
+    await vi.waitFor(() => expect(csv.stage).toHaveBeenCalledExactlyOnceWith('custom', [['2026-01-01', 'テスト']],
+      expect.objectContaining({ companyId: 'a', periodId: 'p', confirmedBatchId: duplicate.id }), [2]))
+    await vi.waitFor(() => expect(props.onUploaded).toHaveBeenCalledOnce())
+    expect(label(render())).not.toContain(file.name)
+  })
+
+  it('成否未確認の本登録を同じバッチIDで再取得する', async () => {
+    mocks.staging.mockResolvedValue([stashedRow])
+    mocks.register.mockResolvedValue(null)
+    csv.read.mockResolvedValue(committedBatch)
+    const render = renderWithHooks(CsvImportPage)
+    render(); hooks.flush()
+    await vi.waitFor(() => button(render(), '本登録')).then(item => item.props.onClick!())
+    await vi.waitFor(() => expect(label(render())).toContain('本登録結果を確認中です'))
+    await vi.waitFor(() => expect(button(render(), '本登録結果を再取得').props.disabled).toBe(false))
+    await button(render(), '本登録結果を再取得').props.onClick!()
+    expect(csv.read).toHaveBeenCalledExactlyOnceWith('a', batch.id)
+    expect(elements(render()).some(element => element.type === CsvImportResult)).toBe(true)
+  })
+
+  it('結果取得失敗時は出力を止め、再取得後も画面とCSVに生データを出さない', async () => {
+    const raw = '非公開の摘要と元ファイル名'
+    const row = { id: batch.id, source_row: 2, staging_id: batch.id, batch_id: batch.id, entry_id: batch.id,
+      entry_date: '2026-01-01', debit_amount: '100.00', credit_amount: '100.00', result: 'SUCCESS', reason_code: null, raw_description: raw }
+    csv.details.mockRejectedValueOnce(new Error(raw)).mockResolvedValueOnce([row])
+    const render = renderWithHooks(() => CsvImportResult({ batch: committedBatch, companyName: '会社A', periodName: '2025年' }))
+    render(); hooks.flush()
+    await vi.waitFor(() => expect(label(render())).toContain('照合明細を取得できませんでした'))
+    const failedButton = button(render(), '照合CSVを出力')
+    expect(failedButton.props.disabled).toBe(true)
+    failedButton.props.onClick!()
+    expect(csv.download).not.toHaveBeenCalled()
+    await button(render(), '照合明細を再取得').props.onClick!()
+    expect(label(render())).toContain(CSV_IMPORT_REJECTION_NOTE)
+    expect(label(render())).not.toContain(raw)
+    button(render(), '照合CSVを出力').props.onClick!()
+    expect(csv.download).toHaveBeenCalledWith(expect.stringContaining(CSV_IMPORT_REJECTION_NOTE), expect.any(String))
+    expect(csv.download.mock.calls[0][0]).not.toContain(raw)
   })
 })

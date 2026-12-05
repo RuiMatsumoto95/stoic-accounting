@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useCompany } from '@/contexts/CompanyContext'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -11,7 +11,7 @@ import { downloadCsv } from '@/lib/csv-export'
 import { getAllTaxCodes } from '@/lib/tax-codes'
 import {
   buildJournalHistoryCsv, getJournalEntryHistory, historyOperationLabel, historySideLabel,
-  historyTaxLabel, JOURNAL_HISTORY_PAGE_SIZE, searchJournalEntryHistories,
+  historyOriginLabel, historyTaxLabel, JOURNAL_HISTORY_PAGE_SIZE, searchJournalEntryHistories,
   type HistoryNames, type JournalHistoryCandidate, type JournalHistoryFilters, type JournalHistoryVersion,
 } from '@/lib/journal-history'
 import { formatJournalTimestamp } from '@/lib/journal-metadata'
@@ -65,7 +65,7 @@ export default function JournalHistoryPage() {
     if (!busy) void search(filters, 0)
   }
 
-  async function openHistory(entryId: string) {
+  const openHistory = useCallback(async (entryId: string) => {
     setBusy('detail')
     setDetailMessage('')
     setDetail(null)
@@ -90,7 +90,15 @@ export default function JournalHistoryPage() {
     } finally {
       setBusy(null)
     }
-  }
+  }, [companyId])
+
+  useEffect(() => {
+    const entryId = new URLSearchParams(window.location.search).get('entryId')
+    if (entryId) {
+      setFilters({ ...EMPTY_FILTERS, entryId })
+      void openHistory(entryId)
+    }
+  }, [openHistory])
 
   function exportHistory(opened: HistoryDetail) {
     try {
@@ -193,6 +201,7 @@ function HistoryVersions({ detail, onExport }: { detail: HistoryDetail; onExport
         <div><dt className="text-muted-foreground">各版の記録日時</dt><dd>{formatJournalTimestamp(recorded_at)}</dd></div>
         <div><dt className="text-muted-foreground">伝票番号</dt><dd>{entry.reference_number ?? '—'}</dd></div>
         <div><dt className="text-muted-foreground">期ID</dt><dd><code>{period_id}</code></dd></div>
+        <div><dt className="text-muted-foreground">生成元</dt><dd className="break-all">{historyOriginLabel(entry)}</dd></div>
         <div className="w-full"><dt className="text-muted-foreground">摘要</dt><dd className="whitespace-pre-wrap break-words">{entry.description}</dd></div>
         {entry.supplement && <div className="w-full"><dt className="text-muted-foreground">補足</dt>
           <dd className="whitespace-pre-wrap break-words">{entry.supplement}</dd></div>}

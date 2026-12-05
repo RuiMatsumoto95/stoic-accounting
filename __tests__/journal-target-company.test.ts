@@ -6,6 +6,7 @@ vi.mock('@/lib/supabase', () => ({ supabase: { from: (table: string) => fixture.
 import { createJournalEntry, updateJournalEntry, importStagingEntries } from '@/lib/journal-save'
 import { registerActiveCompany } from '@/lib/company-guard'
 import { ConflictError, ERROR_CODES, NotFoundError } from '@/lib/errors'
+import { csvBatch, csvTarget } from './helpers/csv-import'
 
 beforeEach(() => {
   fixture = companyDb({
@@ -22,7 +23,7 @@ const fields = { companyId: 'a', date: '2026-01-01', description: '対象照合'
 const operations = [
   { name: 'createJournalEntry', table: 'fiscal_periods', suffix: 'period', missingCode: 'PERIOD_NOT_FOUND', rpcName: 'create_journal_entry', result: { id: 'created', reference_number: 1 }, save: (id: string) => createJournalEntry({ ...fields, periodId: id }) },
   { name: 'updateJournalEntry', table: 'journal_entries', suffix: 'entry', missingCode: 'ENTRY_NOT_FOUND', rpcName: 'update_journal_entry', result: null, save: (id: string) => updateJournalEntry({ ...fields, entryId: id }) },
-  { name: 'importStagingEntries', table: 'fiscal_periods', suffix: 'period', missingCode: 'PERIOD_NOT_FOUND', rpcName: 'import_staging_entries', result: 2, save: (id: string) => importStagingEntries(id, ['staging-1', 'staging-2'], 'a') },
+  { name: 'importStagingEntries', table: 'fiscal_periods', suffix: 'period', missingCode: 'PERIOD_NOT_FOUND', rpcName: 'import_staging_entries', result: csvBatch({ company_id: 'a', period_id: 'a-period' }), save: (id: string) => importStagingEntries({ ...csvTarget, companyId: 'a', periodId: id }, ['staging-1', 'staging-2']) },
 ]
 
 describe.each(operations)('$name の対象会社', operation => {

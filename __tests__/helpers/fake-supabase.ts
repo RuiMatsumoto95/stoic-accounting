@@ -63,6 +63,16 @@ type FakeQuery = {
 }
 
 export const fakeSupabase = {
+  async rpc(name: string, args: Row): Promise<Result> {
+    if (name !== 'stage_csv_import') throw new Error('Unknown fixture RPC')
+    const rows = (args.p_rows as Row[]).map(row => ({ ...row, company_id: args.p_company_id, csv_import_batch_id: args.p_batch_id }))
+    fakeDb.tables.import_staging = [...(fakeDb.tables.import_staging ?? []), ...rows]
+    fakeDb.tables.csv_import_batches = [...(fakeDb.tables.csv_import_batches ?? []), {
+      id: args.p_batch_id, company_id: args.p_company_id, period_id: args.p_period_id,
+      source_row_count: args.p_source_row_count, skipped_rows: args.p_skipped_rows,
+    }]
+    return { data: args.p_batch_id, error: null }
+  },
   from(table: string): FakeQuery {
     const list = (): Promise<Result> => Promise.resolve({ data: fakeDb.tables[table] ?? [], error: null })
     const query: FakeQuery = {

@@ -69,14 +69,17 @@ describe('会社を指定した仕訳履歴の取得', () => {
 
 it('画面が使う全版の版数と明細数をCSVでも保ち、明細のない版も識別できる', () => {
   const versions = [version(1, 'BASELINE', []), version(2), version(3, 'DELETE', [line, { ...line, line_number: 2 }])]
+  versions[1].snapshot.entry.entry_origin = 'MANUAL'
+  versions[2].snapshot.entry.entry_origin = 'CSV_IMPORT'
+  versions[2].snapshot.entry.csv_import_batch_id = entryId
   const names = { accounts: new Map<string, string>(), taxCodes: new Map([['tax', '課税']]) }
   const csv = Papa.parse<Record<string, string>>(buildJournalHistoryCsv(entryId, versions, names), { header: true })
   expect(csv.errors).toEqual([])
   expect(new Set(csv.data.map(row => row.版番号)).size).toBe(versions.length)
   expect(csv.data.filter(row => row.明細行).length).toBe(versions.flatMap(item => item.snapshot.lines).length)
   expect(csv.data[0]).toMatchObject({
-    固定ID: entryId, 操作: '移行時点の状態', 記録日時: '2026/12/04 01:02:03', 入力日時: '入力日時不明', 生成元: '',
+    固定ID: entryId, 操作: '移行時点の状態', 記録日時: '2026/12/04 01:02:03', 入力日時: '入力日時不明', 生成元: '不明（既存）',
   })
-  expect(csv.data[1]).toMatchObject({ 科目ID: 'missing', 科目名: 'missing', 税区分: '課税' })
-  expect(csv.data[3].操作).toBe('削除')
+  expect(csv.data[1]).toMatchObject({ 科目ID: 'missing', 科目名: 'missing', 税区分: '課税', 生成元: '手入力' })
+  expect(csv.data[3]).toMatchObject({ 操作: '削除', 生成元: `CSV取込（${entryId}）` })
 })

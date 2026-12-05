@@ -10,9 +10,10 @@ import { assertActiveCompany } from './company-guard'
 // ・画面側の入力チェックは即時フィードバック用。最終判定は DB が行い、エラーは AppError に変換される。
 
 import { supabase } from '@/lib/supabase'
-import { ConflictError, ERROR_CODES, ValidationError } from '@/lib/errors'
+import { ConflictError, ERROR_CODES, isAppError, ValidationError } from '@/lib/errors'
 import { translateSupabaseError } from '@/lib/supabase-error-handler'
 import { getCompanyIdByEntry, getCompanyIdByPeriod } from './company-scope'
+import { confirmCsvImportResult, readCsvImportBatch, translateCsvImportError, type CsvImportBatch, type CsvImportTarget } from './csv-import-batches'
 
 // 認証・RLSではなく、アプリが意図した会社の対象を操作しているかの確認。
 // 対象は各操作につき1回読み、照会中のcookie切替もRPC直前に再照合する。
@@ -137,15 +138,33 @@ export async function bulkDeleteJournalEntries(companyId: string, entryIds: stri
   if (error) throw translateSupabaseError(error)
 }
 
-/** CSV 取込データ（import_staging）を本登録する。1件でも失敗すれば全件取り消され、登録件数を返す */
-export async function importStagingEntries(periodId: string, stagingIds: string[], companyId: string): Promise<number> {
-  assertActiveCompany(companyId)
-  assertTargetCompany(companyId, await getCompanyIdByPeriod(periodId))
-  assertActiveCompany(companyId)
+/** 選択バッチの全対象行を表示順で一括登録し、確定した結果を返す。 */
+export async function importStagingEntries(target: CsvImportTarget, stagingIds: string[]): Promise<CsvImportBatch> {
+  assertActiveCompany(target.companyId)
+  assertTargetCompany(target.companyId, await getCompanyIdByPeriod(target.periodId))
+  assertActiveCompany(target.companyId)
   const { data, error } = await supabase.rpc('import_staging_entries', {
-    p_period_id: periodId,
+    p_company_id: target.companyId,
+    p_period_id: target.periodId,
+    p_batch_id: target.batchId,
     p_staging_ids: stagingIds,
+    p_confirmed_batch_id: target.confirmedBatchId ?? null,
   })
-  if (error) throw translateSupabaseError(error)
-  return data as number
+  if (error) throw translateCsvImportError(error)
+  return confirmCsvImportResult(data, target)
+}
+
+export async function registerCsvImportWithRecovery(target: CsvImportTarget, stagingIds: string[]): Promise<CsvImportBatch | null> {
+  try {
+    return await importStagingEntries(target, stagingIds)
+  } catch (error) {
+    if (isAppError(error) && ![ERROR_CODES.DB_QUERY_FAILED.code, ERROR_CODES.CSV_IMPORT_RESULTS_INCOMPLETE.code].some(code => code === error.code)) throw error
+    try {
+      const batch = await readCsvImportBatch(target.companyId, target.batchId)
+      return batch?.committed_at ? confirmCsvImportResult(batch, target) : null
+    } catch (readError) {
+      if (isAppError(readError) && readError.code === ERROR_CODES.STALE_COMPANY.code) throw readError
+      return null
+    }
+  }
 }

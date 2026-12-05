@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 40fe5f6
-code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, lib/journal-history.ts, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts]
+verified: 2026-12-05 @ a239e1e
+code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, lib/journal-history.ts, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts]
 related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017, ADR-0018, ADR-0019]
 ---
 
@@ -33,6 +33,19 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 - グループ全行の指定、実際の明細数と全行の予定明細数、連続した明細順、同じ日付、各行が片側だけに科目と正の金額を持つことを検査する。予定数との比較は、貸借が一致したままの明細欠損も検出する。貸借一致と明細の保存は既存関数で処理する。ロックは対象中間行をID順、続いて会計期の採番ロック。
 - 補助科目の反映は、独自形式を含む全形式と適用前から残る未処理行に及ぶ。指定の親科目と会社が一致する補助科目を、仕訳明細の科目として保存する。
 - 戻り値は登録した仕訳件数。グループなしの行だけなら、これまでと同じ件数を返す。仕訳ごとの検証エラーはDETAILに「n件目の仕訳（摘要）」と必要に応じて行番号を付ける。 [変更SQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.sql)
+
+### CSV取込の照合（フェーズE・試用DB未適用）
+
+| RPC | 契約 |
+| --- | --- |
+| `find_csv_import_duplicate` | 会社とファイルのハッシュ、または会社とバッチIDから、既存バッチの概要を返す。 |
+| `stage_csv_import` | 会社・会計期、ファイル単位のUUID、ハッシュ、元行数、スキップ行番号、解析結果、重複の確認IDを受け取る。バッチと中間行を同時に保存する。 |
+| `adopt_legacy_csv_import` | 会社・期・UUID・選択した中間行IDを指定し、会計期未指定の既存行をバッチへ割り当てる。 |
+| `exclude_csv_import_entry`・`discard_csv_import_batch` | 選んだ仕訳の中間行を除外するか、未登録バッチと中間行をまとめて破棄する。 |
+| `import_staging_entries` | 会社・期・バッチID・表示順の中間行ID・確認IDを受け取る。確定済みの同じバッチIDを再試行すると、既存の確定結果を返す。 |
+| `read_csv_import_batches`・`read_csv_import_result_rows` | 指定会社・バッチの概要と確定結果の明細を返す。金額は文字列。画面は件数と一意IDを全ページで照合する。 |
+
+既存の2引数版はロールバック用に名前を変更し、通常ロールの実行権限を取り消す。新RPCのロック順、権限、業務エラーと取込前後の集計は適用手順に記載する。 [フェーズEの適用手順](../../supabase/manual-migrations/20261205120000_csv_import_trace_apply.md)
 
 ### 仕訳履歴の段階1
 

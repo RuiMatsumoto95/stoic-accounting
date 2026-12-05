@@ -1,7 +1,8 @@
 import Papa from 'papaparse'
-import { parseCsvFile, insertStagingRows, type CsvImportWarning, type ParsedStagingRow } from './csv-import'
+import { parseCsvFile, insertStagingRows, type CsvImportWarning, type CsvStagingTarget, type ParsedStagingRow } from './csv-import'
 import { parseYayoiCsvFile } from './csv-import-yayoi'
 import { countStagingEntries } from './csv-import-groups'
+import { ValidationError } from './errors'
 
 export type CsvFormat = 'custom' | 'yayoi'
 
@@ -32,12 +33,16 @@ export function parseCsvRecords(text: string): { rows: string[][]; sourceRows: n
   Papa.parse<string[]>(text, {
     header: false,
     skipEmptyLines: true,
-    step({ data, meta }) {
+    step({ data, meta, errors }) {
       // カーソルの差分には、直前に読み飛ばした空行と現在のレコードが含まれる。
       const consumed = text.slice(cursor, meta.cursor)
       const leadingEmptyRows = consumed.match(/^(?:(?:""[^\S\r\n]*)?(?:\r\n|\r|\n))+/)?.[0]
+      const sourceRow = line + (leadingEmptyRows?.match(/\r\n|\r|\n/g)?.length ?? 0)
+      if (errors.some(error => error.type === 'Quotes')) {
+        throw new ValidationError('INVALID_CSV_QUOTES', `${sourceRow}行目の引用符の形式を確認してください。`)
+      }
       rows.push(data)
-      sourceRows.push(line + (leadingEmptyRows?.match(/\r\n|\r|\n/g)?.length ?? 0))
+      sourceRows.push(sourceRow)
       line += consumed.match(/\r\n|\r|\n/g)?.length ?? 0
       cursor = meta.cursor
     },
@@ -78,15 +83,16 @@ export function prepareCsvRows(
 export async function stageCsvRows(
   format: CsvFormat,
   dataRows: string[][],
-  companyId: string,
+  target: CsvStagingTarget,
   sourceRows?: readonly number[],
 ) {
   const result = format === 'yayoi'
-    ? await parseYayoiCsvFile(dataRows, 1, companyId, undefined, sourceRows)
-    : await parseCsvFile(dataRows, companyId, sourceRows)
+    ? await parseYayoiCsvFile(dataRows, 1, target.companyId, undefined, sourceRows)
+    : await parseCsvFile(dataRows, target.companyId, sourceRows)
 
   if (result.errors.length === 0 && result.rows.length > 0) {
-    await insertStagingRows(result.rows, companyId)
+    const skippedRows = result.warnings.filter(warning => warning.kind === 'unsupported-flag').map(warning => warning.row)
+    await insertStagingRows(result.rows, target, dataRows.length, skippedRows)
   }
   return result
 }

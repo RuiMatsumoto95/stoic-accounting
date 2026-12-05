@@ -32,6 +32,15 @@ describe('会社に関するエラー変換', () => {
   })
 })
 
+describe('CSV取込バッチがある会計期の削除', () => {
+  it.each(['message', 'details'] as const)('23503 の制約名を %s から判定する', field => {
+    const error = { name: 'PostgrestError', code: '23503', message: '', details: '', hint: '', [field]: 'constraint "csv_import_batches_period_fk"' }
+    const translated = translateSupabaseError(error)
+    expect(translated).toBeInstanceOf(ValidationError)
+    expect(translated).toMatchObject(ERROR_CODES.PERIOD_HAS_CSV_IMPORT_BATCHES)
+  })
+})
+
 describe('伝票番号のエラー変換', () => {
   it.each(['DUPLICATE_REFERENCE_NUMBER', 'INVALID_REFERENCE_NUMBER', 'ENTRY_PERIOD_CHANGED'] as const)(
     'P0001 %s は日本語と DETAIL を表示する', code => {

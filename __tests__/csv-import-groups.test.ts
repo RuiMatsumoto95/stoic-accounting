@@ -52,24 +52,26 @@ describe('複合仕訳の表示と本登録可否', () => {
 })
 
 describe('未処理一覧のページ取得', () => {
-  const query = { select: vi.fn(), eq: vi.fn(), order: vi.fn(), range: vi.fn() }
+  const query = { select: vi.fn(), eq: vi.fn(), not: vi.fn(), order: vi.fn(), range: vi.fn() }
 
   beforeEach(() => {
     vi.resetAllMocks()
     from.mockReturnValue(query)
     query.select.mockReturnValue(query)
     query.eq.mockReturnValue(query)
+    query.not.mockReturnValue(query)
     query.order.mockReturnValue(query)
   })
 
   it('会社で絞り、固定順で1000行を超えて取得し、ページをまたいだ仕訳を組み直す', async () => {
     const data = [...Array.from({ length: 999 }, (_, i) => row('single-' + i)), credit, debit, row('last')]
-    query.range.mockImplementation(async (start: number, end: number) => ({ data: data.slice(start, end + 1), error: null }))
+    query.range.mockImplementation(async (start: number, end: number) => ({ data: data.slice(start, end + 1), count: data.length, error: null }))
     const rows = await fetchStagingRows('company-a')
     expect(rows).toHaveLength(1002)
     expect(query.range.mock.calls).toEqual([[0, 999], [1000, 1999]])
     expect(from.mock.calls).toEqual([['import_staging'], ['import_staging']])
-    expect(query.eq.mock.calls).toEqual([['company_id', 'company-a'], ['is_processed', false], ['company_id', 'company-a'], ['is_processed', false]])
+    expect(query.eq.mock.calls).toEqual([['company_id', 'company-a'], ['company_id', 'company-a']])
+    expect(query.not.mock.calls).toEqual([['is_processed', 'is', true], ['is_processed', 'is', true]])
     const expectedOrder = [
       ['raw_date', { ascending: true }],
       ['created_at', { ascending: true, nullsFirst: true }],
@@ -82,7 +84,7 @@ describe('未処理一覧のページ取得', () => {
 
   it('2ページ目で失敗した場合は途中の結果を返さない', async () => {
     const error = new Error('取得失敗')
-    query.range.mockResolvedValueOnce({ data: Array.from({ length: 1000 }, (_, i) => row(String(i))), error: null })
+    query.range.mockResolvedValueOnce({ data: Array.from({ length: 1000 }, (_, i) => row(String(i))), count: 1001, error: null })
       .mockResolvedValueOnce({ data: null, error })
     await expect(fetchStagingRows('company-a')).rejects.toBe(error)
   })

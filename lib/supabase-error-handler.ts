@@ -53,12 +53,21 @@ const DOMAIN_ERRORS: Record<
   INVALID_JOURNAL_HISTORY_DATES: { def: ERROR_CODES.INVALID_JOURNAL_HISTORY_DATES, kind: 'validation', showDetail: false },
   INVALID_JOURNAL_HISTORY_ID: { def: ERROR_CODES.INVALID_JOURNAL_HISTORY_ID, kind: 'validation', showDetail: false },
   INVALID_STAGING_ROWS:           { def: ERROR_CODES.INVALID_STAGING_ROWS,           kind: 'validation', showDetail: true },
+  INVALID_CSV_IMPORT_BATCH: { def: ERROR_CODES.INVALID_CSV_IMPORT_BATCH, kind: 'validation', showDetail: false },
+  CSV_IMPORT_CONFIRM_DUPLICATE: { def: ERROR_CODES.CSV_IMPORT_CONFIRM_DUPLICATE, kind: 'conflict', showDetail: false },
+  CSV_IMPORT_ISOLATION_REQUIRED: { def: ERROR_CODES.CSV_IMPORT_ISOLATION_REQUIRED, kind: 'validation', showDetail: false },
+  CSV_IMPORT_STAGING_FAILED: { def: ERROR_CODES.CSV_IMPORT_STAGING_FAILED, kind: 'validation', showDetail: false },
+  CSV_IMPORT_BATCH_NOT_PENDING: { def: ERROR_CODES.CSV_IMPORT_BATCH_NOT_PENDING, kind: 'conflict', showDetail: false },
+  CSV_IMPORT_BATCH_NOT_FOUND: { def: ERROR_CODES.CSV_IMPORT_BATCH_NOT_FOUND, kind: 'notfound', showDetail: false },
+  CSV_IMPORT_PERIOD_MISMATCH: { def: ERROR_CODES.CSV_IMPORT_PERIOD_MISMATCH, kind: 'validation', showDetail: false },
+  CSV_IMPORT_REGISTRATION_FAILED: { def: ERROR_CODES.CSV_IMPORT_REGISTRATION_FAILED, kind: 'validation', showDetail: true },
+  CSV_IMPORT_RESULTS_INCOMPLETE: { def: ERROR_CODES.CSV_IMPORT_RESULTS_INCOMPLETE, kind: 'validation', showDetail: false },
   INVALID_DATE:                   { def: ERROR_CODES.INVALID_DATE,                   kind: 'validation', showDetail: true },
   ENTRY_NOT_FOUND:                { def: ERROR_CODES.ENTRY_NOT_FOUND,                kind: 'notfound',   showDetail: false },
   PERIOD_NOT_FOUND:               { def: ERROR_CODES.PERIOD_NOT_FOUND,               kind: 'notfound',   showDetail: false },
 }
 
-export function translateSupabaseError(error: PostgrestError): AppError {
+export function translateSupabaseError(error: Pick<PostgrestError, 'code' | 'message' | 'details'>): AppError {
   const details = error.message
 
   // PostgREST の制約違反は message に制約名、details に Key / Failing row が入る。
@@ -94,6 +103,10 @@ export function translateSupabaseError(error: PostgrestError): AppError {
         ? ERROR_CODES.DUPLICATE_COMPANY_NAME : ERROR_CODES.DUPLICATE_ACCOUNT_CODE
       return new ConflictError(duplicate.code, duplicate.message, details)
     case '23503':
+      if (constraintText.includes('csv_import_batches_period_fk')) {
+        const { code, message } = ERROR_CODES.PERIOD_HAS_CSV_IMPORT_BATCHES
+        return new ValidationError(code, message)
+      }
       const openingConstraint = constraintText.includes('period_opening_balance_sets_period_fkey')
         ? ERROR_CODES.OPENING_BALANCE_MANUAL_SET_EXISTS
         : constraintText.includes('period_opening_balance_lines_account_fkey')

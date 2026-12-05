@@ -9,18 +9,28 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import CsvUploader from '@/components/csv-import/CsvUploader'
 import StagingTable from '@/components/csv-import/StagingTable'
+import CsvImportResult from '@/components/csv-import/CsvImportResult'
+import CsvDuplicateNotice from '@/components/csv-import/CsvDuplicateNotice'
 import { fetchStagingRows, type StagingRow } from '@/lib/csv-import'
 import { getStagingRegistrationIssue, groupStagingRows } from '@/lib/csv-import-groups'
 import { useCurrentPeriod } from '@/contexts/FiscalPeriodContext'
 import { useToast } from '@/lib/toast'
 import { isAppError } from '@/lib/errors'
-import { importStagingEntries } from '@/lib/journal-save'
+import { registerCsvImportWithRecovery } from '@/lib/journal-save'
 import { createMappingRule } from '@/lib/mapping-rules'
 import OpeningBalanceImpactNotice from '@/components/OpeningBalanceImpactNotice'
 import PeriodClosedNotice from '@/components/PeriodClosedNotice'
 import { isPeriodClosed } from '@/lib/period-close-state'
 import type { Account as MasterAccount } from '@/lib/account-master'
 import { createRequestGeneration } from '@/lib/company'
+import { getAllPeriods, type FiscalPeriod } from '@/lib/fiscal-period'
+import { formatJournalTimestamp } from '@/lib/journal-metadata'
+import { CSV_IMPORT_REJECTION_NOTE } from '@/lib/csv-import-output'
+import {
+  adoptLegacyCsvImport, confirmCsvImportResult, discardCsvImportBatch, isCsvImportDuplicateError,
+  readCsvImportBatch, readCsvImportBatches, readCsvImportDuplicate, type CsvImportBatch,
+  type CsvImportDuplicate, type CsvImportTarget,
+} from '@/lib/csv-import-batches'
 
 type Account = Pick<MasterAccount, 'id' | 'code' | 'name' | 'parent_id'>
 
@@ -48,6 +58,16 @@ export default function CsvImportPage() {
   const [accountsRequest] = useState(createRequestGeneration)
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([])
   const [stagingRows, setStagingRows] = useState<StagingRow[]>([])
+  const [batches, setBatches] = useState<CsvImportBatch[]>([])
+  const [periods, setPeriods] = useState<FiscalPeriod[]>([])
+  const [selectedBatchId, setSelectedBatchId] = useState('')
+  const [legacySelection, setLegacySelection] = useState<string[]>([])
+  const [legacyPeriodId, setLegacyPeriodId] = useState('')
+  const [result, setResult] = useState<CsvImportBatch | null>(null)
+  const [resultError, setResultError] = useState('')
+  const [recovery, setRecovery] = useState<CsvImportTarget | null>(null)
+  const [recovering, setRecovering] = useState(false)
+  const [registrationWarning, setRegistrationWarning] = useState<{ batchId: string; duplicate: CsvImportDuplicate } | null>(null)
   const [stagingStatus, setStagingStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [stagingRequest] = useState(createRequestGeneration)
   const [stagingWrite, setStagingWrite] = useState<'edit' | 'register' | null>(null)
@@ -56,7 +76,6 @@ export default function CsvImportPage() {
   const uploadInProgress = useRef(false)
   const [mappingRules, setMappingRules] = useState<MappingRule[]>([])
   const [registerError, setRegisterError] = useState('')
-  const [registerReason, setRegisterReason] = useState('')
 
   // ルール追加フォーム
   const [newKeyword, setNewKeyword] = useState('')
@@ -76,9 +95,8 @@ export default function CsvImportPage() {
       if (error) throw error
       setAccounts(data ?? [])
       setAccountsStatus('ready')
-    } catch (error) {
+    } catch {
       if (!accountsRequest.isCurrent(request)) return
-      console.error(error)
       setAccountsStatus('error')
       notifyError('科目一覧を取得できませんでした')
     }
@@ -90,20 +108,23 @@ export default function CsvImportPage() {
       .select('id, name, short_name')
       .eq('is_current', true)
       .order('sort_order', { ascending: true })
-    if (error) { console.error(error); return }
+    if (error) { notifyError('税区分一覧を取得できませんでした'); return }
     setTaxCodes((data as TaxCode[]) ?? [])
-  }, [])
+  }, [notifyError])
 
   const fetchStaging = useCallback(async () => {
     const request = stagingRequest.next()
     try {
-      const rows = await fetchStagingRows(company.id)
+      const [rows, fetchedBatches, fetchedPeriods] = await Promise.all([
+        fetchStagingRows(company.id), readCsvImportBatches(company.id), getAllPeriods(company.id),
+      ])
       if (!stagingRequest.isCurrent(request)) return
       setStagingRows(rows)
+      setBatches(fetchedBatches)
+      setPeriods(fetchedPeriods)
       setStagingStatus('ready')
-    } catch (error) {
+    } catch {
       if (!stagingRequest.isCurrent(request)) return
-      console.error(error)
       setStagingStatus('error')
       notifyError('取込データを取得できませんでした')
     }
@@ -115,9 +136,9 @@ export default function CsvImportPage() {
       .select('id, keyword, account_id, priority')
       .eq('company_id', company.id)
       .order('priority', { ascending: false })
-    if (error) { console.error(error); return }
+    if (error) { notifyError('置換ルールを取得できませんでした'); return }
     setMappingRules((data as MappingRule[]) ?? [])
-  }, [company.id])
+  }, [company.id, notifyError])
 
   useEffect(() => {
     fetchAccounts()
@@ -141,16 +162,29 @@ export default function CsvImportPage() {
     setUploading(value)
   }
 
-  const entries = useMemo(() => groupStagingRows(stagingRows), [stagingRows])
+  const pending = batches.filter(batch => !batch.committed_at)
+  const completed = batches.filter(batch => batch.committed_at)
+  const selectedBatch = pending.find(batch => batch.id === selectedBatchId) ?? pending[0] ?? null
+  const selectedPeriod = selectedBatch && periods.find(item => item.id === selectedBatch.period_id)
+  const selectedPeriodOpen = Boolean(selectedPeriod && !selectedPeriod.closed_at)
+  const periodLabel = (id: string) => periods.find(item => item.id === id)?.name ?? (period?.id === id ? period.name : id)
+  const openPeriods = periods.filter(item => !item.closed_at)
+  const legacyPeriod = openPeriods.find(item => item.id === (legacyPeriodId || period?.id))
+  const batchId = selectedBatch?.id
+  const entries = useMemo(() => groupStagingRows(stagingRows.filter(row => batchId && row.csv_import_batch_id === batchId)), [stagingRows, batchId])
+  const legacyEntries = useMemo(() => groupStagingRows(stagingRows.filter(row => !row.csv_import_batch_id)), [stagingRows])
   const registrationIssue = getStagingRegistrationIssue(entries)
+  const writesDisabled = uploading || stagingWrite !== null || stagingStatus !== 'ready'
 
   const runStagingWrite = async (kind: 'edit' | 'register', write: () => Promise<void>) => {
-    if (closed || stagingStatus !== 'ready' || writing.current || uploadInProgress.current) return
+    if (stagingStatus !== 'ready' || writing.current || uploadInProgress.current) return
     writing.current = true
     setStagingWrite(kind)
 
     try {
       await write()
+    } catch (error) {
+      notifyError(isAppError(error) ? error.message : '取込データを変更できませんでした')
     } finally {
       // 通信結果が不明なときも最新の状態を読み直す。
       await refreshStaging()
@@ -159,22 +193,81 @@ export default function CsvImportPage() {
     }
   }
 
-  const handleRegister = () => {
-    if (registrationIssue !== null) return
-    if (!period) { setRegisterError('現在の会計期間が設定されていません。'); return }
+  const showResult = (batch: CsvImportBatch) => {
+    setResultError('')
+    setResult(batch)
+    setRecovery(previous => previous?.batchId === batch.id ? null : previous)
+  }
+
+  const handleRegister = (confirmedBatchId?: string) => {
+    if (!selectedBatch || !selectedPeriodOpen || (entries.length > 0 && registrationIssue !== null)) return
+    const target = { companyId: company.id, periodId: selectedBatch.period_id, batchId: selectedBatch.id, confirmedBatchId }
     void runStagingWrite('register', async () => {
       setRegisterError('')
-      setRegisterReason('')
+      setRegistrationWarning(null)
       try {
-        // 表示順を使い、RPCのエラーの「n件目の仕訳」と画面を揃える。補助科目もRPCで反映する。
-        const ids = entries.flatMap(entry => entry.rows.map(row => row.id))
-        const count = await importStagingEntries(period.id, ids, company.id)
-        toast.success(`${count}件の仕訳を登録しました。`)
-      } catch (e) {
-        console.error(e)
-        setRegisterError('本登録に失敗しました。')
-        setRegisterReason(isAppError(e) ? e.message : 'データベースとの通信に失敗しました。')
+        const batch = await registerCsvImportWithRecovery(target, entries.flatMap(entry => entry.rows.map(row => row.id)))
+        if (!batch) {
+          setRecovery(target)
+          return
+        }
+        showResult(batch)
+        toast.success(`${batch.registered_entry_count}件の仕訳を登録しました。`)
+      } catch (error) {
+        if (isCsvImportDuplicateError(error)) {
+          const duplicate = await readCsvImportDuplicate(target.companyId, { batchId: target.batchId })
+          if (duplicate) {
+            setRegistrationWarning({ batchId: target.batchId, duplicate })
+            return
+          }
+        }
+        setRegisterError(isAppError(error) ? error.message : '本登録の結果を確認できませんでした。')
       }
+    })
+  }
+
+  const handleRecover = async () => {
+    if (!recovery || recovering || writing.current) return
+    setRecovering(true)
+    setResultError('')
+    try {
+      const batch = await readCsvImportBatch(recovery.companyId, recovery.batchId)
+      if (!batch?.committed_at) {
+        setResultError('本登録結果はまだ確認できません。時間をおいて再取得するか、同じバッチで本登録を再試行してください。')
+        return
+      }
+      showResult(confirmCsvImportResult(batch, recovery))
+      await refreshStaging()
+    } catch {
+      setResultError('本登録結果を取得できませんでした。再取得してください。')
+    } finally {
+      setRecovering(false)
+    }
+  }
+
+  const handleDiscard = () => {
+    if (!selectedBatch || !window.confirm('選択した未登録バッチと、その確認用データを破棄しますか？')) return
+    const { id } = selectedBatch
+    void runStagingWrite('edit', async () => {
+      await discardCsvImportBatch(company.id, id)
+      if (recovery?.batchId === id) setRecovery(null)
+      setRegisterError('')
+      setRegistrationWarning(null)
+      toast.success('未登録バッチを破棄しました。')
+    })
+  }
+
+  const handleAdoptLegacy = () => {
+    if (!legacyPeriod) return
+    const ids = legacyEntries.filter(entry => legacySelection.includes(entry.rows[0].id)).flatMap(entry => entry.rows.map(row => row.id))
+    if (ids.length === 0) return
+    const target = { companyId: company.id, periodId: legacyPeriod.id, batchId: crypto.randomUUID() }
+    void runStagingWrite('edit', async () => {
+      await adoptLegacyCsvImport(target, ids)
+      setSelectedBatchId(target.batchId)
+      setLegacySelection([])
+      setRegisterError('')
+      setRegistrationWarning(null)
     })
   }
 
@@ -191,9 +284,8 @@ export default function CsvImportPage() {
       setNewAccountId('')
       setNewPriority('10')
       fetchMappingRules()
-    } catch (e) {
-      console.error(e)
-      toast.error(isAppError(e) ? e.message : 'ルールの追加に失敗しました')
+    } catch {
+      toast.error('ルールの追加に失敗しました')
     } finally {
       setAddingRule(false)
     }
@@ -203,7 +295,7 @@ export default function CsvImportPage() {
     try { assertActiveCompany(company.id) } catch (error) { toast.error(error instanceof Error ? error.message : '会社を確認してください'); return }
     const { error } = await supabase.from('mapping_rules').delete().eq('id', id)
       .eq('company_id', company.id)
-    if (error) { console.error(error); return }
+    if (error) { notifyError('ルールの削除に失敗しました'); return }
     fetchMappingRules()
   }
 
@@ -218,16 +310,21 @@ export default function CsvImportPage() {
   return (
     <div className="max-w-5xl mx-auto p-6 space-y-8">
       <h1 className="text-2xl font-bold">CSVインポート</h1>
+      <p className="text-sm text-muted-foreground">
+        {CSV_IMPORT_REJECTION_NOTE}
+      </p>
       <OpeningBalanceImpactNotice companyId={company.id} periodId={period?.id ?? null} />
       <PeriodClosedNotice period={period} />
 
       {/* アップロードエリア */}
       {/* 入力無効化は案内のため。保存時はDBの年度ロックが最終防御となる。 */}
-      <fieldset disabled={closed || stagingWrite !== null} className="min-w-0">
+      <fieldset disabled={!period || closed || stagingWrite !== null} className="min-w-0">
         <CsvUploader
           accounts={accounts}
           accountsStatus={accountsStatus}
-          onUploaded={refreshStaging}
+          periodId={period?.id ?? null}
+          periodLabel={periodLabel}
+          onUploaded={id => { setSelectedBatchId(id); setRegisterError(''); setRegistrationWarning(null); return refreshStaging() }}
           onUploadFinished={fetchAccounts}
           onUploadingChange={handleUploadingChange}
           onMappingRuleCreated={fetchMappingRules}
@@ -323,54 +420,105 @@ export default function CsvImportPage() {
         )}
       </div>
 
-      {/* 確認・修正テーブル */}
       <section className="min-w-0 border rounded-lg p-4 space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold">
-            取込データ確認{entries.length > 0 && `（${entries.length}件）`}
-          </h2>
-        </div>
-
+        <h2 className="text-lg font-semibold">未処理の取込バッチ</h2>
         {stagingStatus === 'loading' && <p role="status" className="text-sm">取込データを読み込み中です</p>}
-        {stagingStatus === 'error' && (
-          <div className="flex flex-wrap items-center gap-3">
-            <p role="alert" className="text-sm text-destructive">取込データを取得できませんでした。</p>
-            <Button variant="outline" onClick={fetchStaging}>再読み込み</Button>
+        {stagingStatus === 'error' && <div className="flex flex-wrap items-center gap-3">
+          <p role="alert" className="text-sm text-destructive">取込データを取得できませんでした。</p>
+          <Button variant="outline" onClick={refreshStaging}>再読み込み</Button>
+        </div>}
+        {stagingStatus === 'ready' && !selectedBatch && <p className="text-sm text-muted-foreground">未登録のバッチはありません。</p>}
+        {selectedBatch && <>
+          <div className="space-y-2">
+            <Label htmlFor="csv-pending-batch">確認する取込バッチ</Label>
+            <select id="csv-pending-batch" className="block max-w-full rounded border bg-background px-2 py-1 text-sm"
+              value={selectedBatch.id} disabled={writesDisabled} onChange={event => {
+                setSelectedBatchId(event.target.value)
+                setRegistrationWarning(null)
+                setRegisterError('')
+              }}>
+              {pending.map(batch => <option key={batch.id} value={batch.id}>
+                {formatJournalTimestamp(batch.loaded_at)} ／ {periodLabel(batch.period_id)} ／ 元CSV {batch.source_row_count ?? '不明'}行 ／ 中間 {batch.staging_row_count}行
+                {batch.legacy ? ' ／ 取込元不明（既存）' : batch.is_reimport ? ' ／ 再取込' : ''} ／ {batch.id}
+              </option>)}
+            </select>
+            {!selectedPeriodOpen && <p className="text-sm text-muted-foreground">このバッチの会計期は現在、本登録・編集ができません。</p>}
           </div>
-        )}
-        <fieldset disabled={closed || uploading || stagingWrite !== null || stagingStatus !== 'ready'} className="min-w-0">
-          {(stagingStatus === 'ready' || entries.length > 0) && (
-            <StagingTable
-              entries={entries}
-              accounts={accounts}
-              taxCodes={taxCodes}
-              onWrite={write => { void runStagingWrite('edit', write) }}
-              onError={notifyError}
-            />
-          )}
+          <fieldset disabled={writesDisabled || !selectedPeriodOpen} className="min-w-0 space-y-3">
+            <h3 className="font-medium">取込データ確認（{entries.length}件）</h3>
+            {entries.length > 0 ? <StagingTable batchId={selectedBatch.id} entries={entries} accounts={accounts} taxCodes={taxCodes}
+              onWrite={write => { if (selectedPeriodOpen) void runStagingWrite('edit', write) }} onError={notifyError} />
+              : <p className="text-sm text-muted-foreground">本登録する仕訳は0件です。除外された行の照合結果を確定できます。</p>}
+            {registrationIssue === 'missing-lines' && <p role="alert" className="text-sm text-amber-700">複合仕訳の明細が不足しています。</p>}
+            {registrationIssue === 'missing-accounts' && <p role="alert" className="text-sm text-amber-700">
+              単純仕訳は借方・貸方の両方、複合仕訳は金額のある側に科目を設定してください。
+            </p>}
+            {registrationWarning?.batchId === selectedBatch.id
+              ? <CsvDuplicateNotice duplicate={registrationWarning.duplicate} periodLabel={periodLabel(registrationWarning.duplicate.period_id)}
+                onConfirm={() => handleRegister(registrationWarning.duplicate.id)} onCancel={() => setRegistrationWarning(null)} />
+              : <Button onClick={() => handleRegister()} disabled={!selectedPeriodOpen || (entries.length > 0 && registrationIssue !== null)}>
+                {stagingWrite === 'register' ? '登録中...' : recovery?.batchId === selectedBatch.id ? '本登録を再試行' : '本登録'}
+              </Button>}
+          </fieldset>
+          {registerError && <p role="alert" className="text-sm text-destructive">{registerError}</p>}
+          <Button type="button" variant="outline" onClick={handleDiscard} disabled={writesDisabled}>未登録バッチを破棄</Button>
+        </>}
+        {stagingStatus === 'ready' && legacyEntries.length > 0 && <fieldset disabled={writesDisabled} className="space-y-3 border-t pt-3">
+          <h3 className="font-medium">会計期が未指定の既存取込</h3>
+          <div className="space-y-1">
+            <Label htmlFor="csv-legacy-period">既存取込の登録先</Label>
+            <select id="csv-legacy-period" className="block rounded border bg-background px-2 py-1 text-sm"
+              value={legacyPeriod?.id ?? ''} onChange={event => setLegacyPeriodId(event.target.value)}>
+              <option value="" disabled>未確定の期を選択</option>
+              {openPeriods.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+            </select>
+          </div>
+          <ul className="max-h-56 space-y-1 overflow-auto text-sm">
+            {legacyEntries.map(entry => {
+              const row = entry.rows[0]
+              return <li key={row.id}><label className="flex gap-2">
+                <input type="checkbox" checked={legacySelection.includes(row.id)} onChange={event => {
+                  const checked = event.target.checked
+                  setLegacySelection(previous => checked ? [...previous, row.id] : previous.filter(id => id !== row.id))
+                }} />
+                <span>{row.raw_date ?? '日付不明'} ／ {entry.rows.length}行 ／ {row.raw_description || '摘要なし'}</span>
+              </label></li>
+            })}
+          </ul>
+          <Button type="button" variant="outline" onClick={handleAdoptLegacy} disabled={!legacyPeriod || legacySelection.length === 0}>
+            選んだ期の取込バッチにまとめる
+          </Button>
+        </fieldset>}
+      </section>
 
-          {entries.length > 0 && (
-            <div className="pt-2">
-              {registerError && (
-                <div className="text-sm text-red-500 mb-3">{registerError}</div>
-              )}
-              {registerReason && (
-                <p className="text-sm text-red-500 mb-3">{registerReason}</p>
-              )}
-              {stagingStatus === 'ready' && registrationIssue === 'missing-lines' && (
-                <p role="alert" className="text-sm text-amber-700 mb-3">複合仕訳の明細が不足しています。</p>
-              )}
-              {stagingStatus === 'ready' && registrationIssue === 'missing-accounts' && (
-                <p className="text-sm text-amber-600 mb-3">
-                  単純仕訳は借方・貸方の両方、複合仕訳は金額のある側に科目を設定してください。
-                </p>
-              )}
-              <Button onClick={handleRegister} disabled={registrationIssue !== null}>
-                {stagingWrite === 'register' ? '登録中...' : '本登録'}
-              </Button>
-            </div>
-          )}
-        </fieldset>
+      <section className="min-w-0 space-y-4 rounded-lg border p-4">
+        <h2 className="text-lg font-semibold">本登録結果</h2>
+        {recovery && <div className="space-y-2 rounded border border-amber-300 p-3 text-sm" role="status">
+          <p className="break-all">本登録結果を確認中です。取込バッチID <code>{recovery.batchId}</code></p>
+          <Button variant="outline" type="button" disabled={recovering || stagingWrite !== null} onClick={handleRecover}>本登録結果を再取得</Button>
+        </div>}
+        {resultError && <p role="alert" className="text-sm text-destructive">{resultError}</p>}
+        {stagingStatus === 'ready' && completed.length === 0 && !result && <p className="text-sm text-muted-foreground">確定済みの取込バッチはありません。</p>}
+        {completed.length > 0 && <div className="space-y-2">
+          <Label htmlFor="csv-completed-batch">表示する登録結果</Label>
+          <select id="csv-completed-batch" className="block max-w-full rounded border bg-background px-2 py-1 text-sm" value={result?.id ?? ''}
+            onChange={event => {
+              const batch = completed.find(item => item.id === event.target.value)
+              if (!batch) { setResult(null); setResultError(''); return }
+              try {
+                showResult(confirmCsvImportResult(batch, { companyId: company.id, batchId: batch.id, periodId: batch.period_id }))
+              } catch {
+                setResult(null)
+                setResultError('本登録結果を確認できませんでした。取込一覧を再読み込みしてください。')
+              }
+            }}>
+            <option value="">登録結果を選択</option>
+            {completed.map(batch => <option key={batch.id} value={batch.id}>
+              {formatJournalTimestamp(batch.committed_at)} ／ {periodLabel(batch.period_id)} ／ {batch.registered_entry_count}件 ／ {batch.id}
+            </option>)}
+          </select>
+        </div>}
+        {result?.company_id === company.id && <CsvImportResult key={result.id} batch={result} companyName={company.name} periodName={periodLabel(result.period_id)} />}
       </section>
     </div>
   )

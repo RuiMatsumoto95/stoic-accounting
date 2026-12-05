@@ -7,6 +7,7 @@ import { createJournalEntry, importStagingEntries, updateJournalEntry } from '@/
 import { insertStagingRows } from '@/lib/csv-import'
 import { createTemplate, deleteTemplate, updateTemplate } from '@/lib/journal-templates'
 import { updateTaxMethod } from '@/lib/tax-codes'
+import { csvStagingTarget, csvTarget } from './helpers/csv-import'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -21,8 +22,8 @@ describe('書き込み共通関数を古いタブから呼ぶ', () => {
   it.each([
     ['新規仕訳RPC', () => createJournalEntry({ ...entry, periodId: 'a-period' })],
     ['更新RPC', () => updateJournalEntry({ ...entry, entryId: 'a-entry' })],
-    ['CSV本登録RPC', () => importStagingEntries('a-period', ['a-staging'], 'a')],
-    ['CSV staging insert', () => insertStagingRows([], 'a')],
+    ['CSV本登録RPC', () => importStagingEntries({ ...csvTarget, companyId: 'a' }, ['a-staging'])],
+    ['CSV読込RPC', () => insertStagingRows([], { ...csvStagingTarget, companyId: 'a' }, 0, [])],
     ['テンプレート作成', () => createTemplate(template, 'a')],
     ['テンプレート更新', () => updateTemplate('a-template', template, 'a')],
     ['テンプレート削除', () => deleteTemplate('a-template', 'a')],

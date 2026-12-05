@@ -483,9 +483,9 @@ describe('parseYayoiCsvFile: 識別フラグの扱い', () => {
     ])
     expect([rows, errors]).toEqual([[], []])
     expect(warnings).toEqual([
-      { row: 1, column: '識別フラグ', value: '9999', message: '未対応の識別フラグのためスキップしました' },
-      { row: 2, column: '識別フラグ', value: '', message: '未対応の識別フラグのためスキップしました' },
-      { row: 3, column: '識別フラグ', value: '識別フラグ', message: '未対応の識別フラグのためスキップしました' },
+      { kind: 'unsupported-flag', row: 1, column: '識別フラグ', value: '9999', message: '未対応の識別フラグのためスキップしました' },
+      { kind: 'unsupported-flag', row: 2, column: '識別フラグ', value: '', message: '未対応の識別フラグのためスキップしました' },
+      { kind: 'unsupported-flag', row: 3, column: '識別フラグ', value: '識別フラグ', message: '未対応の識別フラグのためスキップしました' },
     ])
   })
 

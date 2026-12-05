@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 40fe5f6
-code: [app/journal-history/page.tsx, components/layout/NavLinks.tsx, lib/journal-history.ts, lib/journal-metadata.ts, lib/csv-export.ts, supabase/manual-migrations/20261204120000_journal_history_read.sql]
+verified: 2026-12-05 @ a239e1e
+code: [app/journal-history/page.tsx, components/layout/NavLinks.tsx, lib/journal-history.ts, lib/journal-metadata.ts, lib/csv-export.ts, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql]
 related: [README.md, journals.md, ledger.md, subsidiary-ledger.md, ADR-0019, ../20-database/functions-rpc.md]
 ---
 
@@ -19,4 +19,4 @@ related: [README.md, journals.md, ledger.md, subsidiary-ledger.md, ADR-0019, ../
 
 ## 履歴CSV
 
-「この仕訳の履歴CSV」は、開いている仕訳について画面に表示した全版・全明細を同じ順序で出す。1行は版の明細1行で、明細が0件の版には明細欄を空欄にしたヘッダーの記録を1行出す。固定IDは全桁。生成元欄は別セッションでの対応まで空欄とする。
+「この仕訳の履歴CSV」は、開いている仕訳について画面に表示した全版・全明細を同じ順序で出す。1行は版の明細1行で、明細が0件の版には明細欄を空欄にしたヘッダーの記録を1行出す。固定IDは全桁。画面と履歴CSVの生成元は、版の情報に応じて「手入力」「CSV取込（取込バッチID）」「不明（既存）」を表示する。フェーズEの照合結果では、固定IDのリンクからこの画面で該当の仕訳履歴を開ける。 [CSV取込の照合結果](csv-import.md#フェーズeの照合結果仕様試用db未適用)

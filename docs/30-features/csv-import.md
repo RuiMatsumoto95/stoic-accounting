@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-11-29 @ 48f33a6 # このコミットを基点に、未コミットの負数対応と登録導線を照合
-code: [app/csv-import/page.tsx, components/csv-import/CsvUploader.tsx, components/csv-import/StagingTable.tsx, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql]
+verified: 2026-12-05 @ a239e1e # 現行の登録導線とフェーズEの適用前SQLを照合
+code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql]
 related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md, ../60-testing/manual-verification.md, ADR-0016, ADR-0017]
 ---
 
 # CSVインポート
 
-`/csv-import` は、選択中の会社のCSVを取り込み、未処理データを確認した後に当期へ仕訳として本登録する。アップロードから本登録までの間は、データを `import_staging` に置く。
+`/csv-import` は、選択中の会社のCSVを読み込み、ファイルごとの未処理データを確認してから仕訳として本登録する。読込時に登録先の会計期を固定し、本登録までは確認用データを `import_staging` に置く。フェーズEの画面とRPCは、試用DBへの変更SQLの適用と合わせて切り替える。 [適用手順](../../supabase/manual-migrations/20261205120000_csv_import_trace_apply.md)
 
 ## ファイルの読み込み
 
@@ -19,6 +19,7 @@ related: [README.md, settings.md, journals.md, opening-balances.md, ../20-databa
 - UTF-8として読み込めないときはShift-JIS系として再読込する。日付は西暦のハイフン形式、スラッシュ形式、8桁、元号記号を使った和暦形式から `YYYY-MM-DD` に正規化する。実在する日付かは本登録時にDBが確認する。
 - 金額は整数円で整数部13桁まで。前後の空白とカンマを除き、空欄は0とする。負数は半角 `-` の直後に数字が続く表記を受け付ける（例 `-1,000`）。`-0` と `-0.0` は警告なしで0とする。単独の `-`、記号と数字の間の空白、`△`・`▲`・括弧・全角マイナス、小数部が0以外の値はエラー。行の両側が0の場合もエラーになる。
 - 読み込み時の日付・科目・金額などの検証で1件でもエラーがあれば、ファイルのデータは中間表に追加しない。有効な行がなければ、その旨を表示する。
+- 同じ会社で同じバイト列のCSVを読み込むと、既存バッチの日時、期、元行数、登録件数を知らせる。利用者が再取込を確認すると別のバッチ・仕訳として登録できる。照合はSHA-256を使い、文字コードや改行が異なるファイルは別の指紋になる。ファイル名は読込操作中だけ表示する。 [再取込の設計判断](../40-decisions/ADR-0020-csv-import-trace.md)
 - 勘定科目欄は選択中の会社のデータに対して、正規化した科目名、登録済み別名、トップレベル科目への置換ルールの順で照合する。補助科目名や別名を勘定科目欄に入力した場合も、名前・別名の照合対象になる。補助科目欄は、指定した親の直下にある補助科目を対象に、正規化した科目名、置換ルールの順で照合する。補助科目を指す既存ルールも補助科目欄に適用されるため、勘定科目欄でそのルールに頼っていたCSVはエラーになる場合がある。
 - 独自形式の税区分は現行マスタのID・名称・略称に照合し、弥生形式は会社の課税方式に合わせて変換する。弥生の税区分変換で警告が付いた場合は、取り込み結果に表示する。
 
@@ -56,10 +57,10 @@ related: [README.md, settings.md, journals.md, opening-balances.md, ../20-databa
 
 ## 未処理データの確認と本登録
 
-1. 未処理一覧はページをまたいで全件取得する。日付、取込時刻（NULLが先）、元CSV行番号（NULLが後）、IDを基準に並べ、複合仕訳はそのグループが最初に現れた位置にまとめる。グループ内は明細順で、見出しに明細数・日付・摘要を表示する。取得エラー時は再読み込みを案内し、本登録を無効にする。
-2. 科目、補助科目、税区分を編集できる。複合仕訳の明細では金額のある側だけを編集できる。親科目を変更すると、その側の補助科目は解除される。「仕訳ごと削除」では表示された行数を確認してグループ全体を削除できる。
-3. 単純仕訳は両側の科目、複合仕訳は金額のある側の科目と予定明細数を満たす必要がある。税区分は空欄でもよい。確定済みの期ではアップロード・一覧の編集と本登録が無効になる。
-4. 当期IDと画面の表示順を `import_staging_entries` に渡す。DBは日付・金額・所属会社などを検証し、表示順で採番する。複合仕訳はグループ単位で保存し、登録した仕訳の件数を表示する。1件でも失敗するとRPCは全件を取り消す。画面は失敗理由を表示し、未処理一覧を読み直す。
+1. 未処理のCSVをバッチ単位で選ぶ。会計期が未指定の既存データは、対象仕訳を選び、未確定の期へまとめる。未処理行は日付、取込時刻（NULLが先）、元CSV行番号（NULLが後）、IDを基準に並べ、複合仕訳はグループが最初に現れた位置にまとめる。取得件数の不一致やエラー時は再読み込みを案内し、本登録を無効にする。
+2. 科目、補助科目、税区分、金額を編集できる。複合仕訳の明細は金額のある側を編集でき、親科目を変更するとその側の補助科目を解除する。「仕訳ごと除外」は複合仕訳の全行を除外し、確定した結果にスキップとして記録する。
+3. 単純仕訳は両側の科目、複合仕訳は金額のある側の科目と予定明細数を満たす必要がある。税区分は空欄でもよい。確定済みの期へのアップロード・中間行の編集・本登録は無効になる。未登録バッチの破棄は確定済みの期でもできる。
+4. `import_staging_entries` にバッチ、登録先の期、表示順の中間行IDを渡す。DBが日付・金額・所属会社などを検証し、表示順で採番する。本登録の応答が途切れた場合、同じバッチIDで確定結果を照会する。未確定の場合は結果を再取得するか、同じIDで本登録を再試行できる。
 
 補助科目は独自形式を含む全形式とDB適用前から残っている未処理行で本登録に反映する。親科目や会社が合わない補助科目は本登録時に拒否する。 [DB本登録RPC](../20-database/functions-rpc.md#csv本登録)
 
@@ -69,4 +70,15 @@ related: [README.md, settings.md, journals.md, opening-balances.md, ../20-databa
 
 - 複合仕訳の行ごとの摘要は中間表に保持し、仕訳明細の摘要には引き継がない。負数変換時は、仕訳全体に採用される摘要だけに変換情報を追記する。 [バックログ](../70-ideas/backlog.md#csv取込とデータの持ち出し)
 - ルール管理で会社別にキーワード、トップレベルの対象科目、優先度を登録でき、一覧は優先度の降順。CSV読み込み時は正規化したキーワードの完全一致を使い、優先度で並べ替えてから照合する処理はない。補助科目へのルールは取込エラーから登録できる。
-- 同一ファイルを再アップロードしたかを照合する処理はなく、再度中間表に登録され得る。本登録RPCは、既に処理済みの中間行を指定すると拒否する。
+
+## フェーズEの照合結果仕様（試用DB未適用）
+
+本登録の結果はCSVファイルごとに確定し、元CSVの行数、中間行数、登録仕訳件数、成功・スキップ・拒否の元行数を表示する。本登録時に1件でも失敗すると仕訳・履歴・照合結果をまとめて取り消し、確認用データは再試行できるように保持する。確定した取込結果の拒否件数は0件。読込時の全件拒否は、理由を読込画面にのみ表示する。
+
+貸借合計は本登録直前・登録後・差を表示する。明細は元行番号、中間行ID、仕訳固定ID、登録時の日付と貸借金額、結果と理由で照合する。固定IDから削除後も履歴を開ける。照合CSVは全明細の取得件数・一意ID・バッチに記録された件数が一致した時点で出力できる。結果画面と照合CSVへの出力項目は照合に必要な値に限定する。
+
+結果画面と照合CSVの冒頭には、拒否件数とともに次の文言を載せる。
+
+> 本登録時の行単位の拒否はありません。失敗時は全件を取り消します。読込時の拒否は読込画面にのみ表示します。
+
+取込バッチが残っている期は、設定画面でその理由を表示して削除を止める。未登録バッチはCSV取込画面でバッチ全体を選んで破棄できる。破棄すると中間行も削除される。確定済みのバッチは照合記録として保持する。 [フェーズEの適用手順](../../supabase/manual-migrations/20261205120000_csv_import_trace_apply.md)

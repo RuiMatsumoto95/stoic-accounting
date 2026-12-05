@@ -11,25 +11,31 @@ import {
   DialogTitle,
   DialogFooter,
 } from '@/components/ui/dialog'
-import type { CsvImportError, CsvImportWarning } from '@/lib/csv-import'
+import type { CsvImportError, CsvImportWarning, CsvStagingTarget } from '@/lib/csv-import'
 import { decodeCsvText, formatCsvImportSuccess, parseCsvRecords, prepareCsvRows, stageCsvRows, type CsvFormat } from '@/lib/csv-upload'
 import { useCompany } from '@/contexts/CompanyContext'
 import { createMappingRule } from '@/lib/mapping-rules'
 import type { Account } from '@/lib/account-master'
+import { hashCsvImportFile, isCsvImportDuplicateError, readCsvImportDuplicate, type CsvImportDuplicate } from '@/lib/csv-import-batches'
+import { isAppError } from '@/lib/errors'
+import CsvDuplicateNotice from './CsvDuplicateNotice'
 
 type Props = {
   accounts: Pick<Account, 'id' | 'code' | 'name' | 'parent_id'>[]
   accountsStatus: 'loading' | 'ready' | 'error'
-  onUploaded: () => void
+  periodId: string | null
+  periodLabel: (id: string) => string
+  onUploaded: (batchId: string) => void | Promise<void>
   onUploadFinished: () => Promise<void>
   onUploadingChange: (uploading: boolean) => void
   onMappingRuleCreated: () => void
 }
 
 const ACCOUNT_COLUMNS = ['借方科目', '貸方科目', '借方勘定科目', '貸方勘定科目']
+type PendingUpload = { file: File; format: CsvFormat; target: CsvStagingTarget; duplicate: CsvImportDuplicate }
 
 export default function CsvUploader({
-  accounts, accountsStatus, onUploaded, onUploadFinished, onUploadingChange, onMappingRuleCreated,
+  accounts, accountsStatus, periodId, periodLabel, onUploaded, onUploadFinished, onUploadingChange, onMappingRuleCreated,
 }: Props) {
   const company = useCompany()
   const inputRef = useRef<HTMLInputElement>(null)
@@ -40,6 +46,8 @@ export default function CsvUploader({
   const [warnings, setWarnings] = useState<CsvImportWarning[]>([])
   const [parseError, setParseError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
+  const [pendingUpload, setPendingUpload] = useState<PendingUpload | null>(null)
+  const [fileName, setFileName] = useState('')
 
   // 置換ルール登録Dialog
   const [mappingDialogOpen, setMappingDialogOpen] = useState(false)
@@ -77,9 +85,8 @@ export default function CsvUploader({
         '置換ルールを登録しました。CSVを再度アップロードしてください。'
       )
       onMappingRuleCreated()
-    } catch (e) {
-      console.error(e)
-      setParseError(e instanceof Error ? e.message : '置換ルールの登録に失敗しました')
+    } catch {
+      setParseError('置換ルールの登録に失敗しました')
     } finally {
       setMappingSubmitting(false)
     }
@@ -87,11 +94,11 @@ export default function CsvUploader({
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
-    if (!file) return
-    handleUpload(file)
+    if (!file || !periodId) return
+    void handleUpload(file, format, periodId)
   }
 
-  const handleUpload = async (file: File) => {
+  const handleUpload = async (file: File, selectedFormat: CsvFormat, selectedPeriod: string, confirmed?: CsvStagingTarget) => {
     if (uploadingRef.current) return
     uploadingRef.current = true
     onUploadingChange(true)
@@ -101,14 +108,25 @@ export default function CsvUploader({
     setSuccessMessage('')
     setMappingRegisteredMessage('')
     setUploading(true)
+    setPendingUpload(null)
+    setFileName(file.name)
 
     try {
+      const bytes = await file.arrayBuffer()
+      const target = confirmed ?? {
+        companyId: company.id, periodId: selectedPeriod, batchId: crypto.randomUUID(), hash: await hashCsvImportFile(bytes),
+      }
+      const duplicate = await readCsvImportDuplicate(target.companyId, { hash: target.hash })
+      if (duplicate && duplicate.id !== target.confirmedBatchId) {
+        setPendingUpload({ file, format: selectedFormat, target, duplicate })
+        return
+      }
       // 文字コードは UTF-8 / Shift-JIS を自動判定する（弥生の出力 CSV は Shift-JIS）
-      const { text } = decodeCsvText(await file.arrayBuffer())
+      const { text } = decodeCsvText(bytes)
       const parsed = parseCsvRecords(text)
 
       // 独自形式は先頭行を見出し行として捨てる。弥生形式は見出し行なしのため、先頭行も仕訳として扱う
-      const prepared = prepareCsvRows(format, parsed.rows)
+      const prepared = prepareCsvRows(selectedFormat, parsed.rows)
       if (!prepared.ok) {
         setParseError(prepared.message)
         return
@@ -120,30 +138,40 @@ export default function CsvUploader({
         return
       }
 
-      const sourceRows = format === 'custom' ? parsed.sourceRows.slice(1) : parsed.sourceRows
-      const { rows, errors: parseErrors, warnings: parseWarnings } = await stageCsvRows(format, dataRows, company.id, sourceRows)
+      const sourceRows = selectedFormat === 'custom' ? parsed.sourceRows.slice(1) : parsed.sourceRows
+      let result
+      try {
+        result = await stageCsvRows(selectedFormat, dataRows, { ...target, confirmedBatchId: duplicate?.id ?? null }, sourceRows)
+      } catch (error) {
+        if (!isCsvImportDuplicateError(error)) throw error
+        const latest = await readCsvImportDuplicate(target.companyId, { hash: target.hash })
+        if (!latest) throw error
+        setPendingUpload({ file, format: selectedFormat, target, duplicate: latest })
+        return
+      }
+      const { rows, errors: parseErrors, warnings: parseWarnings } = result
 
       if (parseErrors.length > 0) {
         setErrors(parseErrors)
         return
       }
 
+      setWarnings(parseWarnings)
       if (rows.length === 0) {
         setParseError('有効な行がありませんでした。')
         return
       }
 
-      setWarnings(parseWarnings)
       setSuccessMessage(formatCsvImportSuccess(rows, parseWarnings))
-      onUploaded()
-    } catch (e) {
-      console.error(e)
-      setParseError('アップロード中にエラーが発生しました。')
+      await onUploaded(target.batchId)
+    } catch (error) {
+      setParseError(isAppError(error) ? error.message : 'アップロード結果を確認できませんでした。取込一覧を再読み込みしてください。')
     } finally {
       await onUploadFinished()
       uploadingRef.current = false
       onUploadingChange(false)
       setUploading(false)
+      setFileName('')
       if (inputRef.current) inputRef.current.value = ''
     }
   }
@@ -151,6 +179,7 @@ export default function CsvUploader({
   return (
     <div className="border rounded-lg p-4 space-y-3">
       <h2 className="text-lg font-semibold">CSVアップロード</h2>
+      {periodId && <p className="text-sm">登録先 {periodLabel(periodId)}</p>}
 
       {/* フォーマット選択 */}
       <div className="flex gap-5 text-sm">
@@ -186,11 +215,11 @@ export default function CsvUploader({
         <Button
           variant="outline"
           onClick={() => inputRef.current?.click()}
-          disabled={uploading}
+          disabled={uploading || !periodId}
         >
           {uploading ? '処理中...' : 'ファイルを選択'}
         </Button>
-        <span className="text-sm text-muted-foreground">CSVファイル (.csv)</span>
+        <span className="break-all text-sm text-muted-foreground">{fileName || pendingUpload?.file.name || 'CSVファイル (.csv)'}</span>
         <input
           ref={inputRef}
           type="file"
@@ -199,6 +228,12 @@ export default function CsvUploader({
           onChange={handleFileChange}
         />
       </div>
+
+      {pendingUpload && <CsvDuplicateNotice duplicate={pendingUpload.duplicate} periodLabel={periodLabel(pendingUpload.duplicate.period_id)}
+        onCancel={() => setPendingUpload(null)} onConfirm={() => {
+          const { file, format, target, duplicate } = pendingUpload
+          void handleUpload(file, format, target.periodId, { ...target, confirmedBatchId: duplicate.id })
+        }} />}
 
       {parseError && <div className="text-sm text-red-500">{parseError}</div>}
 
