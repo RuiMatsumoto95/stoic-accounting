@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-06 @ a3a5a34
+verified: 2026-12-06 @ f37bdf6
 code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, lib/journal-history.ts, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts]
 related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017, ADR-0018, ADR-0019]
 ---
@@ -53,9 +53,9 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 
 1ファイルあたりの仕訳数に上限は設けない。試用DBの `statement_timeout` は `anon` 3秒、`authenticated` と `authenticator` は8秒。適用後の1,200仕訳・中間表1,599行では、ブラウザー計測1回で `stage_csv_import` が1,962 ms、`import_staging_entries` が2,772 msだった。SQL Editorの `postgres` ロールで本登録RPCを測った3回は1,989〜2,263 msで、遅延制約は別に測定した。大量取込への対応は別途検討する。 [試用DBの計測条件と結果](../60-testing/manual-verification.md#e-6のrpc改善適用後の計測)・[大量取込の検討課題](../70-ideas/backlog.md#csv取込とデータの持ち出し)
 
-### CSVの分割送信（ADR-0021 段階1・試用DB適用前）
+### CSVの分割送信（ADR-0021 段階1・試用DBへ適用済み）
 
-変更SQLで追加するRPC。すべて `SECURITY DEFINER` で、`EXECUTE` を `anon`・`authenticated` に付与する。旧アプリは切り替えまで `stage_csv_import` を使用する。 [適用手順と検証結果](../../supabase/manual-migrations/20261206222500_csv_import_chunked_upload_apply.md)
+2026-12-06に試用DBへ適用したRPC。すべて `SECURITY DEFINER` で、`EXECUTE` を `anon`・`authenticated` に付与する。現行アプリは使わず、`stage_csv_import` は切り戻し用に残す。 [適用手順と検証結果](../../supabase/manual-migrations/20261206222500_csv_import_chunked_upload_apply.md)
 
 | RPC | 引数と戻り値 |
 | --- | --- |
