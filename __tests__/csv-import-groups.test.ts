@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchStagingRows, type StagingRow } from '@/lib/csv-import'
-import { countStagingEntries, getStagingRegistrationIssue, groupStagingRows } from '@/lib/csv-import-groups'
+import { countStagingEntries, getStagingEntryIssue, getStagingPage, getStagingRegistrationIssue, groupStagingRows } from '@/lib/csv-import-groups'
 
 const from = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/supabase', () => ({ supabase: { from } }))
@@ -48,6 +48,42 @@ describe('複合仕訳の表示と本登録可否', () => {
     expect(getStagingRegistrationIssue(groupStagingRows([debit, { ...credit, counter_account_id: null }]))).toBe('missing-accounts')
     expect(getStagingRegistrationIssue(groupStagingRows([debit, credit]))).toBeNull()
     expect(getStagingRegistrationIssue([])).toBe('empty')
+  })
+
+  it('仕訳ごとに明細不足と科目不足を返し、バッチでは明細不足を優先する', () => {
+    const entries = groupStagingRows([row('incomplete', { predicted_account_id: null }), debit])
+    expect(entries.map(getStagingEntryIssue)).toEqual(['missing-accounts', 'missing-lines'])
+    expect(getStagingRegistrationIssue(entries)).toBe('missing-lines')
+  })
+})
+
+describe('確認一覧の表示ページ', () => {
+  const first = Array.from({ length: 49 }, (_, i) => row(`single-${i}`))
+
+  it('50件目の複合仕訳を分けず、件数が減ったら最後のページに丸める', () => {
+    const entries = groupStagingRows([...first, credit, row('last'), debit])
+    const page = getStagingPage(entries, 0, false)
+    expect(page.entries).toHaveLength(50)
+    expect(page.entries[49].rows.map(line => line.id)).toEqual([debit.id, credit.id])
+    expect(page).toMatchObject({ start: 0, end: 50, total: 51, pageCount: 2 })
+    expect(getStagingPage(entries, 1, false).entries[0].rows[0].id).toBe('last')
+    expect(getStagingPage(entries.slice(0, -1), 1, false)).toMatchObject({ page: 0, start: 0, end: 50, total: 50, pageCount: 1 })
+  })
+
+  it('明細や科目の不足、明細に保存済みの警告がある仕訳を数える', () => {
+    const warned = { ...credit, entry_group_id: 'warned', parse_warnings: ['税区分警告'] }
+    const entries = groupStagingRows([
+      ...first, debit, row('missing-account', { counter_account_id: null }),
+      { ...debit, id: 'warned-debit', entry_group_id: 'warned' }, warned,
+    ])
+    const visible = getStagingPage(entries, 2, true)
+    expect(visible).toMatchObject({ page: 0, start: 0, end: 3, total: 3 })
+    expect(visible.entries.map(entry => entry.rows.map(line => line.id))).toEqual([
+      [debit.id], ['missing-account'], ['warned-debit', warned.id],
+    ])
+    expect(getStagingEntryIssue(visible.entries[2])).toBeNull()
+    expect(getStagingRegistrationIssue([visible.entries[2]])).toBeNull()
+    expect(getStagingPage(groupStagingRows(first), 0, true)).toMatchObject({ total: 0, entries: [] })
   })
 })
 

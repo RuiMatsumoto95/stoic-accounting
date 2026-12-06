@@ -452,15 +452,20 @@ export default function CsvImportPage() {
             </select>
             {!selectedPeriodOpen && <p className="text-sm text-muted-foreground">このバッチの会計期は現在、本登録・編集ができません。</p>}
           </div>
-          <fieldset disabled={writesDisabled || !selectedPeriodOpen} className="min-w-0 space-y-3">
+          <div className="min-w-0 space-y-3">
             <h3 className="font-medium">取込データ確認（{entries.length}件）</h3>
-            {entries.length > 0 ? <StagingTable batchId={selectedBatch.id} entries={entries} accounts={accounts} taxCodes={taxCodes}
+            {entries.length > 0 ? <StagingTable key={selectedBatch.id} batchId={selectedBatch.id} entries={entries} accounts={accounts} taxCodes={taxCodes}
+              editsDisabled={writesDisabled || !selectedPeriodOpen}
               onWrite={write => { if (selectedPeriodOpen) void runStagingWrite('edit', write) }} onError={notifyError} />
               : <p className="text-sm text-muted-foreground">本登録する仕訳は0件です。除外された行の照合結果を確定できます。</p>}
-            {registrationIssue === 'missing-lines' && <p role="alert" className="text-sm text-amber-700">複合仕訳の明細が不足しています。</p>}
-            {registrationIssue === 'missing-accounts' && <p role="alert" className="text-sm text-amber-700">
-              単純仕訳は借方・貸方の両方、複合仕訳は金額のある側に科目を設定してください。
+            {registrationIssue === 'missing-lines' && <p role="alert" className="text-sm text-amber-700">
+              複合仕訳の明細が不足しています。「要確認のみ」で該当する仕訳を確認できます。
             </p>}
+            {registrationIssue === 'missing-accounts' && <p role="alert" className="text-sm text-amber-700">
+              「要確認のみ」で該当する仕訳を確認し、単純仕訳は借方・貸方の両方、複合仕訳は金額のある側に科目を設定してください。
+            </p>}
+          </div>
+          <fieldset disabled={writesDisabled || !selectedPeriodOpen} className="min-w-0">
             {registrationWarning?.batchId === selectedBatch.id
               ? <CsvDuplicateNotice duplicate={registrationWarning.duplicate} periodLabel={periodLabel(registrationWarning.duplicate.period_id)}
                 onConfirm={() => handleRegister(registrationWarning.duplicate.id)} onCancel={() => setRegistrationWarning(null)} />

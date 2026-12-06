@@ -39,21 +39,44 @@ export function groupStagingRows(rows: readonly StagingRow[]): StagingEntry[] {
   return entries
 }
 
-export function getStagingRegistrationIssue(entries: readonly StagingEntry[]) {
-  if (entries.length === 0) return 'empty'
-  if (entries.some(entry => entry.groupId !== null
-    && (entry.rows.length < 2 || entry.rows.some(row => row.group_line_count !== entry.rows.length))
-  )) return 'missing-lines'
+export function getStagingEntryIssue({ groupId, rows }: StagingEntry) {
+  if (groupId !== null
+    && (rows.length < 2 || rows.some(row => row.group_line_count !== rows.length))
+  ) return 'missing-lines'
 
-  for (const { groupId, rows } of entries) {
-    for (const row of rows) {
-      const hasDebit = (row.raw_debit_amount ?? 0) > 0
-      const hasCredit = (row.raw_credit_amount ?? 0) > 0
-      const hasRequiredAccounts = groupId === null
-        ? Boolean(row.predicted_account_id && row.counter_account_id)
-        : hasDebit !== hasCredit && Boolean(hasDebit ? row.predicted_account_id : row.counter_account_id)
-      if (!hasRequiredAccounts) return 'missing-accounts'
-    }
+  for (const row of rows) {
+    const hasDebit = (row.raw_debit_amount ?? 0) > 0
+    const hasCredit = (row.raw_credit_amount ?? 0) > 0
+    const hasRequiredAccounts = groupId === null
+      ? Boolean(row.predicted_account_id && row.counter_account_id)
+      : hasDebit !== hasCredit && Boolean(hasDebit ? row.predicted_account_id : row.counter_account_id)
+    if (!hasRequiredAccounts) return 'missing-accounts'
   }
   return null
+}
+
+export function getStagingRegistrationIssue(entries: readonly StagingEntry[]) {
+  if (entries.length === 0) return 'empty'
+
+  let missingAccounts = false
+  for (const entry of entries) {
+    const issue = getStagingEntryIssue(entry)
+    if (issue === 'missing-lines') return issue
+    if (issue === 'missing-accounts') missingAccounts = true
+  }
+  return missingAccounts ? 'missing-accounts' : null
+}
+
+const STAGING_PAGE_SIZE = 50
+
+export function getStagingPage(entries: readonly StagingEntry[], requestedPage: number, needsReviewOnly: boolean) {
+  const visible = needsReviewOnly
+    ? entries.filter(entry => getStagingEntryIssue(entry) !== null || entry.rows.some(row => row.parse_warnings?.length))
+    : entries
+  const total = visible.length
+  const pageCount = Math.max(1, Math.ceil(total / STAGING_PAGE_SIZE))
+  const page = Math.min(Math.max(0, requestedPage), pageCount - 1)
+  const start = page * STAGING_PAGE_SIZE
+  const end = Math.min(start + STAGING_PAGE_SIZE, total)
+  return { entries: visible.slice(start, end), total, page, pageCount, start, end }
 }

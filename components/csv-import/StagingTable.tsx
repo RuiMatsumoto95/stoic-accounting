@@ -1,11 +1,11 @@
-import { Fragment } from 'react'
+import { Fragment, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useCompany } from '@/contexts/CompanyContext'
 import { assertActiveCompany } from '@/lib/company-guard'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import type { StagingRow } from '@/lib/csv-import'
-import type { StagingEntry } from '@/lib/csv-import-groups'
+import { getStagingPage, type StagingEntry } from '@/lib/csv-import-groups'
 import { excludeCsvImportEntry } from '@/lib/csv-import-batches'
 import { isAppError } from '@/lib/errors'
 
@@ -27,6 +27,7 @@ type Props = {
   entries: StagingEntry[]
   accounts: Account[]
   taxCodes: TaxCode[]
+  editsDisabled: boolean
   onWrite: (write: () => Promise<void>) => void
   onError: (message: string) => void
 }
@@ -42,10 +43,27 @@ function formatDate(raw: string | null): string {
 
 const selectClass = 'block border rounded px-2 py-1 text-sm bg-background'
 
-export default function StagingTable({ batchId, entries, accounts, taxCodes, onWrite, onError }: Props) {
+export default function StagingTable({ batchId, entries, accounts, taxCodes, editsDisabled, onWrite, onError }: Props) {
   const company = useCompany()
+  const [page, setPage] = useState(0)
+  const [needsReviewOnly, setNeedsReviewOnly] = useState(false)
+  const table = useRef<HTMLFieldSetElement>(null)
+  const visible = getStagingPage(entries, page, needsReviewOnly)
+  if (page !== visible.page) setPage(visible.page)
+
   if (entries.length === 0) {
     return <p className="text-sm text-muted-foreground">インポートデータがありません</p>
+  }
+
+  const blurAmountInput = () => {
+    // ボタンにフォーカスを移さないブラウザーでも、行のアンマウント前に onBlur で保存する。
+    const active = table.current?.ownerDocument.activeElement
+    if (active && active instanceof HTMLInputElement && table.current?.contains(active)) active.blur()
+  }
+
+  const goToPage = (nextPage: number) => {
+    blurAmountInput()
+    setPage(nextPage)
   }
 
   const canWrite = () => {
@@ -154,7 +172,7 @@ export default function StagingTable({ batchId, entries, accounts, taxCodes, onW
     )
   }
 
-  return (
+  const renderTable = () => (
     <Table>
       <TableHeader>
         <TableRow>
@@ -172,7 +190,7 @@ export default function StagingTable({ batchId, entries, accounts, taxCodes, onW
         </TableRow>
       </TableHeader>
       <TableBody>
-        {entries.map(entry => {
+        {visible.entries.map(entry => {
           const compound = entry.groupId !== null
           const first = entry.rows[0]
           // DBの btrim と同じく半角空白だけの摘要を除外し、最初に現れた値を表示する。
@@ -224,5 +242,31 @@ export default function StagingTable({ batchId, entries, accounts, taxCodes, onW
         })}
       </TableBody>
     </Table>
+  )
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={needsReviewOnly} onChange={event => {
+            blurAmountInput()
+            setNeedsReviewOnly(event.currentTarget.checked)
+            setPage(0)
+          }} />
+          要確認のみ
+        </label>
+        {visible.total > 0 && (
+          <nav aria-label="確認一覧のページ" className="flex flex-wrap items-center gap-2">
+            <Button type="button" variant="outline" size="sm" aria-label="最初のページ" disabled={visible.page === 0} onClick={() => goToPage(0)}>«</Button>
+            <Button type="button" variant="outline" size="sm" aria-label="前のページ" disabled={visible.page === 0} onClick={() => goToPage(visible.page - 1)}>‹</Button>
+            <span aria-live="polite">{visible.start + 1}〜{visible.end}件目 / 全{visible.total}件</span>
+            <Button type="button" variant="outline" size="sm" aria-label="次のページ" disabled={visible.page === visible.pageCount - 1} onClick={() => goToPage(visible.page + 1)}>›</Button>
+            <Button type="button" variant="outline" size="sm" aria-label="最後のページ" disabled={visible.page === visible.pageCount - 1} onClick={() => goToPage(visible.pageCount - 1)}>»</Button>
+          </nav>
+        )}
+      </div>
+      {visible.total === 0 ? <p role="status" className="text-sm text-muted-foreground">要確認の仕訳はありません。</p>
+        : <fieldset ref={table} disabled={editsDisabled} className="min-w-0">{renderTable()}</fieldset>}
+    </div>
   )
 }

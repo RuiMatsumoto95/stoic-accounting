@@ -61,9 +61,10 @@ import CsvUploader from '@/components/csv-import/CsvUploader'
 import { ConflictError, ERROR_CODES } from '@/lib/errors'
 import CsvDuplicateNotice from '@/components/csv-import/CsvDuplicateNotice'
 import CsvImportResult from '@/components/csv-import/CsvImportResult'
+import StagingTable from '@/components/csv-import/StagingTable'
 import { CSV_IMPORT_REJECTION_NOTE } from '@/lib/csv-import-output'
 
-type Props = { children?: ReactNode; onClick?: () => unknown; onChange?: (event: { target: { value: string } }) => void; disabled?: boolean; role?: string; value?: string }
+type Props = { children?: ReactNode; onClick?: () => unknown; onChange?: (event: { target: { value: string }; currentTarget?: { checked: boolean } }) => void; disabled?: boolean; role?: string; value?: string }
 function elements(node: ReactNode): ReactElement<Props>[] {
   return Children.toArray(node).flatMap(child => isValidElement<Props>(child) ? [child, ...elements(child.props.children)] : [])
 }
@@ -73,7 +74,7 @@ function button(node: ReactNode, text: string) {
   if (!found) throw new Error(`ボタンなし: ${text}`)
   return found
 }
-function renderWithHooks(render: () => ReactNode) { return () => { hooks.begin(); return render() } }
+function renderWithHooks<T>(render: () => T) { return () => { hooks.begin(); return render() } }
 const period = (closed = false): FiscalPeriod => ({ ...mocks.period, closed_at: closed ? '2026-11-15T00:00:00Z' : null })
 const entry = { id: 'e', is_opening_balance: false } as JournalEntryWithLines
 const batch = csvBatch({ company_id: 'a', period_id: 'p', committed_at: null })
@@ -203,21 +204,54 @@ describe('CSV取込の確認画面', () => {
     csv.details.mockReset()
   })
 
-  it('表示順で本登録し、戻り値の仕訳件数を通知する', async () => {
+  function renderImportWithTable() {
+    return renderWithHooks(() => {
+      const page = CsvImportPage()
+      const table = elements(page).find(element => element.type === StagingTable) as ReactElement<Parameters<typeof StagingTable>[0]> | undefined
+      return { page, table: table && StagingTable(table.props) }
+    })
+  }
+
+  it('絞り込み中も選択バッチの全IDを元の順序で本登録し、仕訳件数を通知する', async () => {
     const group = { entry_group_id: 'g', group_line_count: 2, csv_import_batch_id: batch.id }
     mocks.staging.mockResolvedValue([
       { ...group, id: 'credit-line', group_seq: 2, raw_debit_amount: 0, raw_credit_amount: 20, counter_account_id: 'credit' },
-      stashedRow,
+      { ...stashedRow, raw_description: '警告のある単純仕訳', parse_warnings: ['税区分警告'] },
       { ...stashedRow, id: 'other-line', csv_import_batch_id: 'other-batch' },
       { ...group, id: 'debit-line', group_seq: 1, raw_debit_amount: 20, raw_credit_amount: 0, predicted_account_id: 'debit' },
     ])
     mocks.register.mockResolvedValue(committedBatch)
-    const render = renderWithHooks(CsvImportPage)
+    const render = renderImportWithTable()
     render(); hooks.flush()
-    await vi.waitFor(() => button(render(), '本登録'))
-    button(render(), '本登録').props.onClick!()
+    await vi.waitFor(() => expect(label(render().table)).toContain('1〜2件目 / 全2件'))
+    const filter = elements(render().table).find(e => e.type === 'input' && (e.props as { type?: string }).type === 'checkbox')!
+    filter.props.onChange!({ target: { value: '' }, currentTarget: { checked: true } })
+    const { page, table } = render()
+    expect(label(table)).toContain('1〜1件目 / 全1件')
+    expect(label(table)).toContain('警告のある単純仕訳')
+    expect(label(table)).not.toContain('複合仕訳（2明細）')
+    button(page, '本登録').props.onClick!()
     await vi.waitFor(() => expect(mocks.register).toHaveBeenCalledExactlyOnceWith({ companyId: 'a', periodId: 'p', batchId: batch.id, confirmedBatchId: undefined }, ['debit-line', 'credit-line', 'single']))
     expect(mocks.success).toHaveBeenCalledWith('2件の仕訳を登録しました。')
+  })
+
+  it('1ページ目に表示されない科目不足でも本登録を止める', async () => {
+    mocks.staging.mockResolvedValue([
+      ...Array.from({ length: 50 }, (_, index) => ({ ...stashedRow, id: `row-${index}` })),
+      { ...stashedRow, id: 'missing', raw_description: '科目のない仕訳', predicted_account_id: null },
+    ])
+    const render = renderImportWithTable()
+    render(); hooks.flush()
+    await vi.waitFor(() => expect(label(render().table)).toContain('1〜50件目 / 全51件'))
+    const { page, table } = render()
+    expect(label(table)).not.toContain('科目のない仕訳')
+    expect(label(page)).toContain('「要確認のみ」で該当する仕訳を確認')
+    const register = button(page, '本登録')
+    expect(register.props.disabled).toBe(true)
+    register.props.onClick!()
+    expect(mocks.register).not.toHaveBeenCalled()
+    button(table, '›').props.onClick!()
+    expect(label(render().table)).toContain('科目のない仕訳')
   })
 
   it('取得失敗後は表示済みの一覧を保ち、再取得するまで本登録を無効にする', async () => {
