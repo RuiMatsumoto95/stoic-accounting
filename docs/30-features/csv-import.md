@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-06 @ 6efc35c
-code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-import-performance.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql]
+verified: 2026-12-06 @ 05a6890
+code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-import-performance.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql]
 related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md, ../60-testing/manual-verification.md, ADR-0016, ADR-0017]
 ---
 
@@ -65,6 +65,8 @@ related: [README.md, settings.md, journals.md, opening-balances.md, ../20-databa
 5. ページと絞り込みにかかわらず、本登録の可否はバッチの全仕訳で判定する。`import_staging_entries` にバッチ、登録先の期、一覧の元の順序に並べた全仕訳の中間行IDを渡す。DBが日付・金額・所属会社などを検証し、渡された順に採番する。本登録の応答が途切れた場合、同じバッチIDで確定結果を照会する。未確定の場合は結果を再取得するか、同じIDで本登録を再試行できる。
 
 未処理行は日付、取込時刻（NULLが先）、元CSV行番号（NULLが後）、IDを基準に並べ、複合仕訳はグループが最初に現れた位置にまとめる。取得件数の不一致やエラー時は再読み込みを案内し、本登録を無効にする。
+
+中間表への登録が時間切れになった場合は、ファイルを小さく分割して取り込むよう案内する。本登録が時間切れになった場合は、同じバッチの確定結果を照会する。未確定ならファイルの分割を案内し、同じバッチの本登録操作を停止する。照会に失敗した場合は「本登録結果を再取得」から確認できる。 [RPC変更と再計測手順](../../supabase/manual-migrations/20261206150000_csv_import_rpc_performance_apply.md)
 
 補助科目は独自形式を含む全形式とDB適用前から残っている未処理行で本登録に反映する。親科目や会社が合わない補助科目は本登録時に拒否する。 [DB本登録RPC](../20-database/functions-rpc.md#csv本登録)
 
