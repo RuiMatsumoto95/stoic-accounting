@@ -10,7 +10,7 @@ import { assertActiveCompany } from './company-guard'
 // ・画面側の入力チェックは即時フィードバック用。最終判定は DB が行い、エラーは AppError に変換される。
 
 import { supabase } from '@/lib/supabase'
-import { ConflictError, ERROR_CODES, isAppError, ValidationError } from '@/lib/errors'
+import { ConflictError, DatabaseError, ERROR_CODES, isAppError, ValidationError } from '@/lib/errors'
 import { translateSupabaseError } from '@/lib/supabase-error-handler'
 import { getCompanyIdByEntry, getCompanyIdByPeriod } from './company-scope'
 import { confirmCsvImportResult, readCsvImportBatch, translateCsvImportError, type CsvImportBatch, type CsvImportTarget } from './csv-import-batches'
@@ -166,7 +166,9 @@ export async function registerCsvImportWithRecovery(target: CsvImportTarget, sta
   try {
     return await importStagingEntries(target, stagingIds)
   } catch (error) {
-    if (isAppError(error) && ![ERROR_CODES.DB_QUERY_FAILED.code, ERROR_CODES.CSV_IMPORT_RESULTS_INCOMPLETE.code].some(code => code === error.code)) throw error
+    const timedOut = isAppError(error) && error.code === ERROR_CODES.CSV_IMPORT_TIMEOUT.code
+    if (isAppError(error) && !timedOut && error.code !== ERROR_CODES.DB_QUERY_FAILED.code
+      && error.code !== ERROR_CODES.CSV_IMPORT_RESULTS_INCOMPLETE.code) throw error
     try {
       const finishRecovery = startCsvImportMeasure('register-recovery-fetch')
       let batch
@@ -175,10 +177,15 @@ export async function registerCsvImportWithRecovery(target: CsvImportTarget, sta
       } finally {
         finishRecovery()
       }
-      return batch?.committed_at ? confirmCsvImportResult(batch, target) : null
+      if (batch?.committed_at) return confirmCsvImportResult(batch, target)
     } catch (readError) {
       if (isAppError(readError) && readError.code === ERROR_CODES.STALE_COMPANY.code) throw readError
-      return null
+      if (timedOut) {
+        const { code, message } = ERROR_CODES.CSV_IMPORT_TIMEOUT_RESULT_UNKNOWN
+        throw new DatabaseError(code, message)
+      }
     }
+    if (timedOut) throw error
+    return null
   }
 }

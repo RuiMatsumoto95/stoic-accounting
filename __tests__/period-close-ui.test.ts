@@ -59,7 +59,7 @@ import CsvImportPage from '@/app/csv-import/page'
 import OpeningBalancesPage from '@/app/opening-balances/page'
 import PeriodClosedNotice from '@/components/PeriodClosedNotice'
 import CsvUploader from '@/components/csv-import/CsvUploader'
-import { ConflictError, ERROR_CODES } from '@/lib/errors'
+import { ConflictError, DatabaseError, ERROR_CODES } from '@/lib/errors'
 import CsvDuplicateNotice from '@/components/csv-import/CsvDuplicateNotice'
 import CsvImportResult from '@/components/csv-import/CsvImportResult'
 import StagingTable from '@/components/csv-import/StagingTable'
@@ -445,6 +445,14 @@ describe('CSV取込の確認画面', () => {
     return render
   }
 
+  it('中間表RPCの時間切れを受け取ったアップロードもファイルの分割を案内する', async () => {
+    const timeout = ERROR_CODES.CSV_IMPORT_TIMEOUT
+    csv.stage.mockRejectedValue(new DatabaseError(timeout.code, timeout.message))
+    const render = uploadForFeedback()
+    await vi.waitFor(() => expect(label(render())).toContain(timeout.message))
+    expect(label(render())).not.toContain('再試行')
+  })
+
   it('警告の種別と全件数を表示し、詳細を開くと先頭100件から表示する', async () => {
     const warnings = Array.from({ length: 101 }, (_, i) => ({ row: i + 1, kind: 'unsupported-flag', message: 'スキップ' }))
     csv.stage.mockResolvedValue({ rows: [stashedRow], errors: [], warnings })
@@ -487,6 +495,37 @@ describe('CSV取込の確認画面', () => {
     expect(csv.read).toHaveBeenCalledExactlyOnceWith('a', batch.id)
     expect(elements(render()).some(element => element.type === CsvImportResult)).toBe(true)
     expectNoBatchSelected(render(), [batch.id])
+  })
+
+  it('本登録の時間切れで未確定なら、同じバッチの再試行を表示せず分割を案内する', async () => {
+    mocks.staging.mockResolvedValue([stashedRow])
+    const timeout = ERROR_CODES.CSV_IMPORT_TIMEOUT
+    mocks.register.mockRejectedValueOnce(new DatabaseError(timeout.code, timeout.message))
+    const render = renderWithHooks(CsvImportPage)
+    render(); hooks.flush()
+    await vi.waitFor(() => button(render(), '本登録')).then(item => item.props.onClick!())
+    await vi.waitFor(() => expect(label(render())).toContain(timeout.message))
+    expect(label(render())).not.toContain('再試行')
+    expect(elements(render()).some(e => e.props.onClick && label(e.props.children) === '本登録')).toBe(false)
+    expect(mocks.register).toHaveBeenCalledOnce()
+  })
+
+  it('時間切れの結果照会が失敗した場合は再取得だけを案内し、未確定を確認してから分割を案内する', async () => {
+    mocks.staging.mockResolvedValue([stashedRow])
+    const unknown = ERROR_CODES.CSV_IMPORT_TIMEOUT_RESULT_UNKNOWN
+    mocks.register.mockRejectedValueOnce(new DatabaseError(unknown.code, unknown.message))
+    csv.read.mockResolvedValue(batch)
+    const render = renderWithHooks(CsvImportPage)
+    render(); hooks.flush()
+    await vi.waitFor(() => button(render(), '本登録')).then(item => item.props.onClick!())
+    await vi.waitFor(() => expect(button(render(), '本登録結果を再取得').props.disabled).toBe(false))
+    expect(label(render())).toContain(unknown.message)
+    expect(label(render())).not.toMatch(/再試行|ファイルを小さく分割/)
+    await button(render(), '本登録結果を再取得').props.onClick!()
+    expect(label(render())).toContain(ERROR_CODES.CSV_IMPORT_TIMEOUT.message)
+    expect(label(render())).not.toContain('再試行')
+    expect(mocks.register).toHaveBeenCalledOnce()
+    expect(csv.read).toHaveBeenCalledExactlyOnceWith('a', batch.id)
   })
 
   it('結果取得失敗時は出力を止め、再取得後も画面とCSVに生データを出さない', async () => {

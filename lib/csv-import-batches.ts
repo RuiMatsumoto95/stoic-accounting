@@ -75,6 +75,10 @@ const MONEY = /^-?[0-9]+(?:\.[0-9]{1,2})?$/
 const RESULT_AMOUNTS = ['before_debit', 'before_credit', 'after_debit', 'after_credit', 'debit_difference', 'credit_difference'] as const
 
 export function translateCsvImportError(error: PostgrestError) {
+  if (error.code === '57014') {
+    const { code, message } = ERROR_CODES.CSV_IMPORT_TIMEOUT
+    return new DatabaseError(code, message)
+  }
   // DBエラー内の摘要・入力値・通信詳細を画面やログへ渡さない。
   if (error.code === 'P0001' && /^[A-Z0-9_]+$/.test(error.message)) {
     const detail = SAFE_ROW_DETAIL.test(error.details ?? '') ? error.details : ''

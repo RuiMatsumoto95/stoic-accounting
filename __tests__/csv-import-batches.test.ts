@@ -9,6 +9,7 @@ vi.mock('@/lib/company-scope', () => ({ getCompanyIdByPeriod: async () => 'fixtu
 import { getPendingCsvImportBatchId, hashCsvImportFile, readCsvImportDuplicate, readCsvImportResultRows, translateCsvImportError, type CsvImportResultRow } from '@/lib/csv-import-batches'
 import { buildCsvImportReconciliation, CSV_IMPORT_REJECTION_NOTE } from '@/lib/csv-import-output'
 import { registerCsvImportWithRecovery } from '@/lib/journal-save'
+import { ERROR_CODES } from '@/lib/errors'
 import { csvBatch, csvTarget } from './helpers/csv-import'
 
 const uuid = (n: number) => `2e690000-0000-4000-8000-${String(n).padStart(12, '0')}`
@@ -70,6 +71,32 @@ describe('CSVのハッシュ・再取込確認', () => {
 })
 
 describe('本登録後の結果再取得', () => {
+  const timeout = new PostgrestError({ code: '57014', message: 'private message', details: 'private details', hint: 'private hint' })
+
+  it('57014をCSV専用の分割案内に変換し、DB由来の詳細を出さない', () => {
+    const translated = translateCsvImportError(timeout)
+    expect(translated).toMatchObject(ERROR_CODES.CSV_IMPORT_TIMEOUT)
+    expect(translated.details).toBeUndefined()
+  })
+
+  it('本登録の時間切れでも確定結果があれば返し、本登録を再送しない', async () => {
+    const batch = csvBatch()
+    rpc.mockResolvedValueOnce({ data: null, error: timeout }).mockResolvedValueOnce({ data: [batch], error: null })
+    await expect(registerCsvImportWithRecovery(csvTarget, [uuid(1)])).resolves.toEqual(batch)
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual(['import_staging_entries', 'read_csv_import_batches'])
+  })
+
+  it('時間切れ後の未確定には分割を案内し、照会失敗には結果の再取得を案内する', async () => {
+    rpc.mockResolvedValueOnce({ data: null, error: timeout })
+      .mockResolvedValueOnce({ data: [csvBatch({ committed_at: null })], error: null })
+      .mockResolvedValueOnce({ data: null, error: timeout }).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+    await expect(registerCsvImportWithRecovery(csvTarget, [uuid(1)])).rejects.toMatchObject(ERROR_CODES.CSV_IMPORT_TIMEOUT)
+    await expect(registerCsvImportWithRecovery(csvTarget, [uuid(1)])).rejects.toMatchObject(ERROR_CODES.CSV_IMPORT_TIMEOUT_RESULT_UNKNOWN)
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual([
+      'import_staging_entries', 'read_csv_import_batches', 'import_staging_entries', 'read_csv_import_batches',
+    ])
+  })
+
   it('応答切断後に同じ会社とバッチIDの確定結果を取得する', async () => {
     const batch = csvBatch()
     rpc.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce({ data: [batch], error: null })

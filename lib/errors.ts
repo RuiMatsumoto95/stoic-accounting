@@ -53,6 +53,8 @@ export const ERROR_CODES = {
   CSV_IMPORT_PERIOD_MISMATCH: { code: 'CSV_IMPORT_PERIOD_MISMATCH', message: '登録先の会計期が取込バッチの会計期と一致しません' },
   CSV_IMPORT_REGISTRATION_FAILED: { code: 'CSV_IMPORT_REGISTRATION_FAILED', message: '取込バッチの本登録に失敗しました' },
   CSV_IMPORT_RESULTS_INCOMPLETE: { code: 'CSV_IMPORT_RESULTS_INCOMPLETE', message: '照合結果の件数または金額を確認できません。再取得してください' },
+  CSV_IMPORT_TIMEOUT: { code: 'CSV_IMPORT_TIMEOUT', message: 'CSV取込が制限時間を超えました。ファイルを小さく分割して取り込んでください。' },
+  CSV_IMPORT_TIMEOUT_RESULT_UNKNOWN: { code: 'CSV_IMPORT_TIMEOUT_RESULT_UNKNOWN', message: '本登録が制限時間を超え、確定結果を確認できませんでした。本登録結果を再取得してください。' },
   INVALID_DATE:                   { code: 'INVALID_DATE',                    message: '日付が不正です' },
   PERIOD_NOT_FOUND:               { code: 'PERIOD_NOT_FOUND',                message: '会計期間が見つかりません' },
   PERIOD_HAS_OUTSIDE_ENTRIES:     { code: 'PERIOD_HAS_OUTSIDE_ENTRIES',      message: '変更後の期間の範囲外になる仕訳があります' },

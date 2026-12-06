@@ -16,7 +16,7 @@ import { getStagingRegistrationIssue, groupStagingRows } from '@/lib/csv-import-
 import { startCsvImportMeasure } from '@/lib/csv-import-performance'
 import { useCurrentPeriod } from '@/contexts/FiscalPeriodContext'
 import { useToast } from '@/lib/toast'
-import { isAppError } from '@/lib/errors'
+import { ERROR_CODES, isAppError } from '@/lib/errors'
 import { registerCsvImportWithRecovery } from '@/lib/journal-save'
 import { createMappingRule } from '@/lib/mapping-rules'
 import OpeningBalanceImpactNotice from '@/components/OpeningBalanceImpactNotice'
@@ -66,7 +66,8 @@ export default function CsvImportPage() {
   const [legacyPeriodId, setLegacyPeriodId] = useState('')
   const [result, setResult] = useState<CsvImportBatch | null>(null)
   const [resultError, setResultError] = useState('')
-  const [recovery, setRecovery] = useState<CsvImportTarget | null>(null)
+  const [recovery, setRecovery] = useState<(CsvImportTarget & { timedOut?: true }) | null>(null)
+  const [timedOutBatches, setTimedOutBatches] = useState(() => new Set<string>())
   const [recovering, setRecovering] = useState(false)
   const [registrationWarning, setRegistrationWarning] = useState<{ batchId: string; duplicate: CsvImportDuplicate } | null>(null)
   const [stagingStatus, setStagingStatus] = useState<'loading' | 'ready' | 'error'>('loading')
@@ -185,6 +186,8 @@ export default function CsvImportPage() {
   const legacyEntries = useMemo(() => groupStagingRows(stagingRows.filter(row => !row.csv_import_batch_id)), [stagingRows])
   const registrationIssue = useMemo(() => getStagingRegistrationIssue(entries), [entries])
   const writesDisabled = uploading || stagingWrite !== null || stagingStatus !== 'ready'
+  const registrationTimedOut = batchId !== undefined && timedOutBatches.has(batchId)
+  const timeoutResultPending = recovery?.timedOut === true && recovery.batchId === batchId
 
   const runStagingWrite = useCallback(async (kind: 'edit' | 'register', write: () => Promise<void>) => {
     if (stagingStatus !== 'ready' || writing.current || uploadInProgress.current) return
@@ -213,8 +216,14 @@ export default function CsvImportPage() {
     setRecovery(previous => previous?.batchId === batch.id ? null : previous)
   }
 
+  const recordRegistrationTimeout = (id: string) => {
+    setTimedOutBatches(previous => new Set(previous).add(id))
+    setRecovery(previous => previous?.batchId === id ? null : previous)
+  }
+
   const handleRegister = (confirmedBatchId?: string) => {
-    if (!selectedBatch || !selectedPeriodOpen || (entries.length > 0 && registrationIssue !== null)) return
+    if (!selectedBatch || !selectedPeriodOpen || registrationTimedOut || timeoutResultPending
+      || (entries.length > 0 && registrationIssue !== null)) return
     const target = { companyId: company.id, periodId: selectedBatch.period_id, batchId: selectedBatch.id, confirmedBatchId }
     void runStagingWrite('register', async () => {
       setRegisterError('')
@@ -229,6 +238,15 @@ export default function CsvImportPage() {
         setSelectedBatchId(null)
         toast.success(`${batch.registered_entry_count}件の仕訳を登録しました。`)
       } catch (error) {
+        if (isAppError(error) && error.code === ERROR_CODES.CSV_IMPORT_TIMEOUT.code) {
+          recordRegistrationTimeout(target.batchId)
+          return
+        }
+        if (isAppError(error) && error.code === ERROR_CODES.CSV_IMPORT_TIMEOUT_RESULT_UNKNOWN.code) {
+          setRecovery({ ...target, timedOut: true })
+          setResultError(error.message)
+          return
+        }
         if (isCsvImportDuplicateError(error)) {
           const duplicate = await readCsvImportDuplicate(target.companyId, { batchId: target.batchId })
           if (duplicate) {
@@ -248,6 +266,11 @@ export default function CsvImportPage() {
     try {
       const batch = await readCsvImportBatch(recovery.companyId, recovery.batchId)
       if (!batch?.committed_at) {
+        if (recovery.timedOut) {
+          recordRegistrationTimeout(recovery.batchId)
+          if (recovery.batchId !== batchId) setResultError(ERROR_CODES.CSV_IMPORT_TIMEOUT.message)
+          return
+        }
         setResultError('本登録結果はまだ確認できません。時間をおいて再取得するか、同じバッチで本登録を再試行してください。')
         return
       }
@@ -477,14 +500,15 @@ export default function CsvImportPage() {
               「要確認のみ」で該当する仕訳を確認し、単純仕訳は借方・貸方の両方、複合仕訳は金額のある側に科目を設定してください。
             </p>}
           </div>
-          <fieldset disabled={writesDisabled || !selectedPeriodOpen} className="min-w-0">
+          {registrationTimedOut && <p role="alert" className="text-sm text-destructive">{ERROR_CODES.CSV_IMPORT_TIMEOUT.message}</p>}
+          {!registrationTimedOut && !timeoutResultPending && <fieldset disabled={writesDisabled || !selectedPeriodOpen} className="min-w-0">
             {registrationWarning?.batchId === selectedBatch.id
               ? <CsvDuplicateNotice duplicate={registrationWarning.duplicate} periodLabel={periodLabel(registrationWarning.duplicate.period_id)}
                 onConfirm={() => handleRegister(registrationWarning.duplicate.id)} onCancel={() => setRegistrationWarning(null)} />
               : <Button onClick={() => handleRegister()} disabled={!selectedPeriodOpen || (entries.length > 0 && registrationIssue !== null)}>
                 {stagingWrite === 'register' ? '登録中...' : recovery?.batchId === selectedBatch.id ? '本登録を再試行' : '本登録'}
               </Button>}
-          </fieldset>
+          </fieldset>}
           {registerError && <p role="alert" className="text-sm text-destructive">{registerError}</p>}
           <Button type="button" variant="outline" onClick={handleDiscard} disabled={writesDisabled}>未登録バッチを破棄</Button>
         </>}
