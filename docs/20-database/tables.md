@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-06 @ a3a5a34
+verified: 2026-12-06 @ f37bdf6
 code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql]
 related: [README.md, triggers-constraints.md, security-rls.md, ADR-0016, ADR-0018, ADR-0019]
 ---
@@ -372,7 +372,7 @@ CSV取り込みの中間データ。元の文字列、科目・税区分の照�
 
 複合外部キーは、期・バッチ・仕訳の所属会社と、仕訳とバッチの期が一致することを検証する。通常ロールは新設の2表を専用RPC経由で扱う。 [フェーズEの適用手順](../../supabase/manual-migrations/20261205120000_csv_import_trace_apply.md)
 
-#### 分割送信用の内部表（ADR-0021 段階1・試用DB適用前）
+#### 分割送信用の内部表（ADR-0021 段階1・2026-12-06に試用DBへ適用済み）
 
 | 表 | 保持するデータ |
 | --- | --- |

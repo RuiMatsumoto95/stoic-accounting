@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-06 @ a3a5a34
+verified: 2026-12-06 @ f37bdf6
 code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-import-performance.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts]
 related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md, ../60-testing/manual-verification.md, ADR-0016, ADR-0017]
 ---
@@ -24,9 +24,9 @@ related: [README.md, settings.md, journals.md, opening-balances.md, ../20-databa
 - 独自形式の税区分は現行マスタのID・名称・略称に照合し、弥生形式は会社の課税方式に合わせて変換する。弥生の税区分変換で警告が付いた場合は、取り込み結果に表示する。
 - 取込警告は負数変換、未対応フラグのスキップ、税区分などの種類ごとに件数を表示する。警告の詳細は折りたたみ、開くと先頭100件を表示する。取込エラーは全体の件数と先頭100件を表示する。警告・エラーが100件を超えると「すべて表示」で全件を確認できる。
 
-### 分割送信（ADR-0021 段階1・試用DB適用前）
+### 分割送信（ADR-0021 段階1・2026-12-06に試用DBへ適用済み）
 
-- DBの変更SQLを適用してからアプリを切り替える。切り替え後は、CSVの解析結果を開始・追加・送信確定の順に送る。少量のCSVは追加が1回で済む。送信中は受信済みのチャンク数を表示し、全体の照合を通過すると、確認画面から編集・除外・破棄・本登録ができる。
+- CSVの解析結果を開始・追加・送信確定の順に送る。少量のCSVは追加が1回で済む。送信中は受信済みのチャンク数を表示し、全体の照合を通過すると、確認画面から編集・除外・破棄・本登録ができる。
 - 1回の追加は500中間行、UTF-8のJSON本文は1,000,000バイトまで。全角300文字の摘要・補助科目・税区分・警告を含む架空データでは、500行が約954 KB、600行が約1,144 KBだった。大きい複合仕訳はグループIDと明細順を保って分割する。1行で本文上限を超える場合は元行番号を表示し、開始本文が上限を超える場合はファイルの分割を案内する。試用環境の本文上限は未確認。 [測定条件と結果](../../supabase/manual-migrations/20261206222500_csv_import_chunked_upload_apply.md#3-要求本文の測定と画面検証)
 - 一時的な障害で追加が失敗すると、同じ内容を最大2回自動再送する。1回目の再送前に500 ms、2回目の前に1,000 ms待つ。「送信を再試行」は同じ画面で保持した解析結果を使い、受信済みのチャンクを省略する。画面を閉じた後は「未完了のCSV送信」から破棄できる。会計期を削除すると、その期に残る送信中のデータも消える。
 - ファイルのハッシュを計算した直後、解析と送信の前に、同じ会社の既存バッチを確認する。重複が見つかったら再取込の確認を表示し、了承した場合に解析と送信へ進む。キャンセルした場合は送信しない。
