@@ -65,7 +65,7 @@ import CsvImportResult from '@/components/csv-import/CsvImportResult'
 import StagingTable from '@/components/csv-import/StagingTable'
 import { CSV_IMPORT_REJECTION_NOTE } from '@/lib/csv-import-output'
 
-type Props = { children?: ReactNode; onClick?: () => unknown; onChange?: (event: { target: { value: string }; currentTarget?: { checked: boolean } }) => void; disabled?: boolean; role?: string; value?: string }
+type Props = { children?: ReactNode; onClick?: () => unknown; onChange?: (event: { target: { value: string; checked?: boolean }; currentTarget?: { checked: boolean } }) => void; disabled?: boolean; role?: string; id?: string; value?: string }
 function elements(node: ReactNode): ReactElement<Props>[] {
   return Children.toArray(node).flatMap(child => isValidElement<Props>(child) ? [child, ...elements(child.props.children)] : [])
 }
@@ -187,6 +187,9 @@ describe('確定済みの常時表示と入力の案内', () => {
 })
 
 describe('CSV取込の確認画面', () => {
+  const otherBatch = { ...batch, id: 'other-batch' }
+  const otherRow = { ...stashedRow, id: 'other-row', csv_import_batch_id: otherBatch.id }
+
   beforeEach(() => {
     const result = { data: [], error: null }
     const query = {
@@ -212,6 +215,114 @@ describe('CSV取込の確認画面', () => {
       return { page, table: table && StagingTable(table.props) }
     })
   }
+
+  function pendingSelect(node: ReactNode) {
+    return elements(node).find(e => e.type === 'select' && e.props.id === 'csv-pending-batch')
+  }
+
+  function expectNoBatchSelected(node: ReactNode, pendingIds: string[]) {
+    const select = pendingSelect(node)
+    expect(select?.props.value).toBe('')
+    const options = elements(select?.props.children)
+    expect(label(options[0])).toBe('バッチを選択してください')
+    expect(options.map(option => option.props.value)).toEqual(['', ...pendingIds])
+    expect(label(node)).not.toMatch(/取込データ確認|未登録バッチを破棄|未登録のバッチはありません/)
+    expect(elements(node).filter(e => e.props.onClick && label(e.props.children) === '本登録')).toHaveLength(0)
+  }
+
+  it('初回取得の未登録バッチが1つなら選択済みで表示する', async () => {
+    mocks.staging.mockResolvedValue([stashedRow])
+    const render = renderWithHooks(CsvImportPage)
+    render(); hooks.flush()
+    await vi.waitFor(() => expect(pendingSelect(render())?.props.value).toBe(batch.id))
+    expect(label(render())).toContain('取込データ確認（1件）')
+  })
+
+  it('初回に2件あれば未選択で、本登録後も残りを自動選択しない', async () => {
+    csv.batches.mockResolvedValueOnce([batch, otherBatch]).mockResolvedValue([committedBatch, otherBatch])
+    mocks.staging.mockResolvedValueOnce([stashedRow, otherRow]).mockResolvedValue([otherRow])
+    mocks.register.mockResolvedValue(committedBatch)
+    const render = renderWithHooks(CsvImportPage)
+    render(); hooks.flush()
+    await vi.waitFor(() => expectNoBatchSelected(render(), [batch.id, otherBatch.id]))
+    pendingSelect(render())!.props.onChange!({ target: { value: batch.id } })
+    button(render(), '本登録').props.onClick!()
+    await vi.waitFor(() => expectNoBatchSelected(render(), [otherBatch.id]))
+    expect(mocks.register).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ batchId: batch.id }), [stashedRow.id])
+    expect(elements(render()).some(e => e.type === CsvImportResult)).toBe(true)
+  })
+
+  it('明示的に選んだ未登録バッチの破棄後は残りを自動選択しない', async () => {
+    csv.batches.mockResolvedValueOnce([batch, otherBatch]).mockResolvedValue([otherBatch])
+    mocks.staging.mockResolvedValueOnce([stashedRow, otherRow]).mockResolvedValue([otherRow])
+    mocks.rpc.mockResolvedValueOnce({ error: null })
+    const confirm = vi.fn(() => true)
+    vi.stubGlobal('window', { confirm, performance })
+    try {
+      const render = renderWithHooks(CsvImportPage)
+      render(); hooks.flush()
+      await vi.waitFor(() => expectNoBatchSelected(render(), [batch.id, otherBatch.id]))
+      pendingSelect(render())!.props.onChange!({ target: { value: batch.id } })
+      button(render(), '未登録バッチを破棄').props.onClick!()
+      await vi.waitFor(() => expectNoBatchSelected(render(), [otherBatch.id]))
+      expect(confirm).toHaveBeenCalledOnce()
+      expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('discard_csv_import_batch', { p_company_id: 'a', p_batch_id: batch.id })
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('再取得で選択していたバッチが消えたら残りを自動選択しない', async () => {
+    csv.batches.mockResolvedValueOnce([batch]).mockResolvedValue([otherBatch])
+    mocks.staging.mockResolvedValueOnce([stashedRow]).mockResolvedValue([otherRow])
+    const render = renderWithHooks(CsvImportPage)
+    render(); hooks.flush()
+    await vi.waitFor(() => expect(pendingSelect(render())?.props.value).toBe(batch.id))
+    const table = elements(render()).find(e => e.type === StagingTable) as ReactElement<Parameters<typeof StagingTable>[0]>
+    table.props.onWrite(async () => {})
+    await vi.waitFor(() => expectNoBatchSelected(render(), [otherBatch.id]))
+  })
+
+  it('アップロードしたバッチを選択し、一覧の先頭に別のバッチがあっても保つ', async () => {
+    csv.batches.mockResolvedValueOnce([batch]).mockResolvedValue([batch, otherBatch])
+    mocks.staging.mockResolvedValueOnce([stashedRow]).mockResolvedValue([stashedRow, otherRow])
+    const render = renderWithHooks(CsvImportPage)
+    render(); hooks.flush()
+    await vi.waitFor(() => expect(pendingSelect(render())?.props.value).toBe(batch.id))
+    const uploader = elements(render()).find(e => e.type === CsvUploader) as ReactElement<Parameters<typeof CsvUploader>[0]>
+    await uploader.props.onUploaded(otherBatch.id)
+    expect(pendingSelect(render())?.props.value).toBe(otherBatch.id)
+    const table = elements(render()).find(e => e.type === StagingTable) as ReactElement<Parameters<typeof StagingTable>[0]>
+    expect(table.props.entries[0].rows[0].id).toBe(otherRow.id)
+  })
+
+  it('既存取込をまとめた直後は新しいバッチを選ぶ', async () => {
+    const legacyRow = { ...stashedRow, id: 'legacy-row', csv_import_batch_id: null }
+    mocks.staging.mockResolvedValue([stashedRow, legacyRow])
+    let adoptedId = ''
+    mocks.rpc.mockImplementationOnce(async (_name, args) => {
+      adoptedId = args.p_batch_id
+      csv.batches.mockResolvedValue([batch, { ...otherBatch, id: adoptedId, legacy: true }])
+      mocks.staging.mockResolvedValue([stashedRow, { ...legacyRow, csv_import_batch_id: adoptedId }])
+      return { data: adoptedId, error: null }
+    })
+    const render = renderWithHooks(CsvImportPage)
+    render(); hooks.flush()
+    const checkbox = await vi.waitFor(() => {
+      const item = elements(render()).find(e => e.type === 'input' && (e.props as { type?: string }).type === 'checkbox')
+      expect(item).toBeDefined()
+      return item!
+    })
+    checkbox.props.onChange!({ target: { value: '', checked: true } })
+    button(render(), '選んだ期の取込バッチにまとめる').props.onClick!()
+    await vi.waitFor(() => {
+      expect(adoptedId).not.toBe('')
+      expect(pendingSelect(render())?.props.value).toBe(adoptedId)
+    })
+    expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith('adopt_legacy_csv_import', {
+      p_company_id: 'a', p_period_id: 'p', p_batch_id: adoptedId, p_staging_ids: [legacyRow.id],
+    })
+  })
 
   it('絞り込み中も選択バッチの全IDを元の順序で本登録し、仕訳件数を通知する', async () => {
     const group = { entry_group_id: 'g', group_line_count: 2, csv_import_batch_id: batch.id }
@@ -375,6 +486,7 @@ describe('CSV取込の確認画面', () => {
     await button(render(), '本登録結果を再取得').props.onClick!()
     expect(csv.read).toHaveBeenCalledExactlyOnceWith('a', batch.id)
     expect(elements(render()).some(element => element.type === CsvImportResult)).toBe(true)
+    expectNoBatchSelected(render(), [batch.id])
   })
 
   it('結果取得失敗時は出力を止め、再取得後も画面とCSVに生データを出さない', async () => {

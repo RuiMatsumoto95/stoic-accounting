@@ -28,7 +28,7 @@ import { getAllPeriods, type FiscalPeriod } from '@/lib/fiscal-period'
 import { formatJournalTimestamp } from '@/lib/journal-metadata'
 import { CSV_IMPORT_REJECTION_NOTE } from '@/lib/csv-import-output'
 import {
-  adoptLegacyCsvImport, confirmCsvImportResult, discardCsvImportBatch, isCsvImportDuplicateError,
+  adoptLegacyCsvImport, confirmCsvImportResult, discardCsvImportBatch, getPendingCsvImportBatchId, isCsvImportDuplicateError,
   readCsvImportBatch, readCsvImportBatches, readCsvImportDuplicate, type CsvImportBatch,
   type CsvImportDuplicate, type CsvImportTarget,
 } from '@/lib/csv-import-batches'
@@ -61,7 +61,7 @@ export default function CsvImportPage() {
   const [stagingRows, setStagingRows] = useState<StagingRow[]>([])
   const [batches, setBatches] = useState<CsvImportBatch[]>([])
   const [periods, setPeriods] = useState<FiscalPeriod[]>([])
-  const [selectedBatchId, setSelectedBatchId] = useState('')
+  const [selectedBatchId, setSelectedBatchId] = useState<string | null | undefined>(undefined)
   const [legacySelection, setLegacySelection] = useState(() => new Set<string>())
   const [legacyPeriodId, setLegacyPeriodId] = useState('')
   const [result, setResult] = useState<CsvImportBatch | null>(null)
@@ -127,8 +127,10 @@ export default function CsvImportPage() {
       }
       const [rows, fetchedBatches, fetchedPeriods] = results
       if (!stagingRequest.isCurrent(request)) return
+      const fetchedPending = fetchedBatches.filter(batch => !batch.committed_at)
       setStagingRows(rows)
       setBatches(fetchedBatches)
+      setSelectedBatchId(selected => getPendingCsvImportBatchId(fetchedPending, selected))
       setPeriods(fetchedPeriods)
       setStagingStatus('ready')
     } catch {
@@ -172,7 +174,7 @@ export default function CsvImportPage() {
 
   const pending = batches.filter(batch => !batch.committed_at)
   const completed = batches.filter(batch => batch.committed_at)
-  const selectedBatch = pending.find(batch => batch.id === selectedBatchId) ?? pending[0] ?? null
+  const selectedBatch = pending.find(batch => batch.id === selectedBatchId) ?? null
   const selectedPeriod = selectedBatch && periods.find(item => item.id === selectedBatch.period_id)
   const selectedPeriodOpen = Boolean(selectedPeriod && !selectedPeriod.closed_at)
   const periodLabel = (id: string) => periods.find(item => item.id === id)?.name ?? (period?.id === id ? period.name : id)
@@ -224,6 +226,7 @@ export default function CsvImportPage() {
           return
         }
         showResult(batch)
+        setSelectedBatchId(null)
         toast.success(`${batch.registered_entry_count}件の仕訳を登録しました。`)
       } catch (error) {
         if (isCsvImportDuplicateError(error)) {
@@ -249,6 +252,7 @@ export default function CsvImportPage() {
         return
       }
       showResult(confirmCsvImportResult(batch, recovery))
+      setSelectedBatchId(selected => selected === batch.id ? null : selected)
       await refreshStaging()
     } catch {
       setResultError('本登録結果を取得できませんでした。再取得してください。')
@@ -262,6 +266,7 @@ export default function CsvImportPage() {
     const { id } = selectedBatch
     void runStagingWrite('edit', async () => {
       await discardCsvImportBatch(company.id, id)
+      setSelectedBatchId(null)
       if (recovery?.batchId === id) setRecovery(null)
       setRegisterError('')
       setRegistrationWarning(null)
@@ -439,23 +444,26 @@ export default function CsvImportPage() {
           <p role="alert" className="text-sm text-destructive">取込データを取得できませんでした。</p>
           <Button variant="outline" onClick={refreshStaging}>再読み込み</Button>
         </div>}
-        {stagingStatus === 'ready' && !selectedBatch && <p className="text-sm text-muted-foreground">未登録のバッチはありません。</p>}
-        {selectedBatch && <>
+        {stagingStatus === 'ready' && pending.length === 0 && <p className="text-sm text-muted-foreground">未登録のバッチはありません。</p>}
+        {pending.length > 0 && (
           <div className="space-y-2">
             <Label htmlFor="csv-pending-batch">確認する取込バッチ</Label>
             <select id="csv-pending-batch" className="block max-w-full rounded border bg-background px-2 py-1 text-sm"
-              value={selectedBatch.id} disabled={writesDisabled} onChange={event => {
-                setSelectedBatchId(event.target.value)
+              value={selectedBatch?.id ?? ''} disabled={writesDisabled} onChange={event => {
+                setSelectedBatchId(event.target.value || null)
                 setRegistrationWarning(null)
                 setRegisterError('')
               }}>
+              <option value="" disabled>バッチを選択してください</option>
               {pending.map(batch => <option key={batch.id} value={batch.id}>
                 {formatJournalTimestamp(batch.loaded_at)} ／ {periodLabel(batch.period_id)} ／ 元CSV {batch.source_row_count ?? '不明'}行 ／ 中間 {batch.staging_row_count}行
                 {batch.legacy ? ' ／ 取込元不明（既存）' : batch.is_reimport ? ' ／ 再取込' : ''} ／ {batch.id}
               </option>)}
             </select>
-            {!selectedPeriodOpen && <p className="text-sm text-muted-foreground">このバッチの会計期は現在、本登録・編集ができません。</p>}
+            {selectedBatch && !selectedPeriodOpen && <p className="text-sm text-muted-foreground">このバッチの会計期は現在、本登録・編集ができません。</p>}
           </div>
+        )}
+        {selectedBatch && <>
           <div className="min-w-0 space-y-3">
             <h3 className="font-medium">取込データ確認（{entries.length}件）</h3>
             {entries.length > 0 ? <StagingTable key={selectedBatch.id} batchId={selectedBatch.id} entries={entries} accounts={accounts} taxCodes={taxCodes}

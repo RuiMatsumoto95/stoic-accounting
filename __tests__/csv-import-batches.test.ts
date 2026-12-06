@@ -6,7 +6,7 @@ const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }))
 vi.mock('@/lib/supabase', () => ({ supabase: { rpc } }))
 vi.mock('@/lib/company-scope', () => ({ getCompanyIdByPeriod: async () => 'fixture-company' }))
 
-import { hashCsvImportFile, readCsvImportDuplicate, readCsvImportResultRows, translateCsvImportError, type CsvImportResultRow } from '@/lib/csv-import-batches'
+import { getPendingCsvImportBatchId, hashCsvImportFile, readCsvImportDuplicate, readCsvImportResultRows, translateCsvImportError, type CsvImportResultRow } from '@/lib/csv-import-batches'
 import { buildCsvImportReconciliation, CSV_IMPORT_REJECTION_NOTE } from '@/lib/csv-import-output'
 import { registerCsvImportWithRecovery } from '@/lib/journal-save'
 import { csvBatch, csvTarget } from './helpers/csv-import'
@@ -18,6 +18,24 @@ const row = (n: number): CsvImportResultRow => ({
 })
 
 beforeEach(() => rpc.mockReset())
+
+describe('未登録バッチの選択', () => {
+  const first = { id: 'first' }, second = { id: 'second' }
+
+  it('初回取得のときだけ、未登録バッチが1つなら自動選択する', () => {
+    expect(getPendingCsvImportBatchId([first], undefined)).toBe(first.id)
+    expect(getPendingCsvImportBatchId([first, second], undefined)).toBeNull()
+    expect(getPendingCsvImportBatchId([], undefined)).toBeNull()
+    expect(getPendingCsvImportBatchId([first], null)).toBeNull()
+  })
+
+  it('選択されたバッチは一覧にある間だけ選択を保つ', () => {
+    expect(getPendingCsvImportBatchId([first, second], second.id)).toBe(second.id)
+    const selection = getPendingCsvImportBatchId([first], second.id)
+    expect(selection).toBeNull()
+    expect(getPendingCsvImportBatchId([first, second], selection)).toBeNull()
+  })
+})
 
 describe('CSVのハッシュ・再取込確認', () => {
   it('同じバイト列は同じSHA-256、1バイト違えば別値になる', async () => {

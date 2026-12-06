@@ -59,6 +59,15 @@ export type CsvImportResultRow = {
   reason_code: string | null
 }
 
+export function getPendingCsvImportBatchId(
+  pending: readonly Pick<CsvImportBatch, 'id'>[],
+  selectedId: string | null | undefined,
+): string | null {
+  // undefined は未登録一覧をまだ取得していない初期状態。null は取得後の未選択。
+  if (selectedId === undefined) return pending.length === 1 ? pending[0].id : null
+  return pending.some(batch => batch.id === selectedId) ? selectedId : null
+}
+
 const SAFE_ROW_DETAIL = /^(元CSVの行番号 [1-9][0-9]*|行番号不明)$/
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i
 const DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/
