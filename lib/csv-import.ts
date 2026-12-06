@@ -1,11 +1,9 @@
-import { assertActiveCompany, getRegisteredCompanyId } from './company-guard'
+import { getRegisteredCompanyId } from './company-guard'
 import { supabase } from '@/lib/supabase'
 import { normalizeText } from '@/lib/account-search'
 import { parseSignedCsvAmount } from '@/lib/csv-amount'
 import { appendNegativeAmountDescription, describeNegativeAmountWarning, getOriginalNegativeAmounts, getSingleReversalAmount } from '@/lib/csv-import-negative'
 import { readAllCountedPages } from '@/lib/report-pagination'
-import { translateCsvImportError, type CsvImportTarget } from './csv-import-batches'
-import { startCsvImportMeasure } from './csv-import-performance'
 
 // --- Public Types ---
 
@@ -404,54 +402,4 @@ export function fetchStagingRows(companyId: string): Promise<StagingRow[]> {
     .order('source_row', { ascending: true, nullsFirst: false })
     .order('id', { ascending: true })
     .range(from, to))
-}
-
-export type CsvStagingTarget = CsvImportTarget & { hash: string }
-
-export async function insertStagingRows(
-  rows: ParsedStagingRow[], target: CsvStagingTarget, sourceRowCount: number, skippedRows: number[],
-): Promise<void> {
-  assertActiveCompany(target.companyId)
-  const params = {
-    p_company_id: target.companyId,
-    p_period_id: target.periodId,
-    p_batch_id: target.batchId,
-    p_hash: target.hash,
-    p_source_row_count: sourceRowCount,
-    p_skipped_rows: skippedRows,
-    p_confirmed_batch_id: target.confirmedBatchId ?? null,
-    p_rows: rows.map((r) => ({
-      entry_group_id: r.entry_group_id,
-      group_seq: r.group_seq,
-      group_line_count: r.group_line_count,
-      source_row: r.source_row,
-      raw_date: r.raw_date,
-      raw_debit_account: r.raw_debit_account,
-      raw_debit_sub_account: r.raw_debit_sub_account,
-      raw_debit_tax_code: r.raw_debit_tax_code,
-      raw_debit_amount: r.raw_debit_amount,
-      raw_credit_account: r.raw_credit_account,
-      raw_credit_sub_account: r.raw_credit_sub_account,
-      raw_credit_tax_code: r.raw_credit_tax_code,
-      raw_credit_amount: r.raw_credit_amount,
-      raw_description: r.raw_description,
-      predicted_account_id: r.predicted_account_id,
-      debit_sub_account_id: r.debit_sub_account_id,
-      debit_tax_code_id: r.debit_tax_code_id,
-      counter_account_id: r.counter_account_id,
-      credit_sub_account_id: r.credit_sub_account_id,
-      credit_tax_code_id: r.credit_tax_code_id,
-      parse_warnings: r.parse_warnings,
-    })),
-  }
-  const finishRpc = startCsvImportMeasure('staging-rpc')
-  let response
-  try {
-    response = await supabase.rpc('stage_csv_import', params)
-  } finally {
-    finishRpc()
-  }
-  const { data, error } = response
-  if (error) throw translateCsvImportError(error)
-  if (data !== target.batchId) throw new Error('取込バッチを確認できませんでした。取込一覧を再読み込みしてください。')
 }

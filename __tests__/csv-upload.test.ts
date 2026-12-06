@@ -5,7 +5,14 @@ vi.mock('@/lib/supabase', async () => {
   return { supabase: fakeSupabase }
 })
 
-import { decodeCsvText, formatCsvImportSuccess, parseCsvRecords, prepareCsvRows, stageCsvRows, summarizeCsvImportWarnings } from '@/lib/csv-upload'
+import { decodeCsvText, formatCsvImportSuccess, parseCsvRecords, prepareCsvRows, prepareCsvStaging, summarizeCsvImportWarnings } from '@/lib/csv-upload'
+import { uploadStagingRows } from '@/lib/csv-import-upload'
+
+async function stageCsvRows(...args: Parameters<typeof prepareCsvStaging>) {
+  const result = await prepareCsvStaging(...args)
+  if (result.upload) await uploadStagingRows(result.upload, null, () => {})
+  return result
+}
 import { countStagingEntries } from '@/lib/csv-import-groups'
 import { registerActiveCompany } from '@/lib/company-guard'
 import { customRow, fakeDb, ID, resetFakeDb, yayoiRow } from '@/__tests__/helpers/fake-supabase'

@@ -74,7 +74,7 @@ const DATE = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/
 const MONEY = /^-?[0-9]+(?:\.[0-9]{1,2})?$/
 const RESULT_AMOUNTS = ['before_debit', 'before_credit', 'after_debit', 'after_credit', 'debit_difference', 'credit_difference'] as const
 
-export function translateCsvImportError(error: PostgrestError) {
+export function translateCsvImportError(error: Pick<PostgrestError, 'code' | 'message' | 'details'>) {
   if (error.code === '57014') {
     const { code, message } = ERROR_CODES.CSV_IMPORT_TIMEOUT
     return new DatabaseError(code, message)

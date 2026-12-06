@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-06 @ 28be649
-code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts]
+verified: 2026-12-06 @ a3a5a34
+code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql]
 related: [README.md, triggers-constraints.md, security-rls.md, ADR-0016, ADR-0018, ADR-0019]
 ---
 
@@ -371,6 +371,16 @@ CSV取り込みの中間データ。元の文字列、科目・税区分の照�
 | `journal_entries` と `journal_entry_versions` | `journal_entries` に `entry_origin` と `csv_import_batch_id` を追加する。新規仕訳の版はこの値を `snapshot.entry` に記録する。既存の生成元が不明な仕訳はNULLを保持する。 |
 
 複合外部キーは、期・バッチ・仕訳の所属会社と、仕訳とバッチの期が一致することを検証する。通常ロールは新設の2表を専用RPC経由で扱う。 [フェーズEの適用手順](../../supabase/manual-migrations/20261205120000_csv_import_trace_apply.md)
+
+#### 分割送信用の内部表（ADR-0021 段階1・試用DB適用前）
+
+| 表 | 保持するデータ |
+| --- | --- |
+| `csv_import_uploads` | 送信のUUID・会社・期・ファイルのハッシュ、予定チャンク数と中間行数、元行数・スキップ行番号、開始・更新日時。期の削除時に連動して削除する。 |
+| `csv_import_upload_chunks` | 送信UUID・会社・0始まりのチャンク番号・行数・受信内容のSHA-256。見出しの削除時に連動して削除する。 |
+| `csv_import_upload_rows` | 送信UUID・会社・チャンク番号・チャンク内の行番号と型付きの中間データ。チャンクの削除時に連動して削除する。 |
+
+3表はRLSを有効にし、通常ロールには表権限を付与しない。送信確定時に既存の `csv_import_batches` と `import_staging` に行を追加し、内部表の送信データを同じトランザクションで削除する。旧アプリや本登録は既存の表を使用する。 [変更SQLと適用手順](../../supabase/manual-migrations/20261206222500_csv_import_chunked_upload_apply.md)
 
 ### `mapping_rules`
 

@@ -1,8 +1,9 @@
 import Papa from 'papaparse'
-import { parseCsvFile, insertStagingRows, type CsvImportWarning, type CsvStagingTarget, type ParsedStagingRow } from './csv-import'
+import { parseCsvFile, type CsvImportWarning, type ParsedStagingRow } from './csv-import'
 import { parseYayoiCsvFile } from './csv-import-yayoi'
 import { countStagingEntries } from './csv-import-groups'
 import { startCsvImportMeasure } from './csv-import-performance'
+import { prepareCsvImportUpload, type CsvStagingTarget } from './csv-import-upload'
 import { ValidationError } from './errors'
 
 export type CsvFormat = 'custom' | 'yayoi'
@@ -92,7 +93,7 @@ export function prepareCsvRows(
   return { ok: true, rows }
 }
 
-export async function stageCsvRows(
+export async function prepareCsvStaging(
   format: CsvFormat,
   dataRows: string[][],
   target: CsvStagingTarget,
@@ -108,9 +109,9 @@ export async function stageCsvRows(
     finishParse()
   }
 
-  if (result.errors.length === 0 && result.rows.length > 0) {
-    const skippedRows = result.warnings.filter(warning => warning.kind === 'unsupported-flag').map(warning => warning.row)
-    await insertStagingRows(result.rows, target, dataRows.length, skippedRows)
-  }
-  return result
+  const skippedRows = result.warnings.filter(warning => warning.kind === 'unsupported-flag').map(warning => warning.row)
+  const upload = result.errors.length === 0 && result.rows.length > 0
+    ? prepareCsvImportUpload(result.rows, target, dataRows.length, skippedRows)
+    : null
+  return { ...result, upload }
 }
