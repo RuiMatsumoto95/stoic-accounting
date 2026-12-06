@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-06 @ 91166d5
+verified: 2026-12-06 @ 982a45f
 code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-import-performance.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql]
 related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md, ../60-testing/manual-verification.md, ADR-0016, ADR-0017]
 ---

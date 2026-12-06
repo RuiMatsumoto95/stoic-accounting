@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-12-06 @ 28be649
+verified: 2026-12-06 @ 982a45f
 code: [supabase/schema.sql, supabase/manual-migrations]
 related: [../README.md, tables.md, functions-rpc.md, triggers-constraints.md, security-rls.md, migrations.md]
 ---
 
 # データベース
 
-[スキーマ](../../supabase/schema.sql) は2026-12-06に試用DBから取得した `public` の定義ダンプ（`pg_dump` 17.11、`--schema=public --schema-only --no-owner`）で、フェーズEまでの変更SQLを適用した後の状態。20表、1ビュー、75関数、47の行トリガー、17のRLSポリシーを収録する。 [適用記録](migrations.md#変更sqlの順序と本番適用履歴)
+[スキーマ](../../supabase/schema.sql) は2026-12-06に試用DBから取得した `public` の定義ダンプ（`pg_dump` 17.11、`--schema=public --schema-only --no-owner`）で、CSV取込RPCの性能改善を適用した後の状態。20表、1ビュー、75関数、47の行トリガー、17のRLSポリシーを収録する。 [適用記録](migrations.md#変更sqlの順序と本番適用履歴)
 
 | ページ | 内容 |
 | --- | --- |
