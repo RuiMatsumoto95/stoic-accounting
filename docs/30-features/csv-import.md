@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-06 @ 28be649
-code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql]
+verified: 2026-12-06 @ 9cb4bff
+code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-import-performance.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql]
 related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md, ../60-testing/manual-verification.md, ADR-0016, ADR-0017]
 ---
 
@@ -22,6 +22,7 @@ related: [README.md, settings.md, journals.md, opening-balances.md, ../20-databa
 - 同じ会社で同じバイト列のCSVを読み込むと、既存バッチの日時、期、元行数、登録件数を知らせる。利用者が再取込を確認すると別のバッチ・仕訳として登録できる。照合はSHA-256を使い、文字コードや改行が異なるファイルは別の指紋になる。ファイル名は読込操作中だけ表示する。 [再取込の設計判断](../40-decisions/ADR-0020-csv-import-trace.md)
 - 勘定科目欄は選択中の会社のデータに対して、正規化した科目名、登録済み別名、トップレベル科目への置換ルールの順で照合する。補助科目名や別名を勘定科目欄に入力した場合も、名前・別名の照合対象になる。補助科目欄は、指定した親の直下にある補助科目を対象に、正規化した科目名、置換ルールの順で照合する。補助科目を指す既存ルールも補助科目欄に適用されるため、勘定科目欄でそのルールに頼っていたCSVはエラーになる場合がある。
 - 独自形式の税区分は現行マスタのID・名称・略称に照合し、弥生形式は会社の課税方式に合わせて変換する。弥生の税区分変換で警告が付いた場合は、取り込み結果に表示する。
+- 取込警告は負数変換、未対応フラグのスキップ、税区分などの種類ごとに件数を表示する。警告の詳細は折りたたみ、開くと先頭100件を表示する。取込エラーは全体の件数と先頭100件を表示する。警告・エラーが100件を超えると「すべて表示」で全件を確認できる。
 
 ### 科目照合エラーの解消
 
@@ -58,9 +59,10 @@ related: [README.md, settings.md, journals.md, opening-balances.md, ../20-databa
 ## 未処理データの確認と本登録
 
 1. 未処理のCSVをバッチ単位で選ぶ。会計期が未指定の既存データは、対象仕訳を選び、未確定の期へまとめる。未処理行は日付、取込時刻（NULLが先）、元CSV行番号（NULLが後）、IDを基準に並べ、複合仕訳はグループが最初に現れた位置にまとめる。取得件数の不一致やエラー時は再読み込みを案内し、本登録を無効にする。
-2. 科目、補助科目、税区分、金額を編集できる。複合仕訳の明細は金額のある側を編集でき、親科目を変更するとその側の補助科目を解除する。「仕訳ごと除外」は複合仕訳の全行を除外し、確定した結果にスキップとして記録する。
-3. 単純仕訳は両側の科目、複合仕訳は金額のある側の科目と予定明細数を満たす必要がある。税区分は空欄でもよい。確定済みの期へのアップロード・中間行の編集・本登録は無効になる。未登録バッチの破棄は確定済みの期でもできる。
-4. `import_staging_entries` にバッチ、登録先の期、表示順の中間行IDを渡す。DBが日付・金額・所属会社などを検証し、表示順で採番する。本登録の応答が途切れた場合、同じバッチIDで確定結果を照会する。未確定の場合は結果を再取得するか、同じIDで本登録を再試行できる。
+2. 確認一覧は1ページ50仕訳で、複合仕訳は同じページにまとめる。「要確認のみ」を選ぶと、明細不足・科目不足・保存済みの警告がある仕訳を表示する。未対応フラグでスキップした元CSV行はアップロード時の警告で確認できる。バッチを切り替えると絞り込みを解除して1ページ目に戻る。編集後も現在のページを保ち、そのページがなくなった場合は最後のページに移動する。
+3. 科目、補助科目、税区分、金額を編集できる。複合仕訳の明細は金額のある側を編集でき、親科目を変更するとその側の補助科目を解除する。「仕訳ごと除外」は複合仕訳の全行を除外し、確定した結果にスキップとして記録する。
+4. 単純仕訳は両側の科目、複合仕訳は金額のある側の科目と予定明細数を満たす必要がある。税区分は空欄でもよい。確定済みの期へのアップロード・中間行の編集・本登録は無効になる。ページ送りと絞り込みは、会計期が確定済みのときや書き込み中も使える。未登録バッチの破棄は確定済みの期でもできる。
+5. ページと絞り込みにかかわらず、本登録の可否はバッチの全仕訳で判定する。`import_staging_entries` にバッチ、登録先の期、一覧の元の順序に並べた全仕訳の中間行IDを渡す。DBが日付・金額・所属会社などを検証し、渡された順に採番する。本登録の応答が途切れた場合、同じバッチIDで確定結果を照会する。未確定の場合は結果を再取得するか、同じIDで本登録を再試行できる。
 
 補助科目は独自形式を含む全形式とDB適用前から残っている未処理行で本登録に反映する。親科目や会社が合わない補助科目は本登録時に拒否する。 [DB本登録RPC](../20-database/functions-rpc.md#csv本登録)
 
