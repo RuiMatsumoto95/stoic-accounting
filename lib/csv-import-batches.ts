@@ -4,6 +4,7 @@ import { assertActiveCompany } from './company-guard'
 import { DatabaseError, ERROR_CODES, isAppError } from './errors'
 import { translateSupabaseError } from './supabase-error-handler'
 import { readAllCountedPages } from './report-pagination'
+import { startCsvImportMeasure } from './csv-import-performance'
 
 export type CsvImportTarget = {
   companyId: string
@@ -140,19 +141,24 @@ export async function readCsvImportBatch(companyId: string, batchId: string): Pr
 }
 
 export async function readCsvImportResultRows(batch: CsvImportBatch): Promise<CsvImportResultRow[]> {
-  assertActiveCompany(batch.company_id)
-  confirmCsvImportResult(batch, { companyId: batch.company_id, periodId: batch.period_id, batchId: batch.id })
-  const rows = await readAllCountedPages<CsvImportResultRow>(async (from, to) => {
-    const { data, count, error } = await supabase.rpc('read_csv_import_result_rows', {
-      p_company_id: batch.company_id, p_batch_id: batch.id,
-    }, { count: 'exact' }).order('id').range(from, to)
-    if (error) throw translateCsvImportError(error)
-    return { data, count, error: null }
-  })
-  if (rows.length !== batch.result_row_count || rows.some(row => !validResultRow(row, batch.id))) throw incompleteResult()
-  assertActiveCompany(batch.company_id)
-  // 取得中は一意ID順。照合では元ファイルの行番号順に並べる。
-  return rows.sort((a, b) => (a.source_row ?? Infinity) - (b.source_row ?? Infinity) || a.id.localeCompare(b.id))
+  const finishFetch = startCsvImportMeasure('result-rows-fetch')
+  try {
+    assertActiveCompany(batch.company_id)
+    confirmCsvImportResult(batch, { companyId: batch.company_id, periodId: batch.period_id, batchId: batch.id })
+    const rows = await readAllCountedPages<CsvImportResultRow>(async (from, to) => {
+      const { data, count, error } = await supabase.rpc('read_csv_import_result_rows', {
+        p_company_id: batch.company_id, p_batch_id: batch.id,
+      }, { count: 'exact' }).order('id').range(from, to)
+      if (error) throw translateCsvImportError(error)
+      return { data, count, error: null }
+    })
+    if (rows.length !== batch.result_row_count || rows.some(row => !validResultRow(row, batch.id))) throw incompleteResult()
+    assertActiveCompany(batch.company_id)
+    // 取得中は一意ID順。照合では元ファイルの行番号順に並べる。
+    return rows.sort((a, b) => (a.source_row ?? Infinity) - (b.source_row ?? Infinity) || a.id.localeCompare(b.id))
+  } finally {
+    finishFetch()
+  }
 }
 
 function validResultRow(row: CsvImportResultRow, batchId: string): boolean {

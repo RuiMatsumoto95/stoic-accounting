@@ -5,6 +5,7 @@ import { parseSignedCsvAmount } from '@/lib/csv-amount'
 import { appendNegativeAmountDescription, describeNegativeAmountWarning, getOriginalNegativeAmounts, getSingleReversalAmount } from '@/lib/csv-import-negative'
 import { readAllCountedPages } from '@/lib/report-pagination'
 import { translateCsvImportError, type CsvImportTarget } from './csv-import-batches'
+import { startCsvImportMeasure } from './csv-import-performance'
 
 // --- Public Types ---
 
@@ -411,7 +412,7 @@ export async function insertStagingRows(
   rows: ParsedStagingRow[], target: CsvStagingTarget, sourceRowCount: number, skippedRows: number[],
 ): Promise<void> {
   assertActiveCompany(target.companyId)
-  const { data, error } = await supabase.rpc('stage_csv_import', {
+  const params = {
     p_company_id: target.companyId,
     p_period_id: target.periodId,
     p_batch_id: target.batchId,
@@ -442,7 +443,15 @@ export async function insertStagingRows(
       credit_tax_code_id: r.credit_tax_code_id,
       parse_warnings: r.parse_warnings,
     })),
-  })
+  }
+  const finishRpc = startCsvImportMeasure('staging-rpc')
+  let response
+  try {
+    response = await supabase.rpc('stage_csv_import', params)
+  } finally {
+    finishRpc()
+  }
+  const { data, error } = response
   if (error) throw translateCsvImportError(error)
   if (data !== target.batchId) throw new Error('取込バッチを確認できませんでした。取込一覧を再読み込みしてください。')
 }

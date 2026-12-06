@@ -14,6 +14,7 @@ import { ConflictError, ERROR_CODES, isAppError, ValidationError } from '@/lib/e
 import { translateSupabaseError } from '@/lib/supabase-error-handler'
 import { getCompanyIdByEntry, getCompanyIdByPeriod } from './company-scope'
 import { confirmCsvImportResult, readCsvImportBatch, translateCsvImportError, type CsvImportBatch, type CsvImportTarget } from './csv-import-batches'
+import { startCsvImportMeasure } from './csv-import-performance'
 
 // 認証・RLSではなく、アプリが意図した会社の対象を操作しているかの確認。
 // 対象は各操作につき1回読み、照会中のcookie切替もRPC直前に再照合する。
@@ -143,13 +144,20 @@ export async function importStagingEntries(target: CsvImportTarget, stagingIds: 
   assertActiveCompany(target.companyId)
   assertTargetCompany(target.companyId, await getCompanyIdByPeriod(target.periodId))
   assertActiveCompany(target.companyId)
-  const { data, error } = await supabase.rpc('import_staging_entries', {
-    p_company_id: target.companyId,
-    p_period_id: target.periodId,
-    p_batch_id: target.batchId,
-    p_staging_ids: stagingIds,
-    p_confirmed_batch_id: target.confirmedBatchId ?? null,
-  })
+  const finishRpc = startCsvImportMeasure('register-rpc')
+  let response
+  try {
+    response = await supabase.rpc('import_staging_entries', {
+      p_company_id: target.companyId,
+      p_period_id: target.periodId,
+      p_batch_id: target.batchId,
+      p_staging_ids: stagingIds,
+      p_confirmed_batch_id: target.confirmedBatchId ?? null,
+    })
+  } finally {
+    finishRpc()
+  }
+  const { data, error } = response
   if (error) throw translateCsvImportError(error)
   return confirmCsvImportResult(data, target)
 }
@@ -160,7 +168,13 @@ export async function registerCsvImportWithRecovery(target: CsvImportTarget, sta
   } catch (error) {
     if (isAppError(error) && ![ERROR_CODES.DB_QUERY_FAILED.code, ERROR_CODES.CSV_IMPORT_RESULTS_INCOMPLETE.code].some(code => code === error.code)) throw error
     try {
-      const batch = await readCsvImportBatch(target.companyId, target.batchId)
+      const finishRecovery = startCsvImportMeasure('register-recovery-fetch')
+      let batch
+      try {
+        batch = await readCsvImportBatch(target.companyId, target.batchId)
+      } finally {
+        finishRecovery()
+      }
       return batch?.committed_at ? confirmCsvImportResult(batch, target) : null
     } catch (readError) {
       if (isAppError(readError) && readError.code === ERROR_CODES.STALE_COMPANY.code) throw readError

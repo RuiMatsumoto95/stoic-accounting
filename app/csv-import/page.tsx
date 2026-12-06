@@ -13,6 +13,7 @@ import CsvImportResult from '@/components/csv-import/CsvImportResult'
 import CsvDuplicateNotice from '@/components/csv-import/CsvDuplicateNotice'
 import { fetchStagingRows, type StagingRow } from '@/lib/csv-import'
 import { getStagingRegistrationIssue, groupStagingRows } from '@/lib/csv-import-groups'
+import { startCsvImportMeasure } from '@/lib/csv-import-performance'
 import { useCurrentPeriod } from '@/contexts/FiscalPeriodContext'
 import { useToast } from '@/lib/toast'
 import { isAppError } from '@/lib/errors'
@@ -115,9 +116,16 @@ export default function CsvImportPage() {
   const fetchStaging = useCallback(async () => {
     const request = stagingRequest.next()
     try {
-      const [rows, fetchedBatches, fetchedPeriods] = await Promise.all([
-        fetchStagingRows(company.id), readCsvImportBatches(company.id), getAllPeriods(company.id),
-      ])
+      const finishFetch = startCsvImportMeasure('staging-fetch')
+      let results
+      try {
+        results = await Promise.all([
+          fetchStagingRows(company.id), readCsvImportBatches(company.id), getAllPeriods(company.id),
+        ])
+      } finally {
+        finishFetch()
+      }
+      const [rows, fetchedBatches, fetchedPeriods] = results
       if (!stagingRequest.isCurrent(request)) return
       setStagingRows(rows)
       setBatches(fetchedBatches)

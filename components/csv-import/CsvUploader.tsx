@@ -12,6 +12,7 @@ import {
   DialogFooter,
 } from '@/components/ui/dialog'
 import type { CsvImportError, CsvImportWarning, CsvStagingTarget } from '@/lib/csv-import'
+import { startCsvImportMeasure } from '@/lib/csv-import-performance'
 import { decodeCsvText, formatCsvImportSuccess, parseCsvRecords, prepareCsvRows, stageCsvRows, type CsvFormat } from '@/lib/csv-upload'
 import { useCompany } from '@/contexts/CompanyContext'
 import { createMappingRule } from '@/lib/mapping-rules'
@@ -112,7 +113,13 @@ export default function CsvUploader({
     setFileName(file.name)
 
     try {
-      const bytes = await file.arrayBuffer()
+      const finishFileRead = startCsvImportMeasure('file-read')
+      let bytes: ArrayBuffer
+      try {
+        bytes = await file.arrayBuffer()
+      } finally {
+        finishFileRead()
+      }
       const target = confirmed ?? {
         companyId: company.id, periodId: selectedPeriod, batchId: crypto.randomUUID(), hash: await hashCsvImportFile(bytes),
       }
@@ -122,8 +129,20 @@ export default function CsvUploader({
         return
       }
       // 文字コードは UTF-8 / Shift-JIS を自動判定する（弥生の出力 CSV は Shift-JIS）
-      const { text } = decodeCsvText(bytes)
-      const parsed = parseCsvRecords(text)
+      const finishDecode = startCsvImportMeasure('decode')
+      let decoded
+      try {
+        decoded = decodeCsvText(bytes)
+      } finally {
+        finishDecode()
+      }
+      const finishRecords = startCsvImportMeasure('csv-records')
+      let parsed
+      try {
+        parsed = parseCsvRecords(decoded.text)
+      } finally {
+        finishRecords()
+      }
 
       // 独自形式は先頭行を見出し行として捨てる。弥生形式は見出し行なしのため、先頭行も仕訳として扱う
       const prepared = prepareCsvRows(selectedFormat, parsed.rows)
