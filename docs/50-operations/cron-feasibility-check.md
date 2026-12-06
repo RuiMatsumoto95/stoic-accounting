@@ -7,13 +7,14 @@ related: [README.md, ../40-decisions/ADR-0021-csv-import-background-registration
 
 # 大量CSV取込のCron事前確認（ADR-0021 段階0の残り）
 
-[ADR-0021](../40-decisions/ADR-0021-csv-import-background-registration.md) の段階0のうち、ローカルのWindowsで確認できなかった項目の手順。**AとBは、試用DBの定義・データを変更しない。** Cは、Cron拡張の有効化と、確認用のロール・ジョブの一時的な作成を含むため、利用者が実施を判断してから行う。結果はADRの「段階0の結果」に追記する。
+[ADR-0021](../40-decisions/ADR-0021-csv-import-background-registration.md) の段階0のうち、ローカルのWindowsで確認できなかった項目の手順。**A・B・Dは、試用DBの定義・データを変更しない**（Dは計測の最後に全件を取り消す）。Cは、Cron拡張の有効化と、確認用のロール・ジョブの一時的な作成を含むため、利用者が実施を判断してから行う。結果はADRの「段階0の結果」に追記する。
 
 | 区分 | 状態 |
 | --- | --- |
 | A. 試用環境の読み取りだけの確認 | 実施済み（2026-12-06） |
 | B. Linux環境でのpg_cronの確認 | 実施済み（2026-12-06） |
 | C. 試用環境でCronを有効にしての確認 | 実施済み（2026-12-06。確認用のロール・ジョブは削除済み、Cron拡張は有効のまま） |
+| D. 試用DBでの5,000仕訳以上の計測 | 未実施 |
 
 ## A. 試用環境（Supabase）での確認
 
@@ -183,3 +184,105 @@ Bで確かめた「`postgres` が `SET ROLE` で専用ロールに切り替え�
 18. Cron拡張を残すか、ダッシュボードで無効にするかを決める。受付の経路を実装するまで使わないので、無効にしてもよい。
 
 控える結果：手順1の画面の文言、手順2の `extversion`、手順3の `cron.` の設定、手順4の `rolbypassrls`、手順8〜10のエラーの有無と文言、手順12の `return_message`、手順14・16の結果。これらをADRの「段階0の結果」に追記し、判断事項5・7を決める。
+
+## D. 試用DBでの5,000仕訳以上の計測
+
+試用DBでの本登録の時間は、1,200仕訳までしか実測がなく、5,000仕訳以上はローカルの計測からの推定（1仕訳あたり1.75 ms）にとどまる。SQL Editor（`postgres`、時間制限2分）で、5,000・10,000仕訳の本登録の時間を実測する。結果は、判断事項2（時間制限）・6（中間表の分割送信）と、処理時間の見積もりの見直しに使う。
+
+- **方法**：単一の `DO` ブロックの中で、架空の計測用会社の作成、架空データの生成、中間表RPC（`stage_csv_import`）、本登録RPC（`import_staging_entries`）、遅延制約の検査（`SET CONSTRAINTS ALL IMMEDIATE`）、確定後の照合の読み取り（`read_csv_import_batches`・`read_csv_import_result_rows`）を順に行い、区間ごとの時間を `clock_timestamp()` で測る。最後に、時間を含むメッセージで意図的な例外を出し、**会社・期・科目・中間行・仕訳を含む全件を取り消す**。前回の試用DBの計測（E-6）と同じく、意図的な例外で取り消す方式。
+- **データの条件**：Bの計測と同じ。単純仕訳8割・2明細の複合仕訳2割（中間行は仕訳数の1.2倍）、日付は2025-04-01〜2026-03-31、金額は1,000〜99,999円の整数、摘要は「架空の摘要＋番号」。実データは使わない。
+- **試用DBに残るもの**：業務データは残らない。取り消してもシーケンス（中間表バッチの連番など）は進むため、番号に飛びが生じる。
+- **時間制限**：SQL Editorの時間制限（2分）を超えると `canceling statement due to statement timeout` で止まり、このときも全件が取り消される。
+- **他の操作への影響**：新しい計測用会社の期だけを使うので、既存の会社の手入力・取込は待たされない。計測中は試用DBの負荷が上がるので、ほかの作業をしていない時間に行う。
+- **同じ期への手入力の待ち時間**：2つの接続を同時に使う必要があり、SQL Editorではできないので、ここでは測らない。Bの計測で「待ち時間は本登録の残り時間にほぼ等しい」と確認済みのため、本登録の時間から見積もる。
+- 2026-12-06、Bと同じLinuxの隔離DBで、下記のブロックを `postgres`・時間制限2分で5,000・10,000・20,000仕訳について実行し、期待する結果になること、実行後に計測用会社・バッチが0件であること、時間制限を2秒にして止めた場合も0件であることを確認した。Supabaseでの結果は未確認。
+
+1. SQL Editorで次の1文を **1回実行する**。期待結果：`2min`（`postgres` の時間制限。Aで控えた値と同じ）。違う値なら控える。
+
+   ```sql
+   show statement_timeout;
+   ```
+
+2. 次のブロックを **ブロック全体で1回実行する**（5,000仕訳）。期待結果：`ERROR: D_RESULT n=5000 staging_rows=6000 stage_ms=... import_ms=... deferred_ms=... reads_ms=... per_entry_ms=... entries=5000 result_rows=6000 committed=t (意図的な例外。全件を取り消した)` のエラーが表示される。このエラーは計測の結果で、想定どおり。メッセージ全体を控える。数十秒かかることがある。
+
+   ```sql
+   do $$
+   declare
+     v_n integer := 5000;  -- 計測する仕訳数
+     v_company uuid; v_period uuid; v_batch uuid := gen_random_uuid();
+     v_dr uuid[]; v_cr uuid[]; v_rows jsonb; v_row_count integer; v_ids uuid[];
+     t0 timestamptz; t1 timestamptz; t2 timestamptz; t3 timestamptz; t4 timestamptz; t5 timestamptz;
+     v_entries integer; v_result_rows integer; v_committed boolean;
+   begin
+     t0 := clock_timestamp();
+     select (r->>'company_id')::uuid, (r->>'period_id')::uuid into v_company, v_period
+       from (select public.create_company('計測用会社（架空・手順D）', 'CORPORATION', 'EXEMPT', '2025-04-01', '2026-03-31') r) x;
+     select array_agg(id order by code) filter (where type in ('ASSET', 'EXPENSE')),
+            array_agg(id order by code) filter (where type in ('REVENUE', 'LIABILITY'))
+       into v_dr, v_cr from public.accounts where company_id = v_company and parent_id is null;
+     -- 単純仕訳8割・2明細の複合仕訳2割（中間行は仕訳数の1.2倍）
+     with e as (
+       select i, (i % 5 = 0) as cmp, gen_random_uuid() as gid,
+         to_char(date '2025-04-01' + (random() * 364)::int, 'YYYY-MM-DD') as d,
+         (1000 + floor(random() * 99000))::numeric as amt,
+         v_dr[1 + (i % 20)] as da, v_cr[1 + (i % 10)] as ca
+       from generate_series(1, v_n) i
+     ), lines as (
+       select i, 1 as k, case when cmp then gid end as gid, case when cmp then 1 end as seq, case when cmp then 2 end as cnt,
+         d, da, case when cmp then null else ca end as ca, amt as dam, case when cmp then null else amt end as cam, '架空の摘要' || i as descr
+       from e
+       union all
+       select i, 2, gid, 2, 2, d, null, ca, null, amt, null from e where cmp
+     ), numbered as (select *, row_number() over (order by i, k) as src from lines)
+     select count(*), jsonb_agg(jsonb_strip_nulls(jsonb_build_object(
+       'source_row', src, 'entry_group_id', gid, 'group_seq', seq, 'group_line_count', cnt,
+       'raw_date', d, 'predicted_account_id', da, 'counter_account_id', ca,
+       'raw_debit_amount', dam, 'raw_credit_amount', cam, 'raw_description', descr)) order by src)
+     into v_row_count, v_rows from numbered;
+     t1 := clock_timestamp();
+     perform public.stage_csv_import(v_company, v_period, v_batch, encode(sha256(convert_to(v_batch::text, 'UTF8')), 'hex'),
+       v_row_count, '{}', v_rows, null);
+     t2 := clock_timestamp();
+     select array_agg(id order by source_row) into v_ids from public.import_staging where csv_import_batch_id = v_batch;
+     t3 := clock_timestamp();
+     perform public.import_staging_entries(v_company, v_period, v_batch, v_ids, null);
+     t4 := clock_timestamp();
+     set constraints all immediate;
+     t5 := clock_timestamp();
+     select committed_at is not null, registered_entry_count, result_row_count into v_committed, v_entries, v_result_rows
+       from public.read_csv_import_batches(v_company, v_batch);
+     select count(*) into v_result_rows from public.read_csv_import_result_rows(v_company, v_batch);
+     raise exception 'D_RESULT n=% staging_rows=% stage_ms=% import_ms=% deferred_ms=% reads_ms=% per_entry_ms=% entries=% result_rows=% committed=% (意図的な例外。全件を取り消した)',
+       v_n, v_row_count,
+       round(extract(epoch from t2 - t1) * 1000), round(extract(epoch from t4 - t3) * 1000),
+       round(extract(epoch from t5 - t4) * 1000), round(extract(epoch from clock_timestamp() - t5) * 1000),
+       round(extract(epoch from t4 - t3) * 1000 / v_n, 2), v_entries, v_result_rows, v_committed;
+   end
+   $$;
+   ```
+
+   結果の読み方：
+
+   | 項目 | 意味 |
+   | --- | --- |
+   | `stage_ms` | 中間表RPC（1回で送る場合）の時間 |
+   | `import_ms` | 本登録RPCの時間（遅延制約を含まない） |
+   | `deferred_ms` | 遅延制約（貸借一致など）の検査の時間 |
+   | `reads_ms` | 確定後の照合の読み取り（バッチ情報と照合結果）の時間 |
+   | `per_entry_ms` | 本登録RPCの1仕訳あたりの時間 |
+   | `entries`・`result_rows`・`committed` | 5,000・6,000・`t` なら、本登録が全件成功している |
+
+   `D_RESULT` 以外のエラー（例：`canceling statement due to statement timeout`、業務コード）が出た場合は、その文言を控えて止める。
+
+3. 手順2のブロックの `v_n integer := 5000;` の行（3行目）の `5000` を `10000` に変えて、**ブロック全体で1回実行する**（10,000仕訳）。期待結果：手順2と同じ形で、`n=10000`、`staging_rows=12000`、`entries=10000`、`result_rows=12000`、`committed=t`。メッセージ全体を控える。時間切れになった場合は、それも結果として控え、手順4は行わない。
+
+4. （任意）手順3で `import_ms` と `deferred_ms` の合計が45秒未満だった場合だけ（20,000仕訳は約2倍かかり、2分に収まる見込みのとき）、同じ箇所を `20000` に変えて、**ブロック全体で1回実行する**（20,000仕訳）。期待結果：`n=20000`、`entries=20000`、`committed=t`。時間切れになった場合は、それも結果として控える。
+
+5. 次の1文を **1回実行する**。期待結果：`companies` が0、`batches` が0（計測用会社とバッチが残っていない）。
+
+   ```sql
+   select (select count(*) from public.companies where name = '計測用会社（架空・手順D）') as companies,
+          (select count(*) from public.csv_import_batches b join public.companies c on c.id = b.company_id where c.name = '計測用会社（架空・手順D）') as batches;
+   ```
+
+控える結果：手順1の値、手順2〜4のメッセージ全体（または時間切れなどの文言）、手順5の結果。これらをADRの「段階0の結果」に追記し、処理時間の見積もりと判断事項2・6を見直す。
