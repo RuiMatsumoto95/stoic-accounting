@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-06 @ 982a45f
-code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, lib/journal-history.ts, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts]
+verified: 2026-12-06 @ a3a5a34
+code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, lib/journal-history.ts, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts]
 related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017, ADR-0018, ADR-0019]
 ---
 
@@ -52,6 +52,20 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 性能改善SQLは、単純仕訳と複合仕訳の中間行を別の索引経路で読み、採番ロック下でバッチ内の次の番号を求める。例外処理はバッチで1か所とし、仕訳・明細・照合結果・履歴・版の原子性を維持する。中間表RPCは元行番号の検査と件数集計をまとめる。2026-12-06に試用DBへ適用し、SQLテスト2本が成功した。 [性能改善SQLと適用結果](../../supabase/manual-migrations/20261206150000_csv_import_rpc_performance_apply.md)
 
 1ファイルあたりの仕訳数に上限は設けない。試用DBの `statement_timeout` は `anon` 3秒、`authenticated` と `authenticator` は8秒。適用後の1,200仕訳・中間表1,599行では、ブラウザー計測1回で `stage_csv_import` が1,962 ms、`import_staging_entries` が2,772 msだった。SQL Editorの `postgres` ロールで本登録RPCを測った3回は1,989〜2,263 msで、遅延制約は別に測定した。大量取込への対応は別途検討する。 [試用DBの計測条件と結果](../60-testing/manual-verification.md#e-6のrpc改善適用後の計測)・[大量取込の検討課題](../70-ideas/backlog.md#csv取込とデータの持ち出し)
+
+### CSVの分割送信（ADR-0021 段階1・試用DB適用前）
+
+変更SQLで追加するRPC。すべて `SECURITY DEFINER` で、`EXECUTE` を `anon`・`authenticated` に付与する。旧アプリは切り替えまで `stage_csv_import` を使用する。 [適用手順と検証結果](../../supabase/manual-migrations/20261206222500_csv_import_chunked_upload_apply.md)
+
+| RPC | 引数と戻り値 |
+| --- | --- |
+| `begin_csv_import_upload` | 会社・期・UUID・ハッシュ・元行数・スキップ行番号・予定中間行数・予定チャンク数を受け取る。`{id, state, received_chunks}` を返す。状態は `UPLOADING` または `STAGED`。送信中の同一条件は再試行できる。公開済みの同一会社・ID・期・ハッシュなら `STAGED` を返す。 |
+| `append_csv_import_upload_chunk` | 会社・UUID・0始まりのチャンク番号・JSONの行配列を受け取り、`{chunk_no, row_count, already_received}` を返す。DBでは1〜5,000行を受け付け、再送は受け取った `jsonb` の文字列表現から計算したSHA-256で照合する。 |
+| `commit_csv_import_upload` | 会社・期・UUID・ハッシュ・重複確認IDを受け取り、送信確定済みのUUIDを返す。チャンク・件数・元行番号・仕訳グループを照合し、バッチと中間行を同じトランザクションで公開する。同じ会社・UUID・期・ハッシュの公開済みバッチがあれば成功を返す。 |
+| `discard_csv_import_upload` | 会社・UUIDを受け取り、送信中データを削除したかを真偽値で返す。 |
+| `read_csv_import_uploads` | 会社を受け取り、未完了の送信のUUID・期・予定件数・受信済み件数・開始日時・更新日時を返す。 |
+
+送信中の見出しが見つからない場合は `CSV_IMPORT_UPLOAD_NOT_FOUND`、同じ番号と異なる内容を受け取った場合は `CSV_IMPORT_UPLOAD_CHUNK_CONFLICT`、予定のチャンクや件数がそろわない場合は `CSV_IMPORT_UPLOAD_INCOMPLETE` を `P0001` で返す。重複確認は送信確定時に会社とハッシュのロックの下で行う。内部の `lock_csv_import_upload_target` の実行権限は通常ロールから取り消す。 [ロック順](../../supabase/manual-migrations/20261206222500_csv_import_chunked_upload_apply.md#2-ロックと2接続での検証)
 
 ### 仕訳履歴の段階1
 

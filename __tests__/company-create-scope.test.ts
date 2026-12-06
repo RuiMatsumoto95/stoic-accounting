@@ -3,7 +3,8 @@ import { companyDb } from './helpers/company-supabase'
 let fixture: ReturnType<typeof companyDb>
 const { rpc } = vi.hoisted(() => ({ rpc: vi.fn() }))
 vi.mock('@/lib/supabase', () => ({ supabase: { from: (table: string) => fixture.client.from(table), rpc } }))
-import { insertStagingRows, type CsvStagingTarget, type ParsedStagingRow } from '@/lib/csv-import'
+import type { ParsedStagingRow } from '@/lib/csv-import'
+import { prepareCsvImportUpload, uploadStagingRows, type CsvStagingTarget } from '@/lib/csv-import-upload'
 import type { CsvImportTarget } from '@/lib/csv-import-batches'
 import { csvStagingTarget } from './helpers/csv-import'
 import { createMappingRule } from '@/lib/mapping-rules'
@@ -36,12 +37,17 @@ describe('作成系の会社ID', () => {
   const target = { ...csvStagingTarget, companyId: 'a' }
 
   it('取込の全行、置換ルール、テンプレートの親に company_id を渡す', async () => {
-    rpc.mockResolvedValue({ data: target.batchId, error: null })
-    await insertStagingRows([row, { ...row, source_row: 3 }], target, 2, [])
+    rpc.mockResolvedValueOnce({ data: { id: target.batchId, state: 'UPLOADING', received_chunks: [] }, error: null })
+      .mockResolvedValueOnce({ data: { chunk_no: 0, row_count: 2 }, error: null })
+      .mockResolvedValueOnce({ data: target.batchId, error: null })
+    await uploadStagingRows(prepareCsvImportUpload([row, { ...row, source_row: 3 }], target, 2, []), null, vi.fn())
     await createMappingRule({ keyword: 'cash', account_id: 'a-cash', priority: 10 }, 'a')
     await createTemplate(template, 'a')
-    expect(rpc).toHaveBeenCalledExactlyOnceWith('stage_csv_import', expect.objectContaining({
-      p_company_id: 'a', p_period_id: target.periodId, p_batch_id: target.batchId,
+    expect(rpc.mock.calls.map(([name, args]) => [name, args.p_company_id, args.p_upload_id])).toEqual([
+      ['begin_csv_import_upload', 'a', target.batchId], ['append_csv_import_upload_chunk', 'a', target.batchId],
+      ['commit_csv_import_upload', 'a', target.batchId],
+    ])
+    expect(rpc).toHaveBeenNthCalledWith(2, 'append_csv_import_upload_chunk', expect.objectContaining({
       p_rows: [expect.objectContaining({ source_row: 2 }), expect.objectContaining({ source_row: 3 })],
     }))
     expect(fixture.tables.mapping_rules[0]).toMatchObject({ company_id: 'a', keyword: 'cash' })
@@ -58,14 +64,14 @@ describe('作成系の会社ID', () => {
     expectTypeOf<Parameters<typeof createJournalEntry>[0]>().toExtend<{ companyId: string }>()
     expectTypeOf<Parameters<typeof updateJournalEntry>[0]>().toExtend<{ companyId: string }>()
     expectTypeOf<Parameters<typeof importStagingEntries>>().toEqualTypeOf<[CsvImportTarget, string[]]>()
-    expectTypeOf<Parameters<typeof insertStagingRows>>().toEqualTypeOf<[ParsedStagingRow[], CsvStagingTarget, number, number[]]>()
+    expectTypeOf<Parameters<typeof prepareCsvImportUpload>[1]>().toEqualTypeOf<CsvStagingTarget>()
     expectTypeOf<Parameters<typeof createTemplate>[1]>().toEqualTypeOf<string>()
     expectTypeOf<Parameters<typeof updateTaxMethod>>().toEqualTypeOf<[string, Parameters<typeof updateTaxMethod>[1]]>()
     expectTypeOf<Parameters<typeof createMappingRule>[1]>().toEqualTypeOf<string>()
   })
   it('古い会社の画面からは作成系を通信前に拒否する', async () => {
     document.cookie = 'sa_company_id=b'
-    for (const save of [() => insertStagingRows([row], target, 1, []), () => createMappingRule({ keyword: 'cash', account_id: 'a-cash', priority: 10 }, 'a'), () => createTemplate(template, 'a')]) {
+    for (const save of [() => uploadStagingRows(prepareCsvImportUpload([row], target, 1, []), null, vi.fn()), () => createMappingRule({ keyword: 'cash', account_id: 'a-cash', priority: 10 }, 'a'), () => createTemplate(template, 'a')]) {
       await expect(save()).rejects.toMatchObject({ code: 'STALE_COMPANY' })
     }
     expect(fixture.calls).toEqual([])

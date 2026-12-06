@@ -21,7 +21,8 @@ const hooks = vi.hoisted(() => {
   }
 })
 const mocks = vi.hoisted(() => ({ check: vi.fn(), close: vi.fn(), reopen: vi.fn(), all: vi.fn(), from: vi.fn(), rpc: vi.fn(), staging: vi.fn(), register: vi.fn(), refresh: vi.fn(), error: vi.fn(), success: vi.fn(), period: { id: 'p', name: '2025年', start_date: '2025-01-01', end_date: '2025-12-31', is_current: true, closed_at: null as string | null } }))
-const csv = vi.hoisted(() => ({ batches: vi.fn(), read: vi.fn(), duplicate: vi.fn(), stage: vi.fn(), details: vi.fn(), download: vi.fn() }))
+const csv = vi.hoisted(() => ({ batches: vi.fn(), read: vi.fn(), duplicate: vi.fn(), stage: vi.fn(), details: vi.fn(), download: vi.fn(),
+  upload: vi.fn(), commitUpload: vi.fn(), discardUpload: vi.fn(), readUploads: vi.fn() }))
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), useState: hooks.useState, useRef: hooks.useRef,
   useEffect: hooks.useEffect, useCallback: <T,>(fn: T) => fn, useMemo: <T,>(compute: () => T) => compute(),
   memo: <T,>(component: T) => component,
@@ -38,7 +39,9 @@ vi.mock('@/lib/csv-import-batches', async original => ({
   ...await original<typeof import('@/lib/csv-import-batches')>(), readCsvImportBatches: csv.batches,
   readCsvImportBatch: csv.read, readCsvImportDuplicate: csv.duplicate, readCsvImportResultRows: csv.details,
 }))
-vi.mock('@/lib/csv-upload', async original => ({ ...await original<typeof import('@/lib/csv-upload')>(), stageCsvRows: csv.stage }))
+vi.mock('@/lib/csv-upload', async original => ({ ...await original<typeof import('@/lib/csv-upload')>(), prepareCsvStaging: csv.stage }))
+vi.mock('@/lib/csv-import-upload', () => ({ uploadStagingRows: csv.upload, commitCsvImportUpload: csv.commitUpload,
+  discardCsvImportUpload: csv.discardUpload, readCsvImportUploads: csv.readUploads }))
 vi.mock('@/lib/csv-export', async original => ({ ...await original<typeof import('@/lib/csv-export')>(), downloadCsv: csv.download }))
 vi.mock('@/lib/company-guard', () => ({ assertActiveCompany: vi.fn() }))
 vi.mock('@/contexts/CompanyContext', () => ({ useCompany: () => ({ id: 'a' }) }))
@@ -89,6 +92,7 @@ beforeEach(() => {
   mocks.check.mockResolvedValue({ closed: false, errors: [], warnings: [] })
   mocks.close.mockResolvedValue({ period_id: 'p', closed_at: '2026-11-15T00:00:00Z', warnings: [] })
   mocks.reopen.mockResolvedValue({ period_id: 'p', closed_at: null })
+  csv.readUploads.mockResolvedValue([])
 })
 
 describe('設定画面の確定・解除', () => {
@@ -205,6 +209,9 @@ describe('CSV取込の確認画面', () => {
     csv.read.mockReset()
     csv.duplicate.mockReset()
     csv.stage.mockReset()
+    csv.upload.mockReset()
+    csv.commitUpload.mockReset()
+    csv.discardUpload.mockReset()
     csv.details.mockReset()
   })
 
@@ -408,49 +415,106 @@ describe('CSV取込の確認画面', () => {
     await vi.waitFor(() => expect(mocks.register).toHaveBeenLastCalledWith(expect.objectContaining({ batchId: batch.id, confirmedBatchId: duplicate.id }), ['single']))
   })
 
-  it('読込前の重複警告を確認してから同じファイルを読込RPCへ渡す', async () => {
-    csv.duplicate.mockResolvedValue(duplicate)
-    csv.stage.mockResolvedValue({ rows: [stashedRow], errors: [], warnings: [] })
-    const props = { accounts: [], accountsStatus: 'ready' as const, periodId: 'p', periodLabel: (id: string) => id,
-      onUploaded: vi.fn(), onUploadFinished: async () => {}, onUploadingChange: vi.fn(), onMappingRuleCreated: vi.fn() }
-    const render = renderWithHooks(() => CsvUploader(props))
-    const file = new File(['日付,摘要\n2026-01-01,テスト'], '非公開の名前.csv')
+  const prepared = { begin: { p_company_id: 'a', p_upload_id: batch.id, p_hash: 'a'.repeat(64) }, chunks: [{}] }
+
+  function startFileUpload(accounts: Parameters<typeof CsvUploader>[0]['accounts'] = []) {
+    const onUploaded = vi.fn()
+    const render = renderWithHooks(() => CsvUploader({
+      accounts, accountsStatus: 'ready', periodId: 'p', periodLabel: id => id, onUploaded,
+      discardedUploadIds: new Set<string>(),
+      onUploadFinished: async () => {}, onUploadingChange: vi.fn(), onMappingRuleCreated: vi.fn(),
+    }))
+    const file = new File(['日付,摘要\n2026-01-01,テスト'], 'fixture.csv')
     const getNotice = () => elements(render()).find(item => item.type === CsvDuplicateNotice) as ReactElement<Parameters<typeof CsvDuplicateNotice>[0]> | undefined
     const input = elements(render()).find(item => item.type === 'input' && (item.props as { type?: string }).type === 'file')
     const change = input?.props.onChange as (event: unknown) => void
     change({ target: { files: [file] } })
+    return { render, getNotice, onUploaded }
+  }
+
+  it('ハッシュの事前確認で重複が見つかったら、解析・送信の前に確認を表示する', async () => {
+    csv.duplicate.mockResolvedValue(duplicate)
+    const { getNotice, onUploaded } = startFileUpload()
     await vi.waitFor(() => expect(getNotice()?.props.duplicate).toEqual(duplicate))
+    expect(csv.duplicate).toHaveBeenCalledExactlyOnceWith('a', { hash: expect.stringMatching(/^[0-9a-f]{64}$/) })
     expect(csv.stage).not.toHaveBeenCalled()
-    getNotice()!.props.onCancel()
-    expect(csv.stage).not.toHaveBeenCalled()
-    change({ target: { files: [file] } })
+    expect(csv.upload).not.toHaveBeenCalled()
+    expect(csv.commitUpload).not.toHaveBeenCalled()
+    expect(onUploaded).not.toHaveBeenCalled()
+  })
+
+  it('事前の確認を了承すると、確認先のIDで解析結果を送信する', async () => {
+    csv.duplicate.mockResolvedValue(duplicate)
+    csv.stage.mockResolvedValue({ rows: [stashedRow], errors: [], warnings: [], upload: prepared })
+    const { getNotice, onUploaded } = startFileUpload()
     await vi.waitFor(() => expect(getNotice()).toBeDefined())
     getNotice()!.props.onConfirm()
-    await vi.waitFor(() => expect(csv.stage).toHaveBeenCalledExactlyOnceWith('custom', [['2026-01-01', 'テスト']],
-      expect.objectContaining({ companyId: 'a', periodId: 'p', confirmedBatchId: duplicate.id }), [2]))
-    await vi.waitFor(() => expect(props.onUploaded).toHaveBeenCalledOnce())
-    expect(label(render())).not.toContain(file.name)
+    await vi.waitFor(() => expect(onUploaded).toHaveBeenCalledOnce())
+    expect(csv.stage).toHaveBeenCalledExactlyOnceWith('custom', [['2026-01-01', 'テスト']],
+      expect.objectContaining({ companyId: 'a', periodId: 'p' }), [2])
+    expect(csv.upload).toHaveBeenCalledExactlyOnceWith(prepared, duplicate.id, expect.any(Function))
+    expect(csv.commitUpload).not.toHaveBeenCalled()
+  })
+
+  it('事前の確認をキャンセルすると、解析・送信・破棄のいずれも実行しない', async () => {
+    csv.duplicate.mockResolvedValue(duplicate)
+    const { getNotice, onUploaded } = startFileUpload()
+    await vi.waitFor(() => expect(getNotice()).toBeDefined())
+    getNotice()!.props.onCancel()
+    expect(getNotice()).toBeUndefined()
+    expect(csv.stage).not.toHaveBeenCalled()
+    expect(csv.upload).not.toHaveBeenCalled()
+    expect(csv.commitUpload).not.toHaveBeenCalled()
+    expect(csv.discardUpload).not.toHaveBeenCalled()
+    expect(onUploaded).not.toHaveBeenCalled()
+  })
+
+  it('事前確認で重複がなければ、そのまま解析して送信する', async () => {
+    csv.duplicate.mockResolvedValue(null)
+    csv.stage.mockResolvedValue({ rows: [stashedRow], errors: [], warnings: [], upload: prepared })
+    const { getNotice, onUploaded } = startFileUpload()
+    await vi.waitFor(() => expect(onUploaded).toHaveBeenCalledOnce())
+    expect(csv.upload).toHaveBeenCalledExactlyOnceWith(prepared, null, expect.any(Function))
+    expect(getNotice()).toBeUndefined()
+  })
+
+  it.each([null, duplicate])('送信確定で新しい確認先が見つかったら、確定だけを再試行する (%s)', async first => {
+    const latest = { ...duplicate, id: 'latest-batch' }
+    csv.duplicate.mockResolvedValueOnce(first).mockResolvedValueOnce(latest)
+    csv.stage.mockResolvedValue({ rows: [stashedRow], errors: [], warnings: [], upload: prepared })
+    const conflict = ERROR_CODES.CSV_IMPORT_CONFIRM_DUPLICATE
+    csv.upload.mockRejectedValueOnce(new ConflictError(conflict.code, conflict.message))
+    const { getNotice, onUploaded } = startFileUpload()
+    if (first) {
+      await vi.waitFor(() => expect(getNotice()?.props.duplicate).toEqual(first))
+      getNotice()!.props.onConfirm()
+    }
+    await vi.waitFor(() => expect(getNotice()?.props.duplicate).toEqual(latest))
+    expect(csv.commitUpload).not.toHaveBeenCalled()
+    getNotice()!.props.onConfirm()
+    await vi.waitFor(() => expect(onUploaded).toHaveBeenCalledOnce())
+    expect(csv.stage).toHaveBeenCalledTimes(1)
+    expect(csv.upload).toHaveBeenCalledExactlyOnceWith(prepared, first?.id ?? null, expect.any(Function))
+    expect(csv.commitUpload).toHaveBeenCalledExactlyOnceWith(prepared, latest.id)
   })
 
   function uploadForFeedback(accounts: Parameters<typeof CsvUploader>[0]['accounts'] = []) {
     csv.duplicate.mockResolvedValue(null)
-    const render = renderWithHooks(() => CsvUploader({
-      accounts, accountsStatus: 'ready', periodId: 'p', periodLabel: id => id, onUploaded: vi.fn(),
-      onUploadFinished: async () => {}, onUploadingChange: vi.fn(), onMappingRuleCreated: vi.fn(),
-    }))
-    const file = new File(['日付,摘要\n2026-01-01,テスト'], 'fixture.csv')
-    const input = elements(render()).find(item => item.type === 'input' && (item.props as { type?: string }).type === 'file')!
-    const change = input.props.onChange as (event: unknown) => void
-    change({ target: { files: [file] } })
-    return render
+    return startFileUpload(accounts).render
   }
 
-  it('中間表RPCの時間切れを受け取ったアップロードもファイルの分割を案内する', async () => {
+  it('送信の時間切れを表示し、再解析せず同じチャンクから再試行する', async () => {
     const timeout = ERROR_CODES.CSV_IMPORT_TIMEOUT
-    csv.stage.mockRejectedValue(new DatabaseError(timeout.code, timeout.message))
+    const upload = { begin: { p_company_id: 'a', p_upload_id: batch.id }, chunks: [{}] }
+    csv.stage.mockResolvedValue({ rows: [stashedRow], errors: [], warnings: [], upload })
+    csv.upload.mockRejectedValueOnce(new DatabaseError(timeout.code, timeout.message)).mockResolvedValueOnce(undefined)
     const render = uploadForFeedback()
-    await vi.waitFor(() => expect(label(render())).toContain(timeout.message))
-    expect(label(render())).not.toContain('再試行')
+    await vi.waitFor(() => button(render(), '送信を再試行'))
+    expect(label(render())).toContain(timeout.message)
+    button(render(), '送信を再試行').props.onClick!()
+    await vi.waitFor(() => expect(label(render())).toContain('取り込みました'))
+    expect(csv.stage).toHaveBeenCalledTimes(1)
+    expect(csv.upload.mock.calls.map(([request]) => request)).toEqual([upload, upload])
   })
 
   it('警告の種別と全件数を表示し、詳細を開くと先頭100件から表示する', async () => {

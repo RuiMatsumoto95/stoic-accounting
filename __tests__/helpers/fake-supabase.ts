@@ -41,11 +41,13 @@ function defaults(): FakeDb {
 }
 
 export const fakeDb: FakeDb = defaults()
+const fakeUploads = new Map<unknown, { begin: Row; chunks: Row[][] }>()
 
 export function resetFakeDb(): void {
   const d = defaults()
   fakeDb.tables = d.tables
   fakeDb.taxMethod = d.taxMethod
+  fakeUploads.clear()
 }
 
 export function setTaxMethod(method: TaxMethod | null): void {
@@ -64,14 +66,27 @@ type FakeQuery = {
 
 export const fakeSupabase = {
   async rpc(name: string, args: Row): Promise<Result> {
-    if (name !== 'stage_csv_import') throw new Error('Unknown fixture RPC')
-    const rows = (args.p_rows as Row[]).map(row => ({ ...row, company_id: args.p_company_id, csv_import_batch_id: args.p_batch_id }))
+    const id = args.p_upload_id
+    if (name === 'begin_csv_import_upload') {
+      fakeUploads.set(id, { begin: args, chunks: [] })
+      return { data: { id, state: 'UPLOADING', received_chunks: [] }, error: null }
+    }
+    const pending = fakeUploads.get(id)
+    if (!pending) throw new Error('Missing fixture upload')
+    if (name === 'append_csv_import_upload_chunk') {
+      const rows = args.p_rows as Row[]
+      pending.chunks[args.p_chunk_no as number] = rows
+      return { data: { chunk_no: args.p_chunk_no, row_count: rows.length }, error: null }
+    }
+    if (name !== 'commit_csv_import_upload') throw new Error('Unknown fixture RPC')
+    const rows = pending.chunks.flat().map(row => ({ ...row, company_id: args.p_company_id, csv_import_batch_id: id }))
     fakeDb.tables.import_staging = [...(fakeDb.tables.import_staging ?? []), ...rows]
     fakeDb.tables.csv_import_batches = [...(fakeDb.tables.csv_import_batches ?? []), {
-      id: args.p_batch_id, company_id: args.p_company_id, period_id: args.p_period_id,
-      source_row_count: args.p_source_row_count, skipped_rows: args.p_skipped_rows,
+      id, company_id: args.p_company_id, period_id: args.p_period_id,
+      source_row_count: pending.begin.p_source_row_count, skipped_rows: pending.begin.p_skipped_rows,
     }]
-    return { data: args.p_batch_id, error: null }
+    fakeUploads.delete(id)
+    return { data: id, error: null }
   },
   from(table: string): FakeQuery {
     const list = (): Promise<Result> => Promise.resolve({ data: fakeDb.tables[table] ?? [], error: null })

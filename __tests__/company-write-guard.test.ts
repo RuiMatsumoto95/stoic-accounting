@@ -4,7 +4,7 @@ vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn(), rpc: vi.fn() } }))
 import { supabase } from '@/lib/supabase'
 import { registerActiveCompany } from '@/lib/company-guard'
 import { createJournalEntry, importStagingEntries, updateJournalEntry } from '@/lib/journal-save'
-import { insertStagingRows } from '@/lib/csv-import'
+import { prepareCsvImportUpload, uploadStagingRows } from '@/lib/csv-import-upload'
 import { createTemplate, deleteTemplate, updateTemplate } from '@/lib/journal-templates'
 import { updateTaxMethod } from '@/lib/tax-codes'
 import { csvStagingTarget, csvTarget } from './helpers/csv-import'
@@ -23,7 +23,7 @@ describe('書き込み共通関数を古いタブから呼ぶ', () => {
     ['新規仕訳RPC', () => createJournalEntry({ ...entry, periodId: 'a-period' })],
     ['更新RPC', () => updateJournalEntry({ ...entry, entryId: 'a-entry' })],
     ['CSV本登録RPC', () => importStagingEntries({ ...csvTarget, companyId: 'a' }, ['a-staging'])],
-    ['CSV読込RPC', () => insertStagingRows([], { ...csvStagingTarget, companyId: 'a' }, 0, [])],
+    ['CSV読込RPC', () => uploadStagingRows(prepareCsvImportUpload([], { ...csvStagingTarget, companyId: 'a' }, 0, []), null, vi.fn())],
     ['テンプレート作成', () => createTemplate(template, 'a')],
     ['テンプレート更新', () => updateTemplate('a-template', template, 'a')],
     ['テンプレート削除', () => deleteTemplate('a-template', 'a')],

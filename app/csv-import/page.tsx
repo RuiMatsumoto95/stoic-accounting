@@ -14,6 +14,7 @@ import CsvDuplicateNotice from '@/components/csv-import/CsvDuplicateNotice'
 import { fetchStagingRows, type StagingRow } from '@/lib/csv-import'
 import { getStagingRegistrationIssue, groupStagingRows } from '@/lib/csv-import-groups'
 import { startCsvImportMeasure } from '@/lib/csv-import-performance'
+import { discardCsvImportUpload, readCsvImportUploads, type CsvImportUpload } from '@/lib/csv-import-upload'
 import { useCurrentPeriod } from '@/contexts/FiscalPeriodContext'
 import { useToast } from '@/lib/toast'
 import { ERROR_CODES, isAppError } from '@/lib/errors'
@@ -60,6 +61,10 @@ export default function CsvImportPage() {
   const [taxCodes, setTaxCodes] = useState<TaxCode[]>([])
   const [stagingRows, setStagingRows] = useState<StagingRow[]>([])
   const [batches, setBatches] = useState<CsvImportBatch[]>([])
+  const [uploads, setUploads] = useState<CsvImportUpload[]>([])
+  const [uploadsFailed, setUploadsFailed] = useState(false)
+  const [uploadsRequest] = useState(createRequestGeneration)
+  const [discardedUploadIds, setDiscardedUploadIds] = useState(() => new Set<string>())
   const [periods, setPeriods] = useState<FiscalPeriod[]>([])
   const [selectedBatchId, setSelectedBatchId] = useState<string | null | undefined>(undefined)
   const [legacySelection, setLegacySelection] = useState(() => new Set<string>())
@@ -151,16 +156,30 @@ export default function CsvImportPage() {
     setMappingRules((data as MappingRule[]) ?? [])
   }, [company.id, notifyError])
 
+  const fetchUploads = useCallback(async () => {
+    const request = uploadsRequest.next()
+    try {
+      const fetched = await readCsvImportUploads(company.id)
+      if (!uploadsRequest.isCurrent(request)) return
+      setUploads(fetched)
+      setUploadsFailed(false)
+    } catch {
+      if (uploadsRequest.isCurrent(request)) setUploadsFailed(true)
+    }
+  }, [company.id, uploadsRequest])
+
   useEffect(() => {
     fetchAccounts()
     fetchTaxCodes()
     fetchStaging()
     fetchMappingRules()
+    fetchUploads()
     return () => {
       accountsRequest.invalidate()
       stagingRequest.invalidate()
+      uploadsRequest.invalidate()
     }
-  }, [accountsRequest, fetchAccounts, fetchTaxCodes, fetchStaging, fetchMappingRules, stagingRequest])
+  }, [accountsRequest, fetchAccounts, fetchTaxCodes, fetchStaging, fetchMappingRules, fetchUploads, stagingRequest, uploadsRequest])
 
   const refreshStaging = useCallback(() => {
     setStagingStatus('loading')
@@ -339,6 +358,14 @@ export default function CsvImportPage() {
     fetchMappingRules()
   }
 
+  const handleDiscardUpload = (id: string) => runStagingWrite('edit', async () => {
+    if (!window.confirm('この未完了の送信を破棄しますか？')) return
+    await discardCsvImportUpload(company.id, id)
+    setDiscardedUploadIds(ids => new Set(ids).add(id))
+    setUploads(current => current.filter(upload => upload.id !== id))
+    await fetchUploads()
+  })
+
   const getAccountName = (accountId: string) => {
     const account = accounts.find((a) => a.id === accountId)
     return account ? `${account.code}：${account.name}` : accountId
@@ -364,12 +391,34 @@ export default function CsvImportPage() {
           accountsStatus={accountsStatus}
           periodId={period?.id ?? null}
           periodLabel={periodLabel}
+          discardedUploadIds={discardedUploadIds}
           onUploaded={id => { setSelectedBatchId(id); setRegisterError(''); setRegistrationWarning(null); return refreshStaging() }}
-          onUploadFinished={fetchAccounts}
+          onUploadFinished={async () => { await Promise.all([fetchAccounts(), fetchUploads()]) }}
           onUploadingChange={handleUploadingChange}
           onMappingRuleCreated={fetchMappingRules}
         />
       </fieldset>
+
+      {(uploads.length > 0 || uploadsFailed) && (
+        <section className="space-y-2 rounded-lg border p-4">
+          <h2 className="text-lg font-semibold">未完了のCSV送信</h2>
+          {uploadsFailed && (
+            <div className="flex items-center gap-2 text-sm">
+              <p role="alert">未完了の送信を取得できませんでした</p>
+              <Button type="button" size="sm" variant="outline" onClick={fetchUploads}>再取得</Button>
+            </div>
+          )}
+          <ul className="space-y-2">
+            {uploads.map(upload => (
+              <li key={upload.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <span>{formatJournalTimestamp(upload.updated_at)} ／ {periodLabel(upload.period_id)} ／ {upload.received_row_count}／{upload.expected_row_count}行</span>
+                <Button type="button" size="sm" variant="outline" disabled={writesDisabled || uploadsFailed}
+                  onClick={() => void handleDiscardUpload(upload.id)}>送信を破棄</Button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       {/* ルール管理エリア */}
       <div className="border rounded-lg p-4 space-y-4">
