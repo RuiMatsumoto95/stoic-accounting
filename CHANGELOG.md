@@ -1,8 +1,8 @@
 # 変更履歴
 
-## 2026-12-06（CSV取込RPCの性能改善・試用DBへの適用待ち）
+## 2026-12-06（CSV取込RPCの性能改善・試用DBへ適用済み）
 
-- 本登録の中間行検索・採番と、中間表への登録時の検査を効率化した。CSV取込が時間切れになった場合はファイルの分割を案内する。本登録では同じバッチの確定結果を確認する。 [CSV取込](docs/30-features/csv-import.md)・[適用手順と比較計測](supabase/manual-migrations/20261206150000_csv_import_rpc_performance_apply.md)
+- 本登録の中間行検索・採番と、中間表への登録時の検査を効率化した。試用DBに適用し、性能改善とフェーズEのSQLテスト2本が成功した。1ファイルあたりの仕訳数に上限は設けない。CSV取込が時間切れになった場合はファイルの分割を案内し、本登録では同じバッチの確定結果を確認する。 [CSV取込](docs/30-features/csv-import.md)・[適用結果と計測](supabase/manual-migrations/20261206150000_csv_import_rpc_performance_apply.md)
 
 ## 2026-12-06（CSV取込のバッチ選択）
 

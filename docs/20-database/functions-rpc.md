@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-06 @ 05a6890
+verified: 2026-12-06 @ 91166d5
 code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, lib/journal-history.ts, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts]
 related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017, ADR-0018, ADR-0019]
 ---
@@ -49,7 +49,9 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 
 仕訳処理中の業務エラーはSQLSTATE `P0001` と業務コードを返し、`DETAIL` は「元CSVの行番号 n」または「行番号不明」。中間表RPCまたは本登録RPCから `57014` が返った場合、アプリは `CSV_IMPORT_TIMEOUT` に変換する。本登録は同じバッチを照会し、確定済みなら確定結果を表示し、未確定なら分割を案内する。時間切れ後の照会に失敗した場合は `CSV_IMPORT_TIMEOUT_RESULT_UNKNOWN` として結果の再取得を案内する。
 
-性能改善SQLは、単純仕訳と複合仕訳の中間行を別の索引経路で読み、採番ロック下でバッチ内の次の番号を求める。例外処理はバッチで1か所とし、仕訳・明細・照合結果・履歴・版の原子性を維持する。中間表RPCは元行番号の検査と件数集計をまとめる。試用DBへの適用は未実施。 [性能改善SQLと適用手順](../../supabase/manual-migrations/20261206150000_csv_import_rpc_performance_apply.md)
+性能改善SQLは、単純仕訳と複合仕訳の中間行を別の索引経路で読み、採番ロック下でバッチ内の次の番号を求める。例外処理はバッチで1か所とし、仕訳・明細・照合結果・履歴・版の原子性を維持する。中間表RPCは元行番号の検査と件数集計をまとめる。2026-12-06に試用DBへ適用し、SQLテスト2本が成功した。 [性能改善SQLと適用結果](../../supabase/manual-migrations/20261206150000_csv_import_rpc_performance_apply.md)
+
+1ファイルあたりの仕訳数に上限は設けない。試用DBの `statement_timeout` は `anon` 3秒、`authenticated` と `authenticator` は8秒。適用後の1,200仕訳・中間表1,599行では、ブラウザー計測1回で `stage_csv_import` が1,962 ms、`import_staging_entries` が2,772 msだった。SQL Editorの `postgres` ロールで本登録RPCを測った3回は1,989〜2,263 msで、遅延制約は別に測定した。大量取込への対応は別途検討する。 [試用DBの計測条件と結果](../60-testing/manual-verification.md#e-6のrpc改善適用後の計測)・[大量取込の検討課題](../70-ideas/backlog.md#csv取込とデータの持ち出し)
 
 ### 仕訳履歴の段階1
 
