@@ -150,8 +150,26 @@ related: [README.md, ADR-0002, ADR-0003, ADR-0009, ADR-0018, ADR-0020, ../30-fea
 - 同じ構成を、`statement_timeout = 3s` のロールで実行すると、本登録の途中で時間切れになった。プロシージャの呼び出し全体が取り消され、`FAILED` を記録できず、受付行は `RUNNING` のまま残った。**時間切れを受付行に記録して「失敗」にできるとは限らない**。そのため、異常終了した `RUNNING` を回収する処理は必須で、処理用ロールの時間制限は、想定する最大の処理時間より十分に長くする必要がある。
 - `SET CONSTRAINTS ALL IMMEDIATE` を例外を捕捉する範囲に入れた構成の動作は、前の実験（遅延制約の違反を捕捉して `FAILED` と理由を記録）と合わせて確認済み。
 
-**未実施**（利用者の操作、または別の環境が必要。デスクトップPCで行う予定。 [確認手順](../50-operations/cron-feasibility-check.md)）：
-- 試用環境（無料枠）でCron拡張を有効にできるか、ジョブを専用ロールで登録・実行できるか、実行時の `statement_timeout` の実効値。
+### 試用環境（Supabase）の確認結果（2026-12-06・利用者がダッシュボードとSQL Editorで確認、変更なし）
+
+| 項目 | 結果 |
+| --- | --- |
+| Cronの画面（Integrations → Cron） | 「Install integration」ボタンが押せる状態で表示され、無料枠などの制限を示す文言は出ていない（スクリーンショットで確認）。種別は Community、必須の拡張は `pg_cron`。プロジェクトは `main`（`PRODUCTION` 表示）。実際の有効化は行っていない |
+| `pg_available_extensions` | `pg_cron` は利用可能（`default_version` 1.6.4）、`installed_version` は空で、まだ有効ではない |
+| `postgres` ロール | `rolsuper = false`、ログイン可。`rolconfig` は `search_path` のみで、`statement_timeout` の設定はない |
+| `anon`・`authenticated` | `statement_timeout` は3秒・8秒（変更なし）。ログイン不可 |
+| `authenticator` | `statement_timeout` 8秒に加えて `lock_timeout` も8秒。ログイン可 |
+| `service_role` | `rolconfig` なし。ログイン不可 |
+| SQL Editorの `statement_timeout` | `2min`（`postgres` ロールには個別の設定がないため、全体の既定値と考えられる） |
+
+分かったこと：
+- 拡張は利用可能で、画面にも制限は表示されていない。ただし、無料枠で実際にジョブが動くかは、有効化して小さなジョブを実行するまで確認できない。
+- `postgres` はスーパーユーザーではないため、「別のロールを指定したジョブの登録にスーパーユーザーが要る」という指摘が当たる場合、専用ロール自身でジョブを登録する経路が必要になる（段階0のBで確認）。
+- **`postgres` で実行する場合の時間制限は2分。** 本登録を1.75 ms／仕訳とすると、約68,000仕訳まで収まる計算で、想定する10,000〜20,000仕訳（約18〜38秒）には足りる。専用ロールの時間制限（判断事項5）は、「上限なし」の方針のうえで2分を超える規模にも備えるための保険という位置づけになり、必須ではなくなった。ただし、2分で足りることはCronのジョブでの実測で確認する（SQL Editorの接続と同じ制限がジョブに効くかは未確認）。
+- `authenticator` の `lock_timeout` 8秒は、API経由の手入力が採番ロックを待つ上限にも効く。`anon` の3秒が先に切れるため、`anon` では3秒、将来の `authenticated` では8秒が、手入力が本登録の完了を待てる上限になる。
+
+**未実施**（別の環境が必要。デスクトップPCで行う予定。 [確認手順](../50-operations/cron-feasibility-check.md)）：
+- 試用環境でCron拡張を実際に有効にしたときの可否（画面上は制限の表示なし。有効化は変更にあたるため、判断後に行う）、ジョブを専用ロールで登録・実行できるか、実行時の `statement_timeout` の実効値。
 - pg_cronそのもの（このWindows環境にはなく、WSLのLinux環境・Dockerもない）。ジョブの回収処理、セッション単位のアドバイザリロック、実行記録の削除。
 - 試用DBでの5,000仕訳以上の計測。
 
