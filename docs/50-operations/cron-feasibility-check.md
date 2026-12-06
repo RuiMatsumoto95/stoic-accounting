@@ -13,7 +13,7 @@ related: [README.md, ../40-decisions/ADR-0021-csv-import-background-registration
 | --- | --- |
 | A. 試用環境の読み取りだけの確認 | 実施済み（2026-12-06） |
 | B. Linux環境でのpg_cronの確認 | 実施済み（2026-12-06） |
-| C. 試用環境でCronを有効にしての確認 | 未実施 |
+| C. 試用環境でCronを有効にしての確認 | 実施済み（2026-12-06。確認用のロール・ジョブは削除済み、Cron拡張は有効のまま） |
 
 ## A. 試用環境（Supabase）での確認
 
@@ -148,6 +148,12 @@ Bで確かめた「`postgres` が `SET ROLE` で専用ロールに切り替え�
     set role csv_import_cron_probe;
     select cron.unschedule('csv_import_cron_probe');
     reset role;
+    ```
+
+    同じブロックを2回実行すると、2回目は `could not find valid entry for job 'csv_import_cron_probe'` になる（1回目で削除済みのため）。結果が分からなくなった場合は、手順11の1文で行が0件であることと、次の1文で `last_run` が `now` より10秒以上前のまま増えないことを確かめてから、手順14へ進む。
+
+    ```sql
+    select max(start_time) as last_run, now() as now from cron.job_run_details where username = 'csv_import_cron_probe';
     ```
 
 14. 次の1文を **1回実行する**。期待結果：`DELETE` と件数（確認用の実行記録を削除する）。手順4で `rolbypassrls` が `f` だった場合は0件になることがあり、その場合は件数を控えて次へ進む。
