@@ -111,8 +111,8 @@ related: [README.md, ADR-0002, ADR-0003, ADR-0009, ADR-0018, ADR-0020, ../30-fea
 ## 未確認の点
 
 - 試用環境（無料枠）でSupabase Cronを有効にできるか。公式文書に無料枠での可否の記載が見当たらない。ダッシュボードで確認する。
-- 定期実行のジョブを専用ロールで実行できるか。上流の `pg_cron` には、別のロールを指定したジョブの作成にスーパーユーザーを求める経路があるとの指摘がある（未確認）。Supabaseの `postgres` はスーパーユーザーではないため、専用ロール自身でジョブを登録する経路を候補とする。できない場合は `postgres` で実行し、その時間制限（公式文書では全体の既定値2分）で足りるかを確認する。10,000仕訳の推定上限41秒は2分に収まるが、上限を設けない方針では足りない場合がある。
-- 定期実行の接続でロールの `statement_timeout` が効くか、プロシージャ内のコミットが使えるか、実行時のロールと `statement_timeout` の実効値を記録できるか。ローカルにpg_cronがないため確認していない。段階0で小さなジョブを作り、専用ロール・時間制限・途中コミットをまとめて確認する。
+- Supabaseで、定期実行のジョブを専用ロールで実行できるか。Linuxのローカル（pg_cron 1.6.8）では、非スーパーユーザーは別のロールを指定したジョブを作れず、専用ロール自身か、`postgres` が `SET ROLE` で専用ロールに切り替えて登録すれば作れた（「段階0の結果」の「Linux環境（pg_cron）の確認結果」）。Supabaseで同じ方法が使えるか、ジョブの接続が認証を通るかは未確認。できない場合は `postgres` で実行し、その時間制限（公式文書では全体の既定値2分）で足りるかを確認する。10,000仕訳の推定上限41秒は2分に収まるが、上限を設けない方針では足りない場合がある。
+- 定期実行の接続でロールの `statement_timeout` が効くこと、プロシージャ内のコミットが使えること、実行時のロールと `statement_timeout` の実効値を記録できることは、Linuxのローカルで確認した（同上）。Supabaseでは未確認。
 - 5,000仕訳を超える試用DBでの本登録・中間表RPCの時間。見積もりの上限と下限の差が大きい。
 - PostgRESTの要求本文の上限。1,000中間行（推定0.6 MB程度）で問題ないか。
 - ブラウザーで10,000仕訳・16,000中間行を解析・表示したときのメモリと時間。現行の解析は1,200仕訳で190 ms。
@@ -127,7 +127,7 @@ related: [README.md, ADR-0002, ADR-0003, ADR-0009, ADR-0018, ADR-0020, ../30-fea
 
 ## 段階0の結果（ローカルで実施した範囲）
 
-2026-12-06、隔離したローカルのPostgreSQL 17.11（Windows、チューニングなし）に `supabase/schema.sql` を復元し、架空データで測った。試用DBには触れていない。Supabase環境のCron、専用ロールでのジョブ登録、Linuxでのpg_cronは未実施（下記）。
+2026-12-06、隔離したローカルのPostgreSQL 17.11（Windows、チューニングなし）に `supabase/schema.sql` を復元し、架空データで測った。試用DBには触れていない。pg_cronでの確認は、同日にLinuxの隔離DBで行った（下記「Linux環境（pg_cron）の確認結果」）。Supabase環境でのCronの実行は未実施。
 
 条件：単純仕訳8割・2明細の複合仕訳2割（中間行は仕訳数の1.2倍）。`anon` の接続から `stage_csv_import` を1回、続けて `import_staging_entries` を1回呼んだ。ローカル接続には時間制限を設けていない。1回ずつの計測で、繰り返しの中央値ではない。
 
@@ -168,9 +168,100 @@ related: [README.md, ADR-0002, ADR-0003, ADR-0009, ADR-0018, ADR-0020, ../30-fea
 - **`postgres` で実行する場合の時間制限は2分。** 本登録を1.75 ms／仕訳とすると、約68,000仕訳まで収まる計算で、想定する10,000〜20,000仕訳（約18〜38秒）には足りる。専用ロールの時間制限（判断事項5）は、「上限なし」の方針のうえで2分を超える規模にも備えるための保険という位置づけになり、必須ではなくなった。ただし、2分で足りることはCronのジョブでの実測で確認する（SQL Editorの接続と同じ制限がジョブに効くかは未確認）。
 - `authenticator` の `lock_timeout` 8秒は、API経由の手入力が採番ロックを待つ上限にも効く。`anon` の3秒が先に切れるため、`anon` では3秒、将来の `authenticated` では8秒が、手入力が本登録の完了を待てる上限になる。
 
-**未実施**（別の環境が必要。デスクトップPCで行う予定。 [確認手順](../50-operations/cron-feasibility-check.md)）：
-- 試用環境でCron拡張を実際に有効にしたときの可否（画面上は制限の表示なし。有効化は変更にあたるため、判断後に行う）、ジョブを専用ロールで登録・実行できるか、実行時の `statement_timeout` の実効値。
-- pg_cronそのもの（このWindows環境にはなく、WSLのLinux環境・Dockerもない）。ジョブの回収処理、セッション単位のアドバイザリロック、実行記録の削除。
+### Linux環境（pg_cron）の確認結果（2026-12-06）
+
+[確認手順](../50-operations/cron-feasibility-check.md) のBの7項目を、隔離したローカルDBで確認した。試用DBには接続していない。検証用のSQLと試作の関数・表は作業用の一時フォルダーに置き、リポジトリには入れていない。検証環境は作業後に削除した。
+
+**環境**：WSL2のUbuntu 26.04。PostgreSQL公式のapt配布（PGDG）のPostgreSQL 17.12とpg_cron 1.6.8を、システムには入れずにユーザー領域へ展開した使い捨てのクラスター。`shared_preload_libraries = 'pg_cron'`、`cron.database_name` は検証DB、`cron.timezone = 'UTC'`、接続の認証は `trust`。初期化時のスーパーユーザーを `supabase_admin` とし、`postgres` は非スーパーユーザー（`CREATEROLE`・`CREATEDB`・`BYPASSRLS`）、`anon`・`authenticated`（`statement_timeout` 3秒・8秒）・`service_role`・`authenticator` を先に作り、`postgres` で `supabase/schema.sql` を復元した（エラーは `supabase_admin` の既定権限12件だけ）。拡張は `supabase_admin` で作成し、Supabaseと同じく `cron` スキーマの使用権と、表・関数・シーケンスの全権限を `postgres` へ付与オプション付きで渡した。
+
+**試作した構成**（ADRの「定期実行の処理」の案を簡略化したもの）：受付表 `csv_import_jobs`、専用ロール `csv_import_worker`（`LOGIN`、ロールに `statement_timeout = 10min`、`cron` スキーマの使用権と下記の実行権限だけ）、`SECURITY DEFINER` の関数4つ（セッション単位のアドバイザリロックの取得、残った `RUNNING` の回収、受付の取得、本登録）、権限指定と `SET` 句のないプロシージャ `csv_import_worker_tick()`。プロシージャは、ロック取得→回収→受付の取得→コミット→本登録→コミット→ロック解放→コミット、の順に動く。本登録の関数は、例外を捕捉する範囲の中で `import_staging_entries` を呼び、`SET CONSTRAINTS ALL IMMEDIATE` の後に `SUCCEEDED` にする。`query_canceled` とその他の例外を捕捉して `FAILED` と理由を記録する。
+
+**1. ジョブの登録**
+
+| 登録の方法 | 結果 |
+| --- | --- |
+| 専用ロールでログインし、`cron.schedule` | 登録でき、ジョブの `username` は専用ロール。専用ロールで実行された |
+| `postgres` で `cron.schedule_in_database(..., username => 専用ロール)` | `must be superuser to create a job for another role` で拒否 |
+| `postgres` で自分のジョブを作り、`cron.alter_job(..., username => 専用ロール)` | `must be superuser to alter username` で拒否 |
+| `postgres` で `SET ROLE csv_import_worker` の後に `cron.schedule` | 登録でき、ジョブは専用ロールで実行された。ただし、PostgreSQL 16以降では `CREATEROLE` で作ったロールに対して作成者は `ADMIN` だけを持ち `SET` を持たないため、先に `GRANT csv_import_worker TO postgres WITH SET TRUE, INHERIT FALSE` が必要だった（付与しないと `permission denied to set role`） |
+| `postgres` で `cron.job` に直接 `INSERT`・`UPDATE`（`username` を専用ロールに） | 実行できてしまい、ジョブは専用ロールで動いた。Supabaseと同じ付与（表の全権限）と `BYPASSRLS` により、RLSと関数の検査を通らないため。拡張の正規の経路ではないので使わない。スーパーユーザーのロールを指定する操作は試していない |
+| スーパーユーザーで `cron.schedule_in_database(..., username => 専用ロール)` | 登録できた（比較用） |
+
+専用ロールは `cron.alter_job` の実行権限を持たない（上記の付与では `PUBLIC` に `alter_job` が付かない）。自分のジョブの `cron.unschedule` はできる。
+
+未確認：Supabaseで、`postgres` が自分で作ったロールに `SET` を付与し、`SET ROLE` で登録できるか。Supabaseの `cron.job` の権限が上の付与と同じか。
+
+**2. 実行時の実行ロールと時間制限**
+
+ジョブから `SECURITY DEFINER` の関数を呼び、`session_user`・`statement_timeout`・`lock_timeout`・`application_name` を表に記録した。受付の取得時にも `statement_timeout` を受付行に記録した。
+
+- pg_cronの既定の方式（libpqでサーバーに接続し直す）と、`cron.use_background_workers = on`（バックグラウンドワーカー）の両方で、`session_user` は専用ロール、`statement_timeout` はロールに設定した `10min`、`lock_timeout` は `0` だった。**ロール別の設定はCronの接続にも効く**。`application_name` は前者が `pg_cron`、後者は空。
+- 専用ロールの設定を `2s` に変えると、次のジョブから `2s` が記録され、2秒で時間切れになった（項目3）。
+- 未確認：Supabaseがどちらの方式で動かしているか。libpqの方式では、ジョブが専用ロールでサーバーへ接続し直すため、その接続の認証（`pg_hba`）が通る必要がある。ローカルは `trust` で確認しており、Supabaseで専用ロールの接続が通るかは確認していない。
+
+**3. 途中でコミットするプロシージャ**
+
+`cron.schedule('...', '10 seconds', 'call public.csv_import_worker_tick()')` を専用ロールで登録した。両方式で `cron.job_run_details` は `succeeded`（`CALL`）になり、プロシージャ内の3回のコミットはどれも「不正なトランザクション終了」にならなかった。
+
+| 受付の内容 | 結果 |
+| --- | --- |
+| 50仕訳（中間行60） | `SUCCEEDED`、仕訳50件、バッチは確定済み（37 ms） |
+| 中間行を1件欠いた中間行IDの配列 | `FAILED`、`INVALID_STAGING_ROWS`、仕訳0件 |
+| 専用ロールの時間制限を2秒にして10,000仕訳 | 1,997 msで `FAILED`、理由は `57014`（`canceling statement due to statement timeout`）、仕訳0件、バッチは未確定。ジョブの記録は `succeeded` |
+
+時間切れの結果は、Windowsでの実験（3秒制限のロールで `RUNNING` のまま残った）と異なる。今回は、本登録を呼ぶ関数の中で `query_canceled` を名前で捕捉しており、その後の記録とコミットが通った。前回の実験の構成と並べての比較はしていないため、差の原因は「捕捉の範囲」と推定するにとどめる。いずれにせよ、異常終了（項目4）では記録できないため、回収処理は必要。
+
+**4. 本登録中の異常終了**
+
+10,000仕訳（中間行12,000）の本登録が始まって約4秒後に、処理中のプロセスを (a) `pg_terminate_backend`（SIGTERM）、(b) `kill -9` で終了させた。終了前は、そのプロセスがアドバイザリロックを3つ（処理全体のセッション単位のロック、採番のロック、ハッシュのロック）持っていた。
+
+| 確認した点 | (a) SIGTERM | (b) `kill -9` |
+| --- | --- | --- |
+| 終了直後の受付行 | `RUNNING`（試行1回） | `RUNNING`（試行1回） |
+| アドバイザリロック | 0件（解放） | 0件（解放） |
+| 仕訳・バッチ | 仕訳0件、バッチは未確定 | 仕訳0件、バッチは未確定 |
+| 次の実行（10秒以内） | `FAILED`（`CSV_IMPORT_WORKER_ABORTED`） | `FAILED`（`CSV_IMPORT_WORKER_ABORTED`） |
+| `cron.job_run_details` | `failed`（`server closed the connection unexpectedly`） | `failed`（`server restarted`）、終了時刻は空 |
+
+`kill -9` では、サーバーが他の接続もすべて切って再初期化し、pg_cronも再起動して次の実行から再開した。実行記録の番号（`runid`）は再起動の前後で飛んだ。
+
+**5. 前回の実行中の重複**
+
+- 同じジョブ：10秒間隔のジョブに25秒かかる処理を入れると、実行は重ならず、前回が終わった直後に次が始まった（75秒間に3回、連続）。遅れた回は積み上がらず、1回にまとまった。
+- 同じプロシージャを呼ぶ別のジョブ（二重登録を想定）：一方が20,000仕訳の本登録中（11.1秒）、もう一方は10秒ごとに起動したが、処理全体のアドバイザリロックを取れずにすぐ終わり、処理中の `RUNNING` を回収しなかった。
+
+**6. 実行記録の増え方と削除**
+
+- 10秒間隔のジョブ1つにつき毎分6行、1日約8,640行。1行は平均約135バイト。既定で `cron.log_run`・`cron.log_statement` が有効で、サーバーログにも実行ごとに2行出る。
+- `postgres`（`BYPASSRLS`）で `delete from cron.job_run_details where end_time < now() - interval '7 days'` を登録すると、架空に挿入した7日より古い記録を、ロールを問わず削除できた。専用ロールで同じ文を実行すると、RLS（`username = current_user`）により自分の記録だけが消えた。
+- **`kill -9` の回は終了時刻が空になるため、`end_time` で絞る削除では残り続ける**。削除の条件には `start_time` を使う。
+- 未確認：Supabaseの `postgres` に `BYPASSRLS` があるか（ないなら、各ロールの記録はそのロールで消す）。
+
+**7. 件数別の時間**（各1回。条件は前述のローカル計測と同じく、単純仕訳8割・2明細の複合仕訳2割）
+
+| 仕訳数 | 中間行 | 中間表RPC | Cronの本登録（関数） | 遅延制約と状態の更新 | Cronの処理全体 | 同期の本登録（比較） | 最終照合 | 同じ期の手入力（制限なし） | 同じ期の手入力（`anon` 3秒） |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5,000 | 6,000 | 0.19秒 | 2.43秒 | 0.17秒 | 2.60秒 | 2.36＋0.16秒 | 5 ms | 1.5秒待って保存 | 1.5秒待って保存 |
+| 10,000 | 12,000 | 0.28秒 | 5.34秒 | 0.34秒 | 5.68秒 | 5.32＋0.33秒 | 9 ms | 4.5秒待って保存 | 3秒で時間切れ |
+| 20,000 | 24,000 | 0.65秒 | 10.84秒 | 0.77秒 | 11.60秒 | 10.67＋0.64秒 | 16 ms | 10.4秒待って保存 | 3秒で時間切れ |
+
+- 中間表RPCは `postgres` で1回。同期の本登録は `postgres` で `import_staging_entries`＋`SET CONSTRAINTS ALL IMMEDIATE`。
+- 最終照合は、確定後に `anon`（3秒）で `read_csv_import_batches` と `read_csv_import_result_rows`（中間行と同じ件数）を読んだ時間の合計。
+- 手入力は、受付が `RUNNING` になって約1秒後に、同じ期へ `create_journal_entry` を呼んだ。待ちは本登録の残り時間にほぼ等しく、時間切れはどれも採番のアドバイザリロックの待ちだった。
+- 受付から処理開始までは、実行間隔（10秒）以内の待ちが加わった（3.2〜7.1秒）。
+- このLinux環境は、本登録が約0.53 ms／仕訳で、Windowsのローカル計測（1.7〜1.9 ms）の約3分の1だった。件数にほぼ比例する点は同じ。**Cronで動かしても、同期の本登録と比べた追加の時間はほとんどない**。試用DBでの時間の見積もりは、引き続き試用DBの1.75 ms／仕訳（20,000仕訳で約38秒）を使う。
+
+**判断事項への影響**
+
+- 2（間隔と時間制限）：推奨は変えない。10秒間隔でも同じジョブは重ならず、二重に登録した場合もロックで防げた。時間切れは、本登録の関数の中で `query_canceled` を捕捉すれば `FAILED` として記録でき、「時間制限を超えたらファイルの分割を案内する」を業務コードで返せる見込みが立った。異常終了では記録できないため、回収処理は残す。
+- 3（受付中の期への手入力）：推奨（DBでも拒否）を強める。手入力は本登録の残り時間だけ待たされ、`anon` では10,000仕訳以上で必ず時間切れになった。
+- 5（専用ロールの時間制限）：推奨は賛成のままだが、**登録の方法を改める**。非スーパーユーザーは別のロールを指定したジョブを作れない。そこで、`postgres` が専用ロールに対する `SET` の付与を受け、`SET ROLE` で登録する方法を第一案とする。専用ロールのパスワードでログインして登録する方法もあるが、秘密情報が増えるので採らない。`cron.job` への直接の書き込みは使わない。採用の条件に、Supabaseでこの方法で登録できることと、ジョブが専用ロールで接続・実行できること（認証を含む）を加える。
+- 6（中間表の分割送信）：変えない。中間表RPCは24,000中間行でも0.65秒で、Windowsの計測（約1秒）と同じ傾向。
+- 7（無料枠で使えない場合）：変えない。Supabaseでの確認に、専用ロールでのジョブの実行を含める。
+- 判断事項以外：実行記録の削除ジョブは `start_time` で絞る（上記6）。
+
+**未実施**（[確認手順](../50-operations/cron-feasibility-check.md)）：
+- 試用環境でCron拡張を実際に有効にしたときの可否（画面上は制限の表示なし。有効化は変更にあたるため、判断後に行う）。Supabaseで `SET ROLE` により専用ロールのジョブを登録できるか、その接続が認証を通るか、実行時の `statement_timeout` の実効値。
 - 試用DBでの5,000仕訳以上の計測。
 
 ## 実装の段階（案）
