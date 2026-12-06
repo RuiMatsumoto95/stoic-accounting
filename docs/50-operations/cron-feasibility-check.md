@@ -1,5 +1,5 @@
 ---
-status: 提案
+status: 現行
 verified: 2026-12-06 @ 77f5daa
 code: []
 related: [README.md, ../40-decisions/ADR-0021-csv-import-background-registration.md]
