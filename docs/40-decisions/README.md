@@ -2,7 +2,7 @@
 status: 現行
 verified: 2026-12-05 @ a239e1e
 code: []
-related: [../README.md, ADR-0001, ADR-0002, ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0007, ADR-0008, ADR-0009, ADR-0010, ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0015, ADR-0016, ADR-0017, ADR-0018, ADR-0019, ADR-0020]
+related: [../README.md, ADR-0001, ADR-0002, ADR-0003, ADR-0004, ADR-0005, ADR-0006, ADR-0007, ADR-0008, ADR-0009, ADR-0010, ADR-0011, ADR-0012, ADR-0013, ADR-0014, ADR-0015, ADR-0016, ADR-0017, ADR-0018, ADR-0019, ADR-0020, ADR-0021]
 ---
 
 # 設計判断（ADR）
@@ -31,5 +31,6 @@ related: [../README.md, ADR-0001, ADR-0002, ADR-0003, ADR-0004, ADR-0005, ADR-00
 | [ADR-0018](ADR-0018-journal-entry-versions.md) | 仕訳の登録から削除までの版を保存する | 2026-12-03 |
 | [ADR-0019](ADR-0019-journal-history-view-and-fixed-id.md) | 仕訳の履歴を閲覧・出力し、帳簿に固定IDを表示する | 2026-12-04 |
 | [ADR-0020](ADR-0020-csv-import-trace.md) | ファイル単位でCSV取込結果を保存し、再取込を確認する | 2026-12-05 |
+| [ADR-0021](ADR-0021-csv-import-background-registration.md) | 大量のCSV本登録をDB内の受付処理に移す（草案・提案中） | 2026-12-06 |
 
 現行の実装仕様は [データベース](../20-database/README.md)、[画面別の機能](../30-features/README.md)、[アーキテクチャ](../10-architecture/README.md) を参照。
