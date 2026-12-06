@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({ check: vi.fn(), close: vi.fn(), reopen: vi.fn(
 const csv = vi.hoisted(() => ({ batches: vi.fn(), read: vi.fn(), duplicate: vi.fn(), stage: vi.fn(), details: vi.fn(), download: vi.fn() }))
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), useState: hooks.useState, useRef: hooks.useRef,
   useEffect: hooks.useEffect, useCallback: <T,>(fn: T) => fn, useMemo: <T,>(compute: () => T) => compute(),
+  memo: <T,>(component: T) => component,
   useTransition: () => [false, (fn: () => unknown) => fn()] }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }))
 vi.mock('@/lib/supabase', () => ({ supabase: { from: mocks.from, rpc: mocks.rpc } }))
@@ -318,6 +319,48 @@ describe('CSV取込の確認画面', () => {
       expect.objectContaining({ companyId: 'a', periodId: 'p', confirmedBatchId: duplicate.id }), [2]))
     await vi.waitFor(() => expect(props.onUploaded).toHaveBeenCalledOnce())
     expect(label(render())).not.toContain(file.name)
+  })
+
+  function uploadForFeedback(accounts: Parameters<typeof CsvUploader>[0]['accounts'] = []) {
+    csv.duplicate.mockResolvedValue(null)
+    const render = renderWithHooks(() => CsvUploader({
+      accounts, accountsStatus: 'ready', periodId: 'p', periodLabel: id => id, onUploaded: vi.fn(),
+      onUploadFinished: async () => {}, onUploadingChange: vi.fn(), onMappingRuleCreated: vi.fn(),
+    }))
+    const file = new File(['日付,摘要\n2026-01-01,テスト'], 'fixture.csv')
+    const input = elements(render()).find(item => item.type === 'input' && (item.props as { type?: string }).type === 'file')!
+    const change = input.props.onChange as (event: unknown) => void
+    change({ target: { files: [file] } })
+    return render
+  }
+
+  it('警告の種別と全件数を表示し、詳細を開くと先頭100件から表示する', async () => {
+    const warnings = Array.from({ length: 101 }, (_, i) => ({ row: i + 1, kind: 'unsupported-flag', message: 'スキップ' }))
+    csv.stage.mockResolvedValue({ rows: [stashedRow], errors: [], warnings })
+    const render = uploadForFeedback()
+    await vi.waitFor(() => expect(label(render())).toContain('未対応フラグのスキップ 101件'))
+    expect(elements(render()).filter(e => e.type === 'li')).toHaveLength(1)
+    button(render(), '警告の詳細を表示').props.onClick!()
+    expect(elements(render()).filter(e => e.type === 'li')).toHaveLength(101)
+    expect(label(render())).not.toContain('101行目')
+    button(render(), 'すべて表示').props.onClick!()
+    expect(label(render())).toContain('101行目')
+    button(render(), '警告の詳細を閉じる').props.onClick!()
+    expect(elements(render()).filter(e => e.type === 'li')).toHaveLength(1)
+  })
+
+  it('先頭100件のエラーだけを初期表示し、全件表示で後続の科目登録操作も使える', async () => {
+    const errors = Array.from({ length: 100 }, (_, i) => ({ row: i + 1, column: '借方科目', value: '未登録科目', message: '照合できません' }))
+    csv.stage.mockResolvedValue({ rows: [], warnings: [], errors: [...errors, {
+      row: 101, column: '借方補助科目', value: '未登録補助', message: '照合できません', parentAccountId: 'parent',
+    }] })
+    const render = uploadForFeedback([{ id: 'parent', code: '101', name: '親科目', parent_id: null }])
+    await vi.waitFor(() => expect(label(render())).toContain('取込エラー（101件）'))
+    expect(elements(render()).filter(e => e.type === 'li')).toHaveLength(100)
+    expect(button(render(), '置換ルールを登録').props.disabled).toBe(false)
+    button(render(), 'すべて表示').props.onClick!()
+    expect(elements(render()).filter(e => e.type === 'li')).toHaveLength(101)
+    expect(button(render(), '補助科目を新規作成')).toBeDefined()
   })
 
   it('成否未確認の本登録を同じバッチIDで再取得する', async () => {

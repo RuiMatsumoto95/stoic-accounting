@@ -13,6 +13,17 @@ export function formatCsvImportSuccess(rows: readonly ParsedStagingRow[], warnin
   return convertedRows.size > 0 ? `${message}（負数を変換したCSV行 ${convertedRows.size}行）` : message
 }
 
+export function summarizeCsvImportWarnings(warnings: readonly CsvImportWarning[]) {
+  const counts = { 負数変換: 0, 未対応フラグのスキップ: 0, 税区分: 0, その他: 0 }
+  for (const warning of warnings) {
+    if (warning.kind === 'negative-amount') counts.負数変換++
+    else if (warning.kind === 'unsupported-flag') counts.未対応フラグのスキップ++
+    else if (warning.column?.endsWith('税区分') || /^(税区分|外税・別記)/.test(warning.message)) counts.税区分++
+    else counts.その他++
+  }
+  return Object.entries(counts).filter(([, count]) => count > 0)
+}
+
 /**
  * バイト列を文字列にする。UTF-8 として厳密に読めなければ Shift-JIS（Windows-31J）として読み直す。
  * 弥生の出力 CSV や、日本語環境の Excel で保存した CSV は Shift-JIS のことが多い。UTF-8 の BOM は取り除かれる。

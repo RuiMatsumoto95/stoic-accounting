@@ -5,11 +5,28 @@ vi.mock('@/lib/supabase', async () => {
   return { supabase: fakeSupabase }
 })
 
-import { decodeCsvText, formatCsvImportSuccess, parseCsvRecords, prepareCsvRows, stageCsvRows } from '@/lib/csv-upload'
+import { decodeCsvText, formatCsvImportSuccess, parseCsvRecords, prepareCsvRows, stageCsvRows, summarizeCsvImportWarnings } from '@/lib/csv-upload'
 import { countStagingEntries } from '@/lib/csv-import-groups'
 import { registerActiveCompany } from '@/lib/company-guard'
 import { customRow, fakeDb, ID, resetFakeDb, yayoiRow } from '@/__tests__/helpers/fake-supabase'
 import { csvStagingTarget } from './helpers/csv-import'
+
+describe('CSV取込警告の要約', () => {
+  it('警告を種類ごとに数え、課税表記の値や借方・貸方で分類を分けない', () => {
+    expect(summarizeCsvImportWarnings([
+      { row: 1, kind: 'unsupported-flag', message: 'スキップ' },
+      { row: 2, kind: 'negative-amount', message: '負数を変換' },
+      { row: 3, column: '借方税区分', message: '表記Aを対象外にした' },
+      { row: 3, column: '貸方税区分', message: '表記Bを対象外にした' },
+      { row: 4, message: '外税・別記の表記です' },
+      { row: 5, message: '別の理由' },
+      { row: 6, kind: 'negative-amount', message: '負数を変換' },
+    ])).toEqual([['負数変換', 2], ['未対応フラグのスキップ', 1], ['税区分', 3], ['その他', 1]])
+    expect(summarizeCsvImportWarnings([{ row: 1, kind: 'negative-amount', message: '負数を変換' }]))
+      .toEqual([['負数変換', 1]])
+    expect(summarizeCsvImportWarnings([])).toEqual([])
+  })
+})
 
 // 弥生の出力 CSV を模した架空データ（Shift-JIS・CRLF・見出し行なし・25列・和暦）。
 // 単純仕訳 2 件と、複合仕訳（2110・2101）1 組。バイト列で持つのは、ソースを UTF-8 のまま Shift-JIS の入力を再現するため

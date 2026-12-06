@@ -1,6 +1,6 @@
 'use client'
 
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -13,7 +13,7 @@ import {
 } from '@/components/ui/dialog'
 import type { CsvImportError, CsvImportWarning, CsvStagingTarget } from '@/lib/csv-import'
 import { startCsvImportMeasure } from '@/lib/csv-import-performance'
-import { decodeCsvText, formatCsvImportSuccess, parseCsvRecords, prepareCsvRows, stageCsvRows, type CsvFormat } from '@/lib/csv-upload'
+import { decodeCsvText, formatCsvImportSuccess, parseCsvRecords, prepareCsvRows, stageCsvRows, summarizeCsvImportWarnings, type CsvFormat } from '@/lib/csv-upload'
 import { useCompany } from '@/contexts/CompanyContext'
 import { createMappingRule } from '@/lib/mapping-rules'
 import type { Account } from '@/lib/account-master'
@@ -33,6 +33,7 @@ type Props = {
 }
 
 const ACCOUNT_COLUMNS = ['借方科目', '貸方科目', '借方勘定科目', '貸方勘定科目']
+const INITIAL_DETAIL_LIMIT = 100
 type PendingUpload = { file: File; format: CsvFormat; target: CsvStagingTarget; duplicate: CsvImportDuplicate }
 
 export default function CsvUploader({
@@ -45,6 +46,9 @@ export default function CsvUploader({
   const [uploading, setUploading] = useState(false)
   const [errors, setErrors] = useState<CsvImportError[]>([])
   const [warnings, setWarnings] = useState<CsvImportWarning[]>([])
+  const [showAllErrors, setShowAllErrors] = useState(false)
+  const [warningDetails, setWarningDetails] = useState<'closed' | 'preview' | 'all'>('closed')
+  const warningSummary = useMemo(() => summarizeCsvImportWarnings(warnings), [warnings])
   const [parseError, setParseError] = useState('')
   const [successMessage, setSuccessMessage] = useState('')
   const [pendingUpload, setPendingUpload] = useState<PendingUpload | null>(null)
@@ -105,6 +109,8 @@ export default function CsvUploader({
     onUploadingChange(true)
     setErrors([])
     setWarnings([])
+    setShowAllErrors(false)
+    setWarningDetails('closed')
     setParseError('')
     setSuccessMessage('')
     setMappingRegisteredMessage('')
@@ -271,7 +277,7 @@ export default function CsvUploader({
             <p className="text-sm text-muted-foreground mb-2">補助科目を作成したらCSVを再アップロードしてください</p>
           )}
           <ul className="text-sm text-red-700 space-y-2">
-            {errors.map((e, i) => {
+            {(showAllErrors ? errors : errors.slice(0, INITIAL_DETAIL_LIMIT)).map((e, i) => {
               const parent = e.parentAccountId
                 ? accounts.find(a => a.id === e.parentAccountId && a.parent_id === null)
                 : undefined
@@ -308,6 +314,9 @@ export default function CsvUploader({
               )
             })}
           </ul>
+          {!showAllErrors && errors.length > INITIAL_DETAIL_LIMIT && (
+            <Button type="button" size="sm" variant="outline" className="mt-2" onClick={() => setShowAllErrors(true)}>すべて表示</Button>
+          )}
         </div>
       )}
 
@@ -316,17 +325,31 @@ export default function CsvUploader({
           <p className="text-sm font-medium text-amber-600 mb-1">
             取込警告（{warnings.length}件）
           </p>
-          <ul className="text-sm text-amber-700 space-y-0.5">
-            {warnings.map((w, i) => (
-              <li key={i}>
-                {w.row}行目
-                {w.column
-                  ? ` ${w.column}${w.value ? `「${w.value}」` : ''}：`
-                  : '：'}
-                {w.message}
-              </li>
-            ))}
+          <ul className="mb-2 flex flex-wrap gap-x-4 text-sm text-amber-700">
+            {warningSummary.map(([label, count]) => <li key={label}>{label} {count}件</li>)}
           </ul>
+          <Button type="button" size="sm" variant="outline" aria-expanded={warningDetails !== 'closed'}
+            onClick={() => setWarningDetails(warningDetails === 'closed' ? 'preview' : 'closed')}>
+            {warningDetails === 'closed' ? '警告の詳細を表示' : '警告の詳細を閉じる'}
+          </Button>
+          {warningDetails !== 'closed' && (
+            <div className="mt-2 space-y-2">
+              <ul className="text-sm text-amber-700 space-y-0.5">
+                {(warningDetails === 'all' ? warnings : warnings.slice(0, INITIAL_DETAIL_LIMIT)).map((w, i) => (
+                  <li key={i}>
+                    {w.row}行目
+                    {w.column
+                      ? ` ${w.column}${w.value ? `「${w.value}」` : ''}：`
+                      : '：'}
+                    {w.message}
+                  </li>
+                ))}
+              </ul>
+              {warningDetails === 'preview' && warnings.length > INITIAL_DETAIL_LIMIT && (
+                <Button type="button" size="sm" variant="outline" onClick={() => setWarningDetails('all')}>すべて表示</Button>
+              )}
+            </div>
+          )}
         </div>
       )}
 

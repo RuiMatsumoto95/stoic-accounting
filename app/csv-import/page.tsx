@@ -62,7 +62,7 @@ export default function CsvImportPage() {
   const [batches, setBatches] = useState<CsvImportBatch[]>([])
   const [periods, setPeriods] = useState<FiscalPeriod[]>([])
   const [selectedBatchId, setSelectedBatchId] = useState('')
-  const [legacySelection, setLegacySelection] = useState<string[]>([])
+  const [legacySelection, setLegacySelection] = useState(() => new Set<string>())
   const [legacyPeriodId, setLegacyPeriodId] = useState('')
   const [result, setResult] = useState<CsvImportBatch | null>(null)
   const [resultError, setResultError] = useState('')
@@ -159,10 +159,10 @@ export default function CsvImportPage() {
     }
   }, [accountsRequest, fetchAccounts, fetchTaxCodes, fetchStaging, fetchMappingRules, stagingRequest])
 
-  const refreshStaging = () => {
+  const refreshStaging = useCallback(() => {
     setStagingStatus('loading')
     return fetchStaging()
-  }
+  }, [fetchStaging])
 
   const handleUploadingChange = (value: boolean) => {
     uploadInProgress.current = value
@@ -181,10 +181,10 @@ export default function CsvImportPage() {
   const batchId = selectedBatch?.id
   const entries = useMemo(() => groupStagingRows(stagingRows.filter(row => batchId && row.csv_import_batch_id === batchId)), [stagingRows, batchId])
   const legacyEntries = useMemo(() => groupStagingRows(stagingRows.filter(row => !row.csv_import_batch_id)), [stagingRows])
-  const registrationIssue = getStagingRegistrationIssue(entries)
+  const registrationIssue = useMemo(() => getStagingRegistrationIssue(entries), [entries])
   const writesDisabled = uploading || stagingWrite !== null || stagingStatus !== 'ready'
 
-  const runStagingWrite = async (kind: 'edit' | 'register', write: () => Promise<void>) => {
+  const runStagingWrite = useCallback(async (kind: 'edit' | 'register', write: () => Promise<void>) => {
     if (stagingStatus !== 'ready' || writing.current || uploadInProgress.current) return
     writing.current = true
     setStagingWrite(kind)
@@ -199,7 +199,11 @@ export default function CsvImportPage() {
       writing.current = false
       setStagingWrite(null)
     }
-  }
+  }, [notifyError, refreshStaging, stagingStatus])
+
+  const handleStagingEdit = useCallback((write: () => Promise<void>) => {
+    if (selectedPeriodOpen) void runStagingWrite('edit', write)
+  }, [runStagingWrite, selectedPeriodOpen])
 
   const showResult = (batch: CsvImportBatch) => {
     setResultError('')
@@ -267,13 +271,13 @@ export default function CsvImportPage() {
 
   const handleAdoptLegacy = () => {
     if (!legacyPeriod) return
-    const ids = legacyEntries.filter(entry => legacySelection.includes(entry.rows[0].id)).flatMap(entry => entry.rows.map(row => row.id))
+    const ids = legacyEntries.filter(entry => legacySelection.has(entry.rows[0].id)).flatMap(entry => entry.rows.map(row => row.id))
     if (ids.length === 0) return
     const target = { companyId: company.id, periodId: legacyPeriod.id, batchId: crypto.randomUUID() }
     void runStagingWrite('edit', async () => {
       await adoptLegacyCsvImport(target, ids)
       setSelectedBatchId(target.batchId)
-      setLegacySelection([])
+      setLegacySelection(new Set())
       setRegisterError('')
       setRegistrationWarning(null)
     })
@@ -456,7 +460,7 @@ export default function CsvImportPage() {
             <h3 className="font-medium">取込データ確認（{entries.length}件）</h3>
             {entries.length > 0 ? <StagingTable key={selectedBatch.id} batchId={selectedBatch.id} entries={entries} accounts={accounts} taxCodes={taxCodes}
               editsDisabled={writesDisabled || !selectedPeriodOpen}
-              onWrite={write => { if (selectedPeriodOpen) void runStagingWrite('edit', write) }} onError={notifyError} />
+              onWrite={handleStagingEdit} onError={notifyError} />
               : <p className="text-sm text-muted-foreground">本登録する仕訳は0件です。除外された行の照合結果を確定できます。</p>}
             {registrationIssue === 'missing-lines' && <p role="alert" className="text-sm text-amber-700">
               複合仕訳の明細が不足しています。「要確認のみ」で該当する仕訳を確認できます。
@@ -490,15 +494,20 @@ export default function CsvImportPage() {
             {legacyEntries.map(entry => {
               const row = entry.rows[0]
               return <li key={row.id}><label className="flex gap-2">
-                <input type="checkbox" checked={legacySelection.includes(row.id)} onChange={event => {
+                <input type="checkbox" checked={legacySelection.has(row.id)} onChange={event => {
                   const checked = event.target.checked
-                  setLegacySelection(previous => checked ? [...previous, row.id] : previous.filter(id => id !== row.id))
+                  setLegacySelection(previous => {
+                    const selected = new Set(previous)
+                    if (checked) selected.add(row.id)
+                    else selected.delete(row.id)
+                    return selected
+                  })
                 }} />
                 <span>{row.raw_date ?? '日付不明'} ／ {entry.rows.length}行 ／ {row.raw_description || '摘要なし'}</span>
               </label></li>
             })}
           </ul>
-          <Button type="button" variant="outline" onClick={handleAdoptLegacy} disabled={!legacyPeriod || legacySelection.length === 0}>
+          <Button type="button" variant="outline" onClick={handleAdoptLegacy} disabled={!legacyPeriod || legacySelection.size === 0}>
             選んだ期の取込バッチにまとめる
           </Button>
         </fieldset>}

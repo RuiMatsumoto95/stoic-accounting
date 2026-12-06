@@ -1,4 +1,4 @@
-import { Fragment, useRef, useState } from 'react'
+import { Fragment, memo, useMemo, useRef, useState } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useCompany } from '@/contexts/CompanyContext'
 import { assertActiveCompany } from '@/lib/company-guard'
@@ -43,12 +43,26 @@ function formatDate(raw: string | null): string {
 
 const selectClass = 'block border rounded px-2 py-1 text-sm bg-background'
 
-export default function StagingTable({ batchId, entries, accounts, taxCodes, editsDisabled, onWrite, onError }: Props) {
+export default memo(function StagingTable({ batchId, entries, accounts, taxCodes, editsDisabled, onWrite, onError }: Props) {
   const company = useCompany()
   const [page, setPage] = useState(0)
   const [needsReviewOnly, setNeedsReviewOnly] = useState(false)
   const table = useRef<HTMLFieldSetElement>(null)
-  const visible = getStagingPage(entries, page, needsReviewOnly)
+  const visible = useMemo(() => getStagingPage(entries, page, needsReviewOnly), [entries, page, needsReviewOnly])
+  const { parentAccounts, subAccountsByParent } = useMemo(() => {
+    const parentAccounts: Account[] = []
+    const subAccountsByParent = new Map<string, Account[]>()
+    for (const account of accounts) {
+      if (account.parent_id === null) {
+        parentAccounts.push(account)
+      } else {
+        const subAccounts = subAccountsByParent.get(account.parent_id)
+        if (subAccounts) subAccounts.push(account)
+        else subAccountsByParent.set(account.parent_id, [account])
+      }
+    }
+    return { parentAccounts, subAccountsByParent }
+  }, [accounts])
   if (page !== visible.page) setPage(visible.page)
 
   if (entries.length === 0) {
@@ -75,8 +89,6 @@ export default function StagingTable({ batchId, entries, accounts, taxCodes, edi
       return false
     }
   }
-
-  const parentAccounts = accounts.filter(account => account.parent_id === null)
 
   const persist = (write: () => Promise<void>, failureMessage: string) => {
     if (!canWrite()) return
@@ -108,7 +120,7 @@ export default function StagingTable({ batchId, entries, accounts, taxCodes, edi
     if (compound && amount <= 0) return <TableCell colSpan={4} />
 
     const parentId = row[fields.account]
-    const subAccounts = parentId ? accounts.filter(account => account.parent_id === parentId) : []
+    const subAccounts = parentId ? subAccountsByParent.get(parentId) : undefined
     return (
       <>
         <TableCell>
@@ -128,7 +140,7 @@ export default function StagingTable({ batchId, entries, accounts, taxCodes, edi
           </select>
         </TableCell>
         <TableCell>
-          {subAccounts.length > 0 && (
+          {subAccounts && (
             <select
               aria-label={side + '補助科目'}
               className={selectClass + ' w-28'}
@@ -269,4 +281,4 @@ export default function StagingTable({ batchId, entries, accounts, taxCodes, edi
         : <fieldset ref={table} disabled={editsDisabled} className="min-w-0">{renderTable()}</fieldset>}
     </div>
   )
-}
+})
