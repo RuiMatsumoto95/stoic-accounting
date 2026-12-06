@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-06 @ 9cb4bff
+verified: 2026-12-06 @ 6efc35c
 code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-import-performance.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql]
 related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md, ../60-testing/manual-verification.md, ADR-0016, ADR-0017]
 ---
@@ -58,11 +58,13 @@ related: [README.md, settings.md, journals.md, opening-balances.md, ../20-databa
 
 ## 未処理データの確認と本登録
 
-1. 未処理のCSVをバッチ単位で選ぶ。会計期が未指定の既存データは、対象仕訳を選び、未確定の期へまとめる。未処理行は日付、取込時刻（NULLが先）、元CSV行番号（NULLが後）、IDを基準に並べ、複合仕訳はグループが最初に現れた位置にまとめる。取得件数の不一致やエラー時は再読み込みを案内し、本登録を無効にする。
+1. 初回表示では、未登録バッチが1つなら自動選択し、2つ以上なら「確認する取込バッチ」で選ぶ。本登録の成功後、未登録バッチの破棄後、再取得で選択中のバッチが消えたときは未選択に戻る。未登録バッチが残っていれば選択欄を表示し、選ぶと確認一覧・本登録ボタン・破棄ボタンを表示する。本登録結果は結果欄で確認できる。アップロード直後と、会計期が未指定の既存取込を未確定の期にまとめた直後は、作成したバッチを選ぶ。
 2. 確認一覧は1ページ50仕訳で、複合仕訳は同じページにまとめる。「要確認のみ」を選ぶと、明細不足・科目不足・保存済みの警告がある仕訳を表示する。未対応フラグでスキップした元CSV行はアップロード時の警告で確認できる。バッチを切り替えると絞り込みを解除して1ページ目に戻る。編集後も現在のページを保ち、そのページがなくなった場合は最後のページに移動する。
 3. 科目、補助科目、税区分、金額を編集できる。複合仕訳の明細は金額のある側を編集でき、親科目を変更するとその側の補助科目を解除する。「仕訳ごと除外」は複合仕訳の全行を除外し、確定した結果にスキップとして記録する。
 4. 単純仕訳は両側の科目、複合仕訳は金額のある側の科目と予定明細数を満たす必要がある。税区分は空欄でもよい。確定済みの期へのアップロード・中間行の編集・本登録は無効になる。ページ送りと絞り込みは、会計期が確定済みのときや書き込み中も使える。未登録バッチの破棄は確定済みの期でもできる。
 5. ページと絞り込みにかかわらず、本登録の可否はバッチの全仕訳で判定する。`import_staging_entries` にバッチ、登録先の期、一覧の元の順序に並べた全仕訳の中間行IDを渡す。DBが日付・金額・所属会社などを検証し、渡された順に採番する。本登録の応答が途切れた場合、同じバッチIDで確定結果を照会する。未確定の場合は結果を再取得するか、同じIDで本登録を再試行できる。
+
+未処理行は日付、取込時刻（NULLが先）、元CSV行番号（NULLが後）、IDを基準に並べ、複合仕訳はグループが最初に現れた位置にまとめる。取得件数の不一致やエラー時は再読み込みを案内し、本登録を無効にする。
 
 補助科目は独自形式を含む全形式とDB適用前から残っている未処理行で本登録に反映する。親科目や会社が合わない補助科目は本登録時に拒否する。 [DB本登録RPC](../20-database/functions-rpc.md#csv本登録)
 
