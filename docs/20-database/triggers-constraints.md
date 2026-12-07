@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-12-03 @ 31b9b91 # 段階2の適用済みの定義を照合
+verified: 2026-12-07 @ 1ab0127 # CSV本登録と年度確定の現行ロック順を照合
 code: [supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close_concurrency.md, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql]
-related: [README.md, tables.md, functions-rpc.md, security-rls.md]
+related: [README.md, tables.md, functions-rpc.md, security-rls.md, ADR-0021]
 ---
 
 # トリガーと制約
@@ -40,7 +40,7 @@ related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 | 処理 | ロック取得順序 |
 | --- | --- |
 | 仕訳の新規・編集RPC | 会計期単位の採番用アドバイザリロック → 仕訳ヘッダーの書き込み・ロック → トリガーが期の行を `FOR SHARE` で参照。編集は最初の期ID取得をロックなしで行い、仕訳行を `FOR UPDATE` した後に再確認する。 |
-| CSV本登録 | `import_staging` の対象行をID順に `FOR UPDATE` → 会計期単位の採番用アドバイザリロック → 仕訳の書き込み。単純仕訳は入力配列の位置、複合仕訳はグループが最初に現れた位置で採番する。 [CSV本登録RPC](functions-rpc.md#csv本登録) |
+| CSV本登録 | バッチ行を `FOR NO KEY UPDATE` → `import_staging` の対象行をID順に `FOR UPDATE` → 会計期単位の採番用アドバイザリロック → ファイルハッシュがあれば会社・ハッシュのアドバイザリロック → 会計期を `FOR SHARE` → 仕訳の書き込み。単純仕訳は入力配列の位置、複合仕訳はグループが最初に現れた位置で採番する。 [CSV本登録RPC](functions-rpc.md#csv本登録) |
 | 仕訳の一括変更・単票／一括削除RPC | 同じ会社の対象仕訳をID順に `FOR UPDATE` → 書き込み時に会計期を `FOR SHARE`。版番号は親仕訳行のロック下で採番する。削除版は連鎖削除前に記録し、書き込みが拒否されると同時に取り消される。会計期単位の伝票番号の採番ロックは取得しない。 |
 | 仕訳の直接更新・明細の変更 | 仕訳行 → 期の `FOR SHARE`。明細ガードは親仕訳を `FOR NO KEY UPDATE` で取得してから、対象期の確定を確認する。 |
 | 手動期首残高の保存・解除 | 同じ期の期首残高RPCを期単位のアドバイザリロックで直列化。ヘッダー・明細の確定ガードが期を `FOR SHARE` で取得し、明細の科目検査は該当科目を `FOR SHARE` で取得する。 |
@@ -49,6 +49,8 @@ related: [README.md, tables.md, functions-rpc.md, security-rls.md]
 | 確定済み期に関わる科目・繰越先の変更 | 更新対象行 → 会社単位の共有アドバイザリロック。 |
 
 採番には期の行ロックを使わず、`stoic.journal_reference_number` と期IDをキーにしたトランザクション単位のアドバイザリロックを使う。採番で先に期の行を `FOR UPDATE` すると、仕訳行から期を `FOR SHARE` する直接更新と逆順になる。年度確定・解除は1トランザクションにつき1期とする。複数期をまとめて処理すると、別トランザクションによる期の日付変更との間で `40P01` が発生し得る。再現条件は [同時実行テスト C10](../../supabase/manual-migrations/20261115120000_period_close_concurrency.md) を参照。
+
+CSVの受付処理（ADR-0021 段階2・実装前）は、対象の競合操作が既存ロックを取る前に、会計期またはバッチ単位の新しいトランザクションロックで受付と順序を決める設計。年度確定・解除の取得順は現行を維持する。 [操作別の順序と競合時の結果](../40-decisions/ADR-0021-csv-import-background-registration.md#受付と既存操作の排他)
 
 ### 段階2適用時のテーブルロック
 
