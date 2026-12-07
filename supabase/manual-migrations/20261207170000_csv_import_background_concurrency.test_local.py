@@ -210,6 +210,11 @@ def check_write_races(admin, first, second):
     first.json(f.cancel(another_job))
     print("PASS enqueue rollback, different batch enqueue, other period/company and chunk append")
 
+    first.run("begin isolation level repeatable read")
+    first.rejects(f.stage("fixed snapshot"), "CSV_IMPORT_ISOLATION_REQUIRED")
+    first.run("rollback")
+    print("PASS legacy staging preserves the fixed-snapshot business error")
+
 
 def check_worker(admin, first, second, connect):
     lock_key = "hashtext('csv_import_local_fixture'), 0"

@@ -4,6 +4,8 @@ begin;
 lock table public.csv_import_background_settings in exclusive mode;
 
 do $rollback$
+declare
+  v_grant_unschedule boolean;
 begin
   if public.read_csv_import_background_enabled() then
     raise exception 'Disable CSV import background registration before rollback';
@@ -15,15 +17,30 @@ begin
     raise exception 'Resolve active CSV import jobs before rollback';
   end if;
   if exists (select from pg_catalog.pg_extension where extname = 'pg_cron') then
-    if exists (select from cron.job where username = 'csv_import_worker' and jobname = 'csv-import-worker') then
-      execute 'set local role csv_import_worker';
-      execute $cron$select cron.unschedule('csv-import-worker')$cron$;
-      execute 'reset role';
+    if not pg_catalog.has_schema_privilege(current_user, 'cron', 'USAGE WITH GRANT OPTION') then
+      raise exception 'Grant option for USAGE on schema cron is required for rollback';
     end if;
+    v_grant_unschedule := not pg_catalog.has_function_privilege('csv_import_worker', 'cron.unschedule(text)', 'EXECUTE');
+    if v_grant_unschedule then
+      if not pg_catalog.has_function_privilege(current_user, 'cron.unschedule(text)', 'EXECUTE WITH GRANT OPTION') then
+        raise exception 'EXECUTE on cron.unschedule is unavailable to the worker and cannot be granted for rollback';
+      end if;
+      execute 'grant execute on function cron.unschedule(text) to csv_import_worker';
+    end if;
+    execute 'grant usage on schema cron to csv_import_worker';
+    execute 'set local role csv_import_worker';
+    if exists (select from cron.job where username = current_user and jobname = 'csv-import-worker') then
+      if not cron.unschedule('csv-import-worker') then
+        raise exception 'Failed to unschedule csv-import-worker';
+      end if;
+    end if;
+    execute 'reset role';
+    if v_grant_unschedule then
+      execute 'revoke execute on function cron.unschedule(text) from csv_import_worker';
+    end if;
+    execute 'revoke usage on schema cron from csv_import_worker';
     execute $cron$select cron.unschedule(jobid) from cron.job
       where username = current_user and jobname in ('csv-import-worker-log-cleanup', 'csv-import-upload-cleanup')$cron$;
-    execute 'revoke execute on function cron.schedule(text, text, text), cron.unschedule(text) from csv_import_worker';
-    execute 'revoke usage on schema cron from csv_import_worker';
   end if;
 end;
 $rollback$;

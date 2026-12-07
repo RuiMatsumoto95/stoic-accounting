@@ -265,6 +265,15 @@ begin
     where id = p_batch_id and company_id = p_company_id and committed_at is null for no key update;
   if not found then raise exception using errcode = 'P0001', message = 'CSV_IMPORT_BATCH_NOT_PENDING'; end if;
 
+  -- numeric(15,2) に変換する前に、画面と同じ形式で検査する。
+  if exists (
+    select from jsonb_each_text(p_changes) as changes(key, value)
+    where key in ('raw_debit_amount', 'raw_credit_amount')
+      and (value is null or value !~ '^[0-9]{1,13}([.][0-9]{1,2})?$')
+  ) then
+    raise exception using errcode = 'P0001', message = 'INVALID_STAGING_ROWS';
+  end if;
+
   update public.import_staging s set (
     raw_debit_amount, raw_credit_amount, predicted_account_id, counter_account_id,
     debit_sub_account_id, credit_sub_account_id, debit_tax_code_id, credit_tax_code_id
@@ -677,8 +686,7 @@ begin
     return;
   exception when query_canceled then
     get stacked diagnostics v_state = returned_sqlstate, v_message = message_text;
-    v_code := case when current_setting('lc_messages') = 'C'
-      and v_message = 'canceling statement due to statement timeout' then 'CSV_IMPORT_WORKER_TIMEOUT'
+    v_code := case when v_message collate "C" = 'canceling statement due to statement timeout' then 'CSV_IMPORT_WORKER_TIMEOUT'
       else 'CSV_IMPORT_WORKER_QUERY_CANCELLED' end;
   when others then
     get stacked diagnostics v_state = returned_sqlstate, v_message = message_text, v_detail = pg_exception_detail;
@@ -767,17 +775,40 @@ grant execute on procedure public.csv_import_worker_tick() to csv_import_worker;
 
 -- 拡張のない隔離検証DBでは専用ロールの直接 CALL で検証する。
 do $migration$
+declare
+  v_grant_schedule boolean;
 begin
   if not exists (select from pg_catalog.pg_extension where extname = 'pg_cron') then
     raise notice 'pg_cron unavailable; CSV import jobs were not scheduled';
     return;
   end if;
+  if not pg_catalog.has_schema_privilege(current_user, 'cron', 'USAGE WITH GRANT OPTION') then
+    raise exception 'Grant option for USAGE on schema cron is required';
+  end if;
+  v_grant_schedule := not pg_catalog.has_function_privilege('csv_import_worker', 'cron.schedule(text,text,text)', 'EXECUTE');
+  if v_grant_schedule and not pg_catalog.has_function_privilege(current_user, 'cron.schedule(text,text,text)', 'EXECUTE WITH GRANT OPTION') then
+    raise exception 'EXECUTE on cron.schedule is unavailable to the worker and cannot be granted';
+  end if;
+  if not pg_catalog.has_function_privilege('csv_import_worker', 'cron.unschedule(text)', 'EXECUTE')
+     and not pg_catalog.has_function_privilege(current_user, 'cron.unschedule(text)', 'EXECUTE WITH GRANT OPTION') then
+    raise exception 'EXECUTE on cron.unschedule is unavailable to the worker and cannot be granted for rollback';
+  end if;
+
   execute 'grant usage on schema cron to csv_import_worker';
-  execute 'grant execute on function cron.schedule(text, text, text) to csv_import_worker';
-  execute 'grant execute on function cron.unschedule(text) to csv_import_worker';
+  if v_grant_schedule then
+    execute 'grant execute on function cron.schedule(text, text, text) to csv_import_worker';
+  end if;
   execute 'set local role csv_import_worker';
   execute $cron$select cron.schedule('csv-import-worker', '10 seconds', 'CALL public.csv_import_worker_tick()')$cron$;
   execute 'reset role';
+  if v_grant_schedule then
+    execute 'revoke execute on function cron.schedule(text, text, text) from csv_import_worker';
+  end if;
+  -- PUBLIC の EXECUTE は他の用途でも使うため、専用ロールのスキーマ使用権を閉じる。
+  execute 'revoke usage on schema cron from csv_import_worker';
+  if pg_catalog.has_schema_privilege('csv_import_worker', 'cron', 'USAGE') then
+    raise exception 'The CSV import worker still has effective USAGE on schema cron';
+  end if;
   execute $cron$select cron.schedule('csv-import-worker-log-cleanup', '17 3 * * *',
     $$delete from cron.job_run_details where start_time < now() - interval '7 days'$$)$cron$;
   execute $cron$select cron.schedule('csv-import-upload-cleanup', '37 * * * *', 'select public.csv_import_cleanup_uploads()')$cron$;

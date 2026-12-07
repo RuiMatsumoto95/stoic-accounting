@@ -20,6 +20,8 @@ declare
   v_rows jsonb;
   v_hash text := repeat('a', 64);
   v_case record;
+  v_amount_column text;
+  v_invalid_amount jsonb;
 begin
   create function pg_temp.expect_csv_worker_error(p_sql text, p_code text) returns void language plpgsql as $helper$
   begin
@@ -36,6 +38,7 @@ begin
       when 'csv-worker-deferred' then raise check_violation using message = 'fixture deferred constraint';
       when 'csv-worker-timeout' then raise query_canceled using message = 'canceling statement due to statement timeout';
       when 'csv-worker-cancel' then raise query_canceled using message = 'canceling statement due to user request';
+      when 'csv-worker-other-cancel' then raise query_canceled using message = 'canceling statement due to statement timeout (fixture)';
       else null;
     end case;
     return null;
@@ -63,6 +66,14 @@ begin
   assert (select bool_and(relrowsecurity) from pg_class where oid in (
     'public.csv_import_jobs'::regclass, 'public.csv_import_background_settings'::regclass)), '受付・設定のRLS';
   assert has_column_privilege('anon', 'public.import_staging', 'raw_debit_amount', 'UPDATE') = v_direct, '適用段階ごとの直接更新権限';
+  if exists (select from pg_extension where extname = 'pg_cron') then
+    assert not has_schema_privilege('csv_import_worker', 'cron', 'USAGE'), 'Cronスキーマの使用権は登録後に残らない';
+    assert not exists (
+      select from pg_proc p cross join lateral aclexplode(p.proacl) a
+      where p.oid in ('cron.schedule(text,text,text)'::regprocedure, 'cron.unschedule(text)'::regprocedure)
+        and a.grantee = 'csv_import_worker'::regrole and a.privilege_type = 'EXECUTE'
+    ), 'Cronの登録・解除の直接EXECUTEは残らない';
+  end if;
 
   v_company := (public.create_company('CSVワーカー検証 ' || gen_random_uuid(), 'CORPORATION', 'EXEMPT', '2099-01-01', '2099-12-31')->>'company_id')::uuid;
   v_other_company := (public.create_company('CSVワーカー別会社 ' || gen_random_uuid(), 'CORPORATION', 'EXEMPT', '2099-01-01', '2099-12-31')->>'company_id')::uuid;
@@ -82,7 +93,18 @@ begin
     update public.import_staging set raw_debit_amount = 20 where id = v_second;
     assert found, '初回適用後も旧アプリの編集が成功';
   end if;
-  assert public.edit_csv_import_staging_row(v_company, v_batch, v_second, '{"raw_debit_amount":"25"}') = 1, '編集で版が進む';
+  assert public.edit_csv_import_staging_row(v_company, v_batch, v_second,
+    '{"raw_debit_amount":"9999999999999.25","raw_credit_amount":"0.00"}') = 1, '画面と同じ金額文字列で編集でき、版が進む';
+  foreach v_amount_column in array array['raw_debit_amount', 'raw_credit_amount'] loop
+    for v_invalid_amount in
+      select value from jsonb_array_elements('[1.239,"1.230",-1,"-0.01","NaN","Infinity","abc","",null,false,[1]]')
+    loop
+      perform pg_temp.expect_csv_worker_error(format('select public.edit_csv_import_staging_row(%L,%L,%L,%L)',
+        v_company, v_batch, v_second, jsonb_build_object(v_amount_column, v_invalid_amount)), 'INVALID_STAGING_ROWS');
+    end loop;
+  end loop;
+  assert (select raw_debit_amount = 9999999999999.25 and raw_credit_amount = 0 from public.import_staging where id = v_second),
+    '有効な金額を桁まで保持し、拒否した編集では金額が変わらない';
   perform pg_temp.expect_csv_worker_error(format('select public.edit_csv_import_staging_row(%L,%L,%L,%L)',
     v_company, v_batch, v_second, '{"is_processed":true}'), 'INVALID_STAGING_ROWS');
   assert public.read_csv_import_staging_revision(v_company, v_batch) = 1, '失敗した編集で版が進まない';
@@ -145,7 +167,8 @@ begin
     ('csv-worker-bad-date', '2099/02/31', 'INVALID_DATE', 'P0001', 7),
     ('csv-worker-deferred', '2099-01-03', 'CSV_IMPORT_REGISTRATION_FAILED', '23514', null),
     ('csv-worker-timeout', '2099-01-03', 'CSV_IMPORT_WORKER_TIMEOUT', '57014', null),
-    ('csv-worker-cancel', '2099-01-03', 'CSV_IMPORT_WORKER_QUERY_CANCELLED', '57014', null)
+    ('csv-worker-cancel', '2099-01-03', 'CSV_IMPORT_WORKER_QUERY_CANCELLED', '57014', null),
+    ('csv-worker-other-cancel', '2099-01-03', 'CSV_IMPORT_WORKER_QUERY_CANCELLED', '57014', null)
   ) t(description, raw_date, code, state, source_row) loop
     set constraints all deferred;
     insert into public.import_staging (company_id, raw_date, raw_description, raw_debit_amount, predicted_account_id, counter_account_id, source_row)
@@ -154,9 +177,7 @@ begin
     v_job_id := (public.enqueue_csv_import_job(v_company, v_period, v_batch, array[v_first], null, 0, gen_random_uuid())->>'id')::uuid;
     assert public.csv_import_worker_claim() = v_job_id;
     perform public.csv_import_worker_run(v_job_id);
-    assert (select status = 'FAILED' and error_code = case
-                when v_case.code = 'CSV_IMPORT_WORKER_TIMEOUT' and current_setting('lc_messages') <> 'C'
-                  then 'CSV_IMPORT_WORKER_QUERY_CANCELLED' else v_case.code end
+    assert (select status = 'FAILED' and error_code = v_case.code
               and error_sqlstate = v_case.state and error_source_row is not distinct from v_case.source_row
             from public.csv_import_jobs where id = v_job_id), v_case.description;
     assert not exists (select from public.journal_entries where csv_import_batch_id = v_batch), '失敗した仕訳';
