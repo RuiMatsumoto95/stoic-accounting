@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-07 @ 0a2a3bd # 段階2のCSV画面を隔離DBで確認
+verified: 2026-12-08 @ b18d46d # 受付の定期取得とタブ表示時の動作を確認
 code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-import-performance.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql, lib/csv-import-jobs.ts, contexts/CsvImportJobsContext.tsx]
 related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md, ../60-testing/manual-verification.md, ADR-0016, ADR-0017, ADR-0021]
 ---
@@ -90,7 +90,7 @@ related: [README.md, settings.md, journals.md, opening-balances.md, ../20-databa
 
 実際のワーカーの成功・時間切れ・回収を対象環境で確認し、DBの設定を有効にすると「その場で完了」と「受付」をトグルで選べる。初回は同期、以後は前回の選択を使う。同期の時間切れを照会して未確定を確認できた場合は、同じバッチを受付に回せる。 [有効化手順](../40-decisions/ADR-0021-csv-import-background-registration.md#段階2の適用と有効化)
 
-受付後は3秒おきに状態を取得する。開き直したときは作業中の会社の有効な受付が表示され、バッチを選ぶと直近の完了・失敗・取消を確認できる。完了時は照合結果に進み、失敗時は理由と特定できる元CSVの行番号を表示する。取消は実行待ちの間に限る。受付中のバッチは編集・破棄を停止し、同じ期へのCSV読込と同期本登録も停止する。
+タブの表示中は受付状態を3秒おきに取得する。非表示の間は取得を止め、表示に戻った直後に再取得する。取得内容と失敗の有無が前回と同じ場合は画面の状態を維持する。開き直したときは作業中の会社の有効な受付が表示され、バッチを選ぶと直近の完了・失敗・取消を確認できる。完了時は照合結果に進み、失敗時は理由と特定できる元CSVの行番号を表示する。取消は実行待ちの間に限る。受付中のバッチは編集・破棄を停止し、同じ期へのCSV読込と同期本登録も停止する。
 
 受付の応答が不明なら、そのタブの `sessionStorage` に保存した会社・バッチ別の依頼UUIDと送信内容を使う。再読込時は同じUUIDで照会し、再試行時も照会を先に行う。失敗・取消後に再確認して受け付け直すときは新しいUUIDを発行する。 [受付と結果照会の設計](../40-decisions/ADR-0021-csv-import-background-registration.md#受付の再送と結果照会)
 
