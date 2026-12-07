@@ -35,6 +35,10 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn() } }))
 vi.mock('@/contexts/CompanyContext', () => ({ useCompany: () => ({ id: 'c' }) }))
+vi.mock('@/contexts/CsvImportJobsContext', () => ({
+  useCsvImportPeriodInProgress: () => false,
+  useCompanyCsvImportJobs: () => ({ failed: false }),
+}))
 vi.mock('@/contexts/FiscalPeriodContext', () => ({
   useCurrentPeriod: () => ({ period: { id: 'p', name: '試験期', start_date: '2026-04-01', end_date: '2027-03-31', closed_at: null } }),
 }))

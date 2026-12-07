@@ -6,6 +6,7 @@ import { DisplaySettingsProvider } from "@/contexts/DisplaySettingsContext";
 import { FiscalPeriodProvider } from "@/contexts/FiscalPeriodContext";
 import { ToastProvider } from "@/lib/toast";
 import { CompanyProvider } from "@/contexts/CompanyContext";
+import { CsvImportJobsProvider } from "@/contexts/CsvImportJobsContext";
 
 export const metadata: Metadata = {
   title: "Stoic Accounting",
@@ -28,7 +29,9 @@ export default function RootLayout({
                   <CompanySwitcher />
                   <NavLinks />
                 </header>
-                <main className="flex-1">{children}</main>
+                <CsvImportJobsProvider>
+                  <main className="flex-1">{children}</main>
+                </CsvImportJobsProvider>
               </ToastProvider>
             </FiscalPeriodProvider>
           </CompanyProvider>

@@ -1,10 +1,10 @@
 import { Fragment, memo, useMemo, useRef, useState } from 'react'
-import { supabase } from '@/lib/supabase'
 import { useCompany } from '@/contexts/CompanyContext'
 import { assertActiveCompany } from '@/lib/company-guard'
 import { Button } from '@/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
 import type { StagingRow } from '@/lib/csv-import'
+import { editCsvImportStagingRow, type StagingRowChanges } from '@/lib/csv-import-jobs'
 import { getStagingPage, type StagingEntry } from '@/lib/csv-import-groups'
 import { excludeCsvImportEntry } from '@/lib/csv-import-batches'
 import { isAppError } from '@/lib/errors'
@@ -101,13 +101,8 @@ export default memo(function StagingTable({ batchId, entries, accounts, taxCodes
     })
   }
 
-  const updateRow = (id: string, values: Partial<Omit<StagingRow, 'raw_debit_amount' | 'raw_credit_amount'>> & {
-    raw_debit_amount?: string; raw_credit_amount?: string
-  }, failureMessage: string) => persist(async () => {
-    const { data, error } = await supabase.from('import_staging').update(values)
-      .eq('company_id', company.id).eq('csv_import_batch_id', batchId).not('is_processed', 'is', true)
-      .eq('id', id).select('id')
-    if (error || !data || data.length !== 1) throw new Error(failureMessage)
+  const updateRow = (id: string, values: StagingRowChanges, failureMessage: string) => persist(async () => {
+    await editCsvImportStagingRow(company.id, batchId, id, values)
   }, failureMessage)
 
   const handleDelete = (entry: StagingEntry) => {

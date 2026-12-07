@@ -392,8 +392,9 @@ function cleanInput(text: string): string {
 
 // --- Staging ---
 
-export function fetchStagingRows(companyId: string): Promise<StagingRow[]> {
-  return readAllCountedPages<StagingRow>((from, to) => supabase.from('import_staging')
+export function fetchStagingRows(companyId: string, batchId?: string | null, signal?: AbortSignal): Promise<StagingRow[]> {
+  return readAllCountedPages<StagingRow>((from, to) => {
+    let query = supabase.from('import_staging')
     .select('*', { count: 'exact' })
     .eq('company_id', companyId)
     .not('is_processed', 'is', true)
@@ -401,5 +402,9 @@ export function fetchStagingRows(companyId: string): Promise<StagingRow[]> {
     .order('created_at', { ascending: true, nullsFirst: true })
     .order('source_row', { ascending: true, nullsFirst: false })
     .order('id', { ascending: true })
-    .range(from, to))
+    .range(from, to)
+    if (batchId === null) query = query.is('csv_import_batch_id', null)
+    if (batchId) query = query.eq('csv_import_batch_id', batchId)
+    return signal ? query.abortSignal(signal) : query
+  })
 }

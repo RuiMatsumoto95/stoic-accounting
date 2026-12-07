@@ -14,6 +14,7 @@ import InlineJournalForm from '@/components/journals/InlineJournalForm'
 import type { InlineJournalFormHandle } from '@/components/journals/InlineJournalForm'
 import { Account } from '@/components/journals/JournalLineRow'
 import { useCurrentPeriod } from '@/contexts/FiscalPeriodContext'
+import { useCompanyCsvImportJobs, useCsvImportPeriodInProgress } from '@/contexts/CsvImportJobsContext'
 import { getTaxMethod, getAllTaxCodes, TaxMethod, TaxCode } from '@/lib/tax-codes'
 import JournalSearch, { SearchParams, EMPTY_SEARCH } from '@/components/journals/JournalSearch'
 import JournalPrint from '@/components/journals/JournalPrint'
@@ -60,7 +61,9 @@ function JournalsContent() {
   const company = useCompany()
   const { period } = useCurrentPeriod()
   const closed = isPeriodClosed(period)
-  const saveJournalEdit = useJournalEditSave(company.id, closed)
+  const saveJournalEdit = useJournalEditSave(company.id, closed, period?.id)
+  const csvImportInProgress = useCsvImportPeriodInProgress(period?.id)
+  const { failed: csvImportStatusFailed } = useCompanyCsvImportJobs()
   const router = useRouter()
   const searchParamsUrl = useSearchParams()
   const toast = useToast()
@@ -622,6 +625,8 @@ function JournalsContent() {
 
       <div className="mb-4 no-print"><OpeningBalanceImpactNotice companyId={company.id} periodId={period?.id ?? null} /></div>
       <div className="mb-4 no-print"><PeriodClosedNotice period={period} /></div>
+      {csvImportInProgress && <p role="status" className="mb-3 text-sm no-print">{ERROR_CODES.CSV_IMPORT_IN_PROGRESS.message}</p>}
+      {csvImportStatusFailed && <p role="alert" className="mb-3 text-sm no-print">CSV本登録の受付状況を取得できませんでした。再取得します。</p>}
       {showForm && (
         <div className="no-print">
           <JournalForm

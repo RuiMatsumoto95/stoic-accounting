@@ -3,6 +3,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { supabase } from '@/lib/supabase'
 import { useCompany } from '@/contexts/CompanyContext'
+import { useCompanyCsvImportJobs, useCsvImportJobList, useCsvImportPeriodInProgress } from '@/contexts/CsvImportJobsContext'
 import { assertActiveCompany } from '@/lib/company-guard'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -29,6 +30,13 @@ import { getAllPeriods, type FiscalPeriod } from '@/lib/fiscal-period'
 import { formatJournalTimestamp } from '@/lib/journal-metadata'
 import { CSV_IMPORT_REJECTION_NOTE } from '@/lib/csv-import-output'
 import {
+  canCancelCsvImportJob, cancelCsvImportJob, canSwitchTimedOutCsvImport, chooseCsvImportRoute,
+  clearCsvImportJobRequest, csvImportJobStatus, describeCsvImportJobFailure,
+  isActiveCsvImportJob, isUnknownCsvImportJobResponse, loadCsvImportJobRequest, readCsvImportBackgroundEnabled,
+  readCsvImportJobs, readCsvImportPreference, readCsvImportReview, saveCsvImportJobRequest, saveCsvImportPreference, submitCsvImportJob,
+  type CsvImportJob, type CsvImportJobRequest,
+} from '@/lib/csv-import-jobs'
+import {
   adoptLegacyCsvImport, confirmCsvImportResult, discardCsvImportBatch, getPendingCsvImportBatchId, isCsvImportDuplicateError,
   readCsvImportBatch, readCsvImportBatches, readCsvImportDuplicate, type CsvImportBatch,
   type CsvImportDuplicate, type CsvImportTarget,
@@ -53,6 +61,8 @@ export default function CsvImportPage() {
   const company = useCompany()
   const { period } = useCurrentPeriod()
   const closed = isPeriodClosed(period)
+  const companyJobs = useCompanyCsvImportJobs()
+  const uploadBlocked = useCsvImportPeriodInProgress(period?.id)
   const toast = useToast()
   const notifyError = toast.error
   const [accounts, setAccounts] = useState<Account[]>([])
@@ -72,17 +82,28 @@ export default function CsvImportPage() {
   const [result, setResult] = useState<CsvImportBatch | null>(null)
   const [resultError, setResultError] = useState('')
   const [recovery, setRecovery] = useState<(CsvImportTarget & { timedOut?: true }) | null>(null)
-  const [timedOutBatches, setTimedOutBatches] = useState(() => new Set<string>())
+  const [timedOutBatches, setTimedOutBatches] = useState(() => new Map<string, string | null>())
   const [recovering, setRecovering] = useState(false)
   const [registrationWarning, setRegistrationWarning] = useState<{ batchId: string; duplicate: CsvImportDuplicate } | null>(null)
   const [stagingStatus, setStagingStatus] = useState<'loading' | 'ready' | 'error'>('loading')
-  const [stagingRequest] = useState(createRequestGeneration)
+  const stagingRequest = useRef<AbortController | null>(null)
   const [stagingWrite, setStagingWrite] = useState<'edit' | 'register' | null>(null)
   const writing = useRef(false)
   const [uploading, setUploading] = useState(false)
   const uploadInProgress = useRef(false)
   const [mappingRules, setMappingRules] = useState<MappingRule[]>([])
   const [registerError, setRegisterError] = useState('')
+  const [backgroundEnabled, setBackgroundEnabled] = useState(false)
+  const [preference, setPreference] = useState<string | null>(null)
+  const [trackedBatchId, setTrackedBatchId] = useState<string>()
+  const [actionJob, setActionJob] = useState<CsvImportJob | null>(null)
+  const [savedRequest, setSavedRequest] = useState<CsvImportJobRequest | null>(null)
+  const [receiptError, setReceiptError] = useState('')
+  const [reviewVersion, setReviewVersion] = useState(0)
+  const [review, setReview] = useState<{ batchId: string; rows: StagingRow[]; revision: number } | null>(null)
+  const [reviewError, setReviewError] = useState('')
+  const [reviewLoading, setReviewLoading] = useState(false)
+  const openingResult = useRef<string | null>(null)
 
   // ルール追加フォーム
   const [newKeyword, setNewKeyword] = useState('')
@@ -120,19 +141,21 @@ export default function CsvImportPage() {
   }, [notifyError])
 
   const fetchStaging = useCallback(async () => {
-    const request = stagingRequest.next()
+    stagingRequest.current?.abort()
+    const request = new AbortController()
+    stagingRequest.current = request
     try {
       const finishFetch = startCsvImportMeasure('staging-fetch')
       let results
       try {
         results = await Promise.all([
-          fetchStagingRows(company.id), readCsvImportBatches(company.id), getAllPeriods(company.id),
+          fetchStagingRows(company.id, null, request.signal), readCsvImportBatches(company.id, request.signal), getAllPeriods(company.id, request.signal),
         ])
       } finally {
         finishFetch()
       }
       const [rows, fetchedBatches, fetchedPeriods] = results
-      if (!stagingRequest.isCurrent(request)) return
+      if (request.signal.aborted) return
       const fetchedPending = fetchedBatches.filter(batch => !batch.committed_at)
       setStagingRows(rows)
       setBatches(fetchedBatches)
@@ -140,11 +163,11 @@ export default function CsvImportPage() {
       setPeriods(fetchedPeriods)
       setStagingStatus('ready')
     } catch {
-      if (!stagingRequest.isCurrent(request)) return
+      if (request.signal.aborted) return
       setStagingStatus('error')
       notifyError('取込データを取得できませんでした')
     }
-  }, [company.id, notifyError, stagingRequest])
+  }, [company.id, notifyError])
 
   const fetchMappingRules = useCallback(async () => {
     const { data, error } = await supabase
@@ -176,12 +199,13 @@ export default function CsvImportPage() {
     fetchUploads()
     return () => {
       accountsRequest.invalidate()
-      stagingRequest.invalidate()
+      stagingRequest.current?.abort()
       uploadsRequest.invalidate()
     }
-  }, [accountsRequest, fetchAccounts, fetchTaxCodes, fetchStaging, fetchMappingRules, fetchUploads, stagingRequest, uploadsRequest])
+  }, [accountsRequest, fetchAccounts, fetchTaxCodes, fetchStaging, fetchMappingRules, fetchUploads, uploadsRequest])
 
   const refreshStaging = useCallback(() => {
+    setReviewVersion(version => version + 1)
     setStagingStatus('loading')
     return fetchStaging()
   }, [fetchStaging])
@@ -201,12 +225,76 @@ export default function CsvImportPage() {
   const openPeriods = periods.filter(item => !item.closed_at)
   const legacyPeriod = openPeriods.find(item => item.id === (legacyPeriodId || period?.id))
   const batchId = selectedBatch?.id
-  const entries = useMemo(() => groupStagingRows(stagingRows.filter(row => batchId && row.csv_import_batch_id === batchId)), [stagingRows, batchId])
-  const legacyEntries = useMemo(() => groupStagingRows(stagingRows.filter(row => !row.csv_import_batch_id)), [stagingRows])
+  const batchJobId = trackedBatchId ?? batchId
+  const batchJobs = useCsvImportJobList(company.id, batchJobId, Boolean(batchJobId))
+  const fetchedJob = batchJobs.jobs?.find(isActiveCsvImportJob) ?? batchJobs.jobs?.[0]
+  const localJob = actionJob?.batch_id === batchJobId ? actionJob : null
+  const displayedJob = localJob && (!fetchedJob || (isActiveCsvImportJob(fetchedJob) && localJob.id === fetchedJob.id && !isActiveCsvImportJob(localJob))
+    || (localJob.id !== fetchedJob.id && isActiveCsvImportJob(localJob) && !isActiveCsvImportJob(fetchedJob))) ? localJob : fetchedJob
+  const selectedJobActive = Boolean((displayedJob && displayedJob.batch_id === batchId && isActiveCsvImportJob(displayedJob))
+    || companyJobs.jobs?.some(job => job.batch_id === batchId && isActiveCsvImportJob(job)))
+  const selectedPeriodBusy = useCsvImportPeriodInProgress(selectedBatch?.period_id)
+  const legacyBlocked = useCsvImportPeriodInProgress(legacyPeriod?.id)
+  const entries = useMemo(() => groupStagingRows(review?.batchId === batchId ? review?.rows ?? [] : []), [review, batchId])
+  const legacyEntries = useMemo(() => groupStagingRows(stagingRows), [stagingRows])
   const registrationIssue = useMemo(() => getStagingRegistrationIssue(entries), [entries])
   const writesDisabled = uploading || stagingWrite !== null || stagingStatus !== 'ready'
+  const reviewReady = Boolean(review?.batchId === batchId && review && !reviewError && !reviewLoading)
+  const requestForBatch = savedRequest?.batchId === batchId ? savedRequest : null
+  const backgroundSelected = chooseCsvImportRoute(backgroundEnabled, preference) === 'background'
   const registrationTimedOut = batchId !== undefined && timedOutBatches.has(batchId)
   const timeoutResultPending = recovery?.timedOut === true && recovery.batchId === batchId
+
+  useEffect(() => {
+    const controller = new AbortController()
+    void readCsvImportBackgroundEnabled(controller.signal).then(enabled => {
+      if (controller.signal.aborted) return
+      setBackgroundEnabled(enabled)
+      if (enabled) {
+        try { setPreference(readCsvImportPreference(localStorage)) } catch { /* 保存設定なし */ }
+      }
+    }).catch(() => { if (!controller.signal.aborted) setBackgroundEnabled(false) })
+    return () => controller.abort()
+  }, [])
+
+  useEffect(() => {
+    if (!batchId) return
+    const controller = new AbortController()
+    setReviewLoading(true)
+    setReviewError('')
+    void readCsvImportReview(company.id, batchId, controller.signal).then(snapshot => {
+      if (!controller.signal.aborted) setReview({ ...snapshot, batchId })
+    }).catch(error => {
+      if (!controller.signal.aborted) setReviewError(isAppError(error) ? error.message : '確認用データを取得できませんでした。')
+    }).finally(() => {
+      if (!controller.signal.aborted) setReviewLoading(false)
+    })
+    return () => controller.abort()
+  }, [batchId, company.id, reviewVersion])
+
+  useEffect(() => {
+    if (!batchId) return
+    const controller = new AbortController()
+    setReceiptError('')
+    try {
+      const request = loadCsvImportJobRequest(sessionStorage, company.id, batchId)
+      setSavedRequest(request)
+      if (request) void readCsvImportJobs(request, controller.signal).then(([job]) => {
+        if (controller.signal.aborted || !job) return
+        clearCsvImportJobRequest(sessionStorage, request)
+        setSavedRequest(null)
+        setActionJob(job)
+        setTrackedBatchId(job.batch_id)
+        batchJobs.refresh()
+        companyJobs.refresh()
+      }).catch(() => {
+        if (!controller.signal.aborted) setReceiptError('受付結果を取得できませんでした。再取得してください。')
+      })
+    } catch {
+      setReceiptError('送信中の依頼情報を読み込めませんでした。')
+    }
+    return () => controller.abort()
+  }, [batchId, company.id, batchJobs.refresh, companyJobs.refresh])
 
   const runStagingWrite = useCallback(async (kind: 'edit' | 'register', write: () => Promise<void>) => {
     if (stagingStatus !== 'ready' || writing.current || uploadInProgress.current) return
@@ -226,27 +314,110 @@ export default function CsvImportPage() {
   }, [notifyError, refreshStaging, stagingStatus])
 
   const handleStagingEdit = useCallback((write: () => Promise<void>) => {
-    if (selectedPeriodOpen) void runStagingWrite('edit', write)
-  }, [runStagingWrite, selectedPeriodOpen])
+    if (selectedPeriodOpen && reviewReady && !selectedJobActive && !requestForBatch) void runStagingWrite('edit', write)
+  }, [runStagingWrite, selectedPeriodOpen, reviewReady, selectedJobActive, requestForBatch])
 
-  const showResult = (batch: CsvImportBatch) => {
+  const showResult = useCallback((batch: CsvImportBatch) => {
     setResultError('')
     setResult(batch)
     setRecovery(previous => previous?.batchId === batch.id ? null : previous)
+  }, [])
+
+  const openJobResult = useCallback(async (job: CsvImportJob, signal?: AbortSignal) => {
+    setResultError('')
+    try {
+      const batch = await readCsvImportBatch(company.id, job.batch_id, signal)
+      signal?.throwIfAborted()
+      showResult(confirmCsvImportResult(batch, { companyId: company.id, periodId: job.period_id, batchId: job.batch_id }))
+      openingResult.current = job.id
+      setTimedOutBatches(previous => {
+        const next = new Map(previous)
+        next.delete(job.batch_id)
+        return next
+      })
+      await refreshStaging()
+    } catch {
+      if (!signal?.aborted) setResultError('本登録結果を取得できませんでした。再取得してください。')
+    }
+  }, [company.id, refreshStaging, showResult])
+
+  useEffect(() => {
+    if (!displayedJob || displayedJob.status !== 'SUCCEEDED' || openingResult.current === displayedJob.id) return
+    const controller = new AbortController()
+    void openJobResult(displayedJob, controller.signal)
+    return () => controller.abort()
+  }, [displayedJob?.id, displayedJob?.status, openJobResult]) // 同じ受付を定期照会するたびに結果を読み直さない。
+
+  const recordRegistrationTimeout = (target: CsvImportTarget) => {
+    setTimedOutBatches(previous => new Map(previous).set(target.batchId, target.confirmedBatchId ?? null))
+    setRecovery(previous => previous?.batchId === target.batchId ? null : previous)
   }
 
-  const recordRegistrationTimeout = (id: string) => {
-    setTimedOutBatches(previous => new Set(previous).add(id))
-    setRecovery(previous => previous?.batchId === id ? null : previous)
+  const submitBackground = async (target: CsvImportTarget, retry?: CsvImportJobRequest) => {
+    setReceiptError('')
+    let request = retry
+    if (!request) {
+      if (!review || review.batchId !== target.batchId) return
+      request = {
+        ...target, revision: review.revision, requestId: crypto.randomUUID(),
+        stagingIds: entries.flatMap(entry => entry.rows.map(row => row.id)),
+      }
+    }
+    try {
+      saveCsvImportJobRequest(sessionStorage, request)
+    } catch {
+      setReceiptError('依頼情報をブラウザーに保存できませんでした。')
+      return
+    }
+    setSavedRequest(request)
+    setTrackedBatchId(request.batchId)
+    try {
+      const job = await submitCsvImportJob(request, Boolean(retry))
+      if (!job) {
+        setReceiptError('受付結果を確認できませんでした。同じ依頼の結果を再取得してください。')
+        return
+      }
+      clearCsvImportJobRequest(sessionStorage, request)
+      setSavedRequest(null)
+      setActionJob(job)
+      setTimedOutBatches(previous => {
+        const next = new Map(previous)
+        next.delete(request.batchId)
+        return next
+      })
+    } catch (error) {
+      if (isUnknownCsvImportJobResponse(error)) {
+        setReceiptError('受付結果を確認できませんでした。同じ依頼の結果を再取得してください。')
+        return
+      }
+      if (!isAppError(error) || error.code === ERROR_CODES.STALE_COMPANY.code) return
+      clearCsvImportJobRequest(sessionStorage, request)
+      setSavedRequest(null)
+      setRegisterError(error.message)
+    } finally {
+      companyJobs.refresh()
+      batchJobs.refresh()
+    }
   }
 
-  const handleRegister = (confirmedBatchId?: string) => {
-    if (!selectedBatch || !selectedPeriodOpen || registrationTimedOut || timeoutResultPending
+  const handleRegister = (confirmedBatchId?: string, timeOutSwitch = false) => {
+    const useBackground = timeOutSwitch || backgroundSelected
+    if (!selectedBatch || !selectedPeriodOpen || !reviewReady || selectedJobActive || timeoutResultPending || requestForBatch
+      || (registrationTimedOut && !timeOutSwitch) || (timeOutSwitch && !canSwitchTimedOutCsvImport(backgroundEnabled, registrationTimedOut))
+      || (!useBackground && selectedPeriodBusy)
       || (entries.length > 0 && registrationIssue !== null)) return
     const target = { companyId: company.id, periodId: selectedBatch.period_id, batchId: selectedBatch.id, confirmedBatchId }
     void runStagingWrite('register', async () => {
       setRegisterError('')
       setRegistrationWarning(null)
+      if (useBackground) {
+        if (displayedJob?.batch_id === target.batchId && displayedJob.error_code === ERROR_CODES.CSV_IMPORT_CONFIRM_DUPLICATE.code && !confirmedBatchId) {
+          const duplicate = await readCsvImportDuplicate(target.companyId, { batchId: target.batchId })
+          if (duplicate) { setRegistrationWarning({ batchId: target.batchId, duplicate }); return }
+        }
+        await submitBackground(target)
+        return
+      }
       try {
         const batch = await registerCsvImportWithRecovery(target, entries.flatMap(entry => entry.rows.map(row => row.id)))
         if (!batch) {
@@ -257,8 +428,9 @@ export default function CsvImportPage() {
         setSelectedBatchId(null)
         toast.success(`${batch.registered_entry_count}件の仕訳を登録しました。`)
       } catch (error) {
+        companyJobs.refresh()
         if (isAppError(error) && error.code === ERROR_CODES.CSV_IMPORT_TIMEOUT.code) {
-          recordRegistrationTimeout(target.batchId)
+          recordRegistrationTimeout(target)
           return
         }
         if (isAppError(error) && error.code === ERROR_CODES.CSV_IMPORT_TIMEOUT_RESULT_UNKNOWN.code) {
@@ -278,6 +450,17 @@ export default function CsvImportPage() {
     })
   }
 
+  const handleCancelJob = (job: CsvImportJob) => {
+    if (!canCancelCsvImportJob(job)) return
+    void runStagingWrite('register', async () => {
+      const latestJob = await cancelCsvImportJob(company.id, job.id)
+      if (latestJob) setActionJob(latestJob)
+      else setReceiptError('受付の状態を確認できませんでした。再取得してください。')
+      companyJobs.refresh()
+      batchJobs.refresh()
+    })
+  }
+
   const handleRecover = async () => {
     if (!recovery || recovering || writing.current) return
     setRecovering(true)
@@ -286,8 +469,12 @@ export default function CsvImportPage() {
       const batch = await readCsvImportBatch(recovery.companyId, recovery.batchId)
       if (!batch?.committed_at) {
         if (recovery.timedOut) {
-          recordRegistrationTimeout(recovery.batchId)
-          if (recovery.batchId !== batchId) setResultError(ERROR_CODES.CSV_IMPORT_TIMEOUT.message)
+          if (batch) {
+            recordRegistrationTimeout(recovery)
+            if (recovery.batchId !== batchId) setResultError(ERROR_CODES.CSV_IMPORT_TIMEOUT.message)
+          } else {
+            setResultError(ERROR_CODES.CSV_IMPORT_TIMEOUT_RESULT_UNKNOWN.message)
+          }
           return
         }
         setResultError('本登録結果はまだ確認できません。時間をおいて再取得するか、同じバッチで本登録を再試行してください。')
@@ -304,7 +491,7 @@ export default function CsvImportPage() {
   }
 
   const handleDiscard = () => {
-    if (!selectedBatch || !window.confirm('選択した未登録バッチと、その確認用データを破棄しますか？')) return
+    if (!selectedBatch || selectedJobActive || requestForBatch || !window.confirm('選択した未登録バッチと、その確認用データを破棄しますか？')) return
     const { id } = selectedBatch
     void runStagingWrite('edit', async () => {
       await discardCsvImportBatch(company.id, id)
@@ -317,12 +504,13 @@ export default function CsvImportPage() {
   }
 
   const handleAdoptLegacy = () => {
-    if (!legacyPeriod) return
+    if (!legacyPeriod || legacyBlocked) return
     const ids = legacyEntries.filter(entry => legacySelection.has(entry.rows[0].id)).flatMap(entry => entry.rows.map(row => row.id))
     if (ids.length === 0) return
     const target = { companyId: company.id, periodId: legacyPeriod.id, batchId: crypto.randomUUID() }
     void runStagingWrite('edit', async () => {
       await adoptLegacyCsvImport(target, ids)
+      setTrackedBatchId(target.batchId)
       setSelectedBatchId(target.batchId)
       setLegacySelection(new Set())
       setRegisterError('')
@@ -385,19 +573,48 @@ export default function CsvImportPage() {
 
       {/* アップロードエリア */}
       {/* 入力無効化は案内のため。保存時はDBの年度ロックが最終防御となる。 */}
-      <fieldset disabled={!period || closed || stagingWrite !== null} className="min-w-0">
+      {uploadBlocked && <p role="status" className="text-sm">{ERROR_CODES.CSV_IMPORT_IN_PROGRESS.message}</p>}
+      <fieldset disabled={!period || closed || uploadBlocked || stagingWrite !== null} className="min-w-0">
         <CsvUploader
           accounts={accounts}
           accountsStatus={accountsStatus}
           periodId={period?.id ?? null}
           periodLabel={periodLabel}
           discardedUploadIds={discardedUploadIds}
-          onUploaded={id => { setSelectedBatchId(id); setRegisterError(''); setRegistrationWarning(null); return refreshStaging() }}
+          onUploaded={id => { setSelectedBatchId(id); setTrackedBatchId(id); setRegisterError(''); setRegistrationWarning(null); return refreshStaging() }}
           onUploadFinished={async () => { await Promise.all([fetchAccounts(), fetchUploads()]) }}
           onUploadingChange={handleUploadingChange}
           onMappingRuleCreated={fetchMappingRules}
         />
       </fieldset>
+
+      {(companyJobs.failed || batchJobs.failed) && <p role="alert" className="text-sm text-destructive">
+        受付状況を取得できませんでした。取得済みの状態を保持して再取得します。
+      </p>}
+      {companyJobs.jobs?.length ? <section className="space-y-2 rounded border p-4">
+        <h2 className="font-semibold">本登録の受付</h2>
+        <ul className="space-y-2">
+          {companyJobs.jobs.filter(isActiveCsvImportJob).map(job => <li key={job.id} className="flex flex-wrap items-center gap-2 text-sm">
+            <span>{periodLabel(job.period_id)} ／ {csvImportJobStatus[job.status]} ／ {job.batch_id}</span>
+            <Button type="button" size="sm" variant="outline" disabled={writesDisabled} onClick={() => {
+              setTrackedBatchId(job.batch_id)
+              setSelectedBatchId(job.batch_id)
+            }}>取込バッチを確認</Button>
+          </li>)}
+        </ul>
+      </section> : null}
+      {displayedJob && <section className="space-y-2 rounded border p-4" aria-live="polite">
+        <h2 className="font-semibold">{csvImportJobStatus[displayedJob.status]}</h2>
+        <p className="break-all text-sm">{periodLabel(displayedJob.period_id)} ／ {displayedJob.batch_id}</p>
+        {displayedJob.status === 'FAILED' && <p role="alert" className="text-sm text-destructive">
+          {describeCsvImportJobFailure(displayedJob)}
+          {displayedJob.error_source_row !== null && `（元CSVの行番号 ${displayedJob.error_source_row}）`}
+        </p>}
+        {canCancelCsvImportJob(displayedJob) && <Button type="button" variant="outline" disabled={writesDisabled}
+          onClick={() => handleCancelJob(displayedJob)}>受付を取り消す</Button>}
+        {displayedJob.status === 'SUCCEEDED' && <Button type="button" variant="outline"
+          onClick={() => void openJobResult(displayedJob)}>本登録結果を取得</Button>}
+      </section>}
 
       {(uploads.length > 0 || uploadsFailed) && (
         <section className="space-y-2 rounded-lg border p-4">
@@ -523,6 +740,7 @@ export default function CsvImportPage() {
             <select id="csv-pending-batch" className="block max-w-full rounded border bg-background px-2 py-1 text-sm"
               value={selectedBatch?.id ?? ''} disabled={writesDisabled} onChange={event => {
                 setSelectedBatchId(event.target.value || null)
+                setTrackedBatchId(event.target.value || undefined)
                 setRegistrationWarning(null)
                 setRegisterError('')
               }}>
@@ -537,11 +755,16 @@ export default function CsvImportPage() {
         )}
         {selectedBatch && <>
           <div className="min-w-0 space-y-3">
-            <h3 className="font-medium">取込データ確認（{entries.length}件）</h3>
+            <h3 className="font-medium">取込データ確認{review?.batchId === batchId && `（${entries.length}件）`}</h3>
+            {reviewLoading && <p role="status" className="text-sm">確認用データを読み込み中です。</p>}
+            {reviewError && <div className="space-y-2">
+              <p role="alert" className="text-sm text-destructive">{reviewError}</p>
+              <Button variant="outline" onClick={() => setReviewVersion(v => v + 1)}>確認用データを再読み込み</Button>
+            </div>}
             {entries.length > 0 ? <StagingTable key={selectedBatch.id} batchId={selectedBatch.id} entries={entries} accounts={accounts} taxCodes={taxCodes}
-              editsDisabled={writesDisabled || !selectedPeriodOpen}
+              editsDisabled={writesDisabled || !selectedPeriodOpen || !reviewReady || selectedJobActive || Boolean(requestForBatch)}
               onWrite={handleStagingEdit} onError={notifyError} />
-              : <p className="text-sm text-muted-foreground">本登録する仕訳は0件です。除外された行の照合結果を確定できます。</p>}
+              : reviewReady && <p className="text-sm text-muted-foreground">本登録する仕訳は0件です。除外された行の照合結果を確定できます。</p>}
             {registrationIssue === 'missing-lines' && <p role="alert" className="text-sm text-amber-700">
               複合仕訳の明細が不足しています。「要確認のみ」で該当する仕訳を確認できます。
             </p>}
@@ -550,16 +773,37 @@ export default function CsvImportPage() {
             </p>}
           </div>
           {registrationTimedOut && <p role="alert" className="text-sm text-destructive">{ERROR_CODES.CSV_IMPORT_TIMEOUT.message}</p>}
-          {!registrationTimedOut && !timeoutResultPending && <fieldset disabled={writesDisabled || !selectedPeriodOpen} className="min-w-0">
+          {receiptError && <p role="alert" className="text-sm text-destructive">{receiptError}</p>}
+          {requestForBatch && <Button type="button" variant="outline" disabled={writesDisabled}
+            onClick={() => void runStagingWrite('register', () => submitBackground(requestForBatch, requestForBatch))}>
+            同じ依頼の結果を照会して再試行
+          </Button>}
+          {backgroundEnabled && !selectedJobActive && !requestForBatch && <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" role="switch" checked={backgroundSelected} disabled={writesDisabled}
+              onChange={event => {
+                const checked = event.target.checked
+                setPreference(String(checked))
+                try { saveCsvImportPreference(localStorage, checked) } catch { /* 今回の選択は維持する。 */ }
+              }} />
+            本登録を受付に回す
+          </label>}
+          {selectedPeriodBusy && !selectedJobActive && !backgroundSelected && <p role="status" className="text-sm">
+            {ERROR_CODES.CSV_IMPORT_IN_PROGRESS.message}
+          </p>}
+          {canSwitchTimedOutCsvImport(backgroundEnabled, registrationTimedOut) && !requestForBatch && !selectedJobActive &&
+            <Button type="button" disabled={writesDisabled || !reviewReady || !selectedPeriodOpen || registrationIssue !== null}
+              onClick={() => handleRegister(timedOutBatches.get(selectedBatch.id) ?? undefined, true)}>同じバッチを受付に回す</Button>}
+          {!registrationTimedOut && !timeoutResultPending && !selectedJobActive && !requestForBatch &&
+            <fieldset disabled={writesDisabled || !selectedPeriodOpen || !reviewReady || (!backgroundSelected && selectedPeriodBusy)} className="min-w-0">
             {registrationWarning?.batchId === selectedBatch.id
               ? <CsvDuplicateNotice duplicate={registrationWarning.duplicate} periodLabel={periodLabel(registrationWarning.duplicate.period_id)}
                 onConfirm={() => handleRegister(registrationWarning.duplicate.id)} onCancel={() => setRegistrationWarning(null)} />
               : <Button onClick={() => handleRegister()} disabled={!selectedPeriodOpen || (entries.length > 0 && registrationIssue !== null)}>
-                {stagingWrite === 'register' ? '登録中...' : recovery?.batchId === selectedBatch.id ? '本登録を再試行' : '本登録'}
+                {stagingWrite === 'register' ? '登録中...' : backgroundSelected ? '本登録を受け付ける' : recovery?.batchId === selectedBatch.id ? '本登録を再試行' : '本登録'}
               </Button>}
           </fieldset>}
           {registerError && <p role="alert" className="text-sm text-destructive">{registerError}</p>}
-          <Button type="button" variant="outline" onClick={handleDiscard} disabled={writesDisabled}>未登録バッチを破棄</Button>
+          <Button type="button" variant="outline" onClick={handleDiscard} disabled={writesDisabled || selectedJobActive || Boolean(requestForBatch)}>未登録バッチを破棄</Button>
         </>}
         {stagingStatus === 'ready' && legacyEntries.length > 0 && <fieldset disabled={writesDisabled} className="space-y-3 border-t pt-3">
           <h3 className="font-medium">会計期が未指定の既存取込</h3>
@@ -588,7 +832,8 @@ export default function CsvImportPage() {
               </label></li>
             })}
           </ul>
-          <Button type="button" variant="outline" onClick={handleAdoptLegacy} disabled={!legacyPeriod || legacySelection.size === 0}>
+          {legacyBlocked && <p role="status" className="text-sm">{ERROR_CODES.CSV_IMPORT_IN_PROGRESS.message}</p>}
+          <Button type="button" variant="outline" onClick={handleAdoptLegacy} disabled={!legacyPeriod || legacyBlocked || legacySelection.size === 0}>
             選んだ期の取込バッチにまとめる
           </Button>
         </fieldset>}
@@ -608,6 +853,7 @@ export default function CsvImportPage() {
             onChange={event => {
               const batch = completed.find(item => item.id === event.target.value)
               if (!batch) { setResult(null); setResultError(''); return }
+              setTrackedBatchId(batch.id)
               try {
                 showResult(confirmCsvImportResult(batch, { companyId: company.id, batchId: batch.id, periodId: batch.period_id }))
               } catch {

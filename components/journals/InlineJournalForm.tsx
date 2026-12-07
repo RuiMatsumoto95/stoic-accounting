@@ -13,11 +13,12 @@ import DateInput, { type DateInputStatusHandle } from './DateInput'
 import AccountCombobox from './AccountCombobox'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useCurrentPeriod } from '@/contexts/FiscalPeriodContext'
+import { useCsvImportPeriodInProgress } from '@/contexts/CsvImportJobsContext'
 import { resolveYearFromMonth } from '@/lib/fiscal-period'
 import { isPeriodClosed } from '@/lib/period-close-state'
 import { TaxCode, TaxMethod, filterTaxCodes } from '@/lib/tax-codes'
 import { useToast } from '@/lib/toast'
-import { isAppError } from '@/lib/errors'
+import { ERROR_CODES, isAppError } from '@/lib/errors'
 import { getInlineFormNavigateUpColumn } from '@/lib/inline-form-navigation'
 import { applyImeFreeAmountKey } from '@/lib/ime-free-input'
 import { isImeInput } from '@/lib/account-combobox-input'
@@ -54,6 +55,7 @@ const InlineJournalForm = forwardRef<InlineJournalFormHandle, Props>(
   function InlineJournalForm({ accounts, allTaxCodes, taxMethod, onNewAdd, onNewCommit, onNewRollback, onNavigateUp, duplicateRequest, onDuplicateApplied }, ref) {
     const company = useCompany()
     const { period } = useCurrentPeriod()
+    const csvImportInProgress = useCsvImportPeriodInProgress(period?.id)
     const toast = useToast()
 
     const [date, setDate] = useState('')
@@ -238,6 +240,7 @@ const InlineJournalForm = forwardRef<InlineJournalFormHandle, Props>(
     })
 
     const handleSubmit = async () => {
+      if (csvImportInProgress) { setErrorMessage(ERROR_CODES.CSV_IMPORT_IN_PROGRESS.message); return }
       if (isPeriodClosed(period)) { setErrorMessage('この期は確定済みです。設定画面で確定を解除してください。'); return }
       if (isSubmitting) return
       const syncedLines = syncCurrentAmounts()
@@ -619,7 +622,7 @@ const InlineJournalForm = forwardRef<InlineJournalFormHandle, Props>(
             </div>
           </div>
           <div role="cell" className={`${styles.formActions} no-print`} style={journalCellStyle('actions')}>
-            <Button className={`${styles.actionButton} ${styles.primaryAction}`} type="button" size="sm" onClick={handleSubmit} disabled={isSubmitting || isPeriodClosed(period)}>
+            <Button className={`${styles.actionButton} ${styles.primaryAction}`} type="button" size="sm" onClick={handleSubmit} disabled={isSubmitting || isPeriodClosed(period) || csvImportInProgress}>
               {isSubmitting ? '保存中...' : '保存'}
             </Button>
             <Button className={styles.actionButton} type="button" size="sm" variant="outline" onClick={handleClear}>クリア</Button>
