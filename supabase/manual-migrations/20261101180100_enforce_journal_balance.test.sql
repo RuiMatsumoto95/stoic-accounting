@@ -1,4 +1,4 @@
--- 1a（20261112120000_company_support.sql）適用後のDBが前提。
+-- ADR-0021 段階1の定義ダンプが前提。CSV本登録はフェーズEの5引数版を検査する。
 -- Migration B（20261101180100_enforce_journal_balance.sql）のテスト
 --
 -- 使い方: Supabase の SQL Editor にこのファイル全体を貼り付けて実行する（A のテストと同じ方式）。
@@ -25,6 +25,7 @@ declare
   v_e2     uuid;
   v_e3     uuid;
   v_s1     uuid;
+  v_batch  uuid;
   v_txt    text;
   v_msg    text;
   v_n      integer;
@@ -150,8 +151,10 @@ begin
 
   insert into import_staging (company_id, raw_date, raw_debit_amount, raw_description, predicted_account_id, counter_account_id)
   values (v_company, '2099-07-01', 120, 'ZZTEST CSV', v_cash, v_sales) returning id into v_s1;
+  v_batch := public.adopt_legacy_csv_import(v_company, v_period, gen_random_uuid(), array[v_s1]);
   v_total := v_total + 1;
-  v_txt := pg_temp.expect_ok_at_check(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s1]));
+  v_txt := pg_temp.expect_ok_at_check(format('select import_staging_entries(%L, %L, %L, %L::uuid[], null)',
+             v_company, v_period, v_batch, array[v_s1]));
   if v_txt is not null then v_fails := v_fails || ('OK-B5 CSV本登録: ' || v_txt); end if;
 
   v_total := v_total + 1;

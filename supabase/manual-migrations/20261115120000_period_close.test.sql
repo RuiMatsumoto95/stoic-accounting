@@ -2,7 +2,7 @@
 -- 使い方: Supabase SQL Editor に全体を貼って実行する（ローカルなら psql -f）。
 -- 全体を1トランザクションで実行し、最後に意図的な例外でロールバックする（データは残らない）。
 -- 結果は最後の ERROR メッセージ「TEST RESULT: ...」で確認する。ALL PASSED 以外は、失敗した項目名が列挙される。
--- 前提: 20261115120000_period_close.sql を適用済みであること。
+-- ADR-0021 段階1の定義ダンプが前提。CSV本登録はフェーズEの5引数版を検査する。
 
 BEGIN;
 
@@ -53,6 +53,7 @@ declare
   cA uuid; cB uuid; cC uuid; cD uuid; cE uuid; cF uuid; cG uuid;
   pE1 uuid; pF1 uuid; pF2 uuid; pF3 uuid; pG1 uuid; pG2 uuid; gcash uuid; gcarry uuid; fcarry uuid; fcash uuid; frev uuid; fexp uuid; sI1 uuid; sI2 uuid;
   pA1 uuid; pA2 uuid; pA3 uuid;
+  batch_closed uuid; batch_open uuid;
   pB1 uuid; pB2 uuid;
   pC1 uuid; pC2 uuid;
   pD1 uuid; pD2 uuid;
@@ -240,6 +241,14 @@ begin
   perform t_chk('C04 存在しない期の解除は PERIOD_NOT_FOUND', t_err(format('select reopen_fiscal_period(%L)', gen_random_uuid())) = 'PERIOD_NOT_FOUND');
   perform t_chk('C05 未確定の期の解除は PERIOD_NOT_CLOSED', t_err(format('select reopen_fiscal_period(%L)', pA1)) = 'PERIOD_NOT_CLOSED');
 
+  -- 確定済み期への本登録を試すため、期を確定する前に両方のバッチを準備する。
+  insert into import_staging (company_id, raw_date, raw_debit_amount, raw_credit_amount, raw_description, predicted_account_id, counter_account_id, is_processed)
+    values (cA, '2025-05-01', 100, 100, 'imp closed', acash, arev, false) returning id into sI1;
+  insert into import_staging (company_id, raw_date, raw_debit_amount, raw_credit_amount, raw_description, predicted_account_id, counter_account_id, is_processed)
+    values (cA, '2026-05-01', 100, 100, 'imp open', acash, arev, false) returning id into sI2;
+  batch_closed := public.adopt_legacy_csv_import(cA, pA1, gen_random_uuid(), array[sI1]);
+  batch_open := public.adopt_legacy_csv_import(cA, pA2, gen_random_uuid(), array[sI2]);
+
   set local role anon;
   v_res := close_fiscal_period(pA1, '2025年度の確定');
   reset role;
@@ -263,10 +272,6 @@ begin
   ----------------------------------------------------------------
   -- D. 確定済みの期への書き込みを拒否（anon ロールで実行）
   ----------------------------------------------------------------
-  insert into import_staging (company_id, raw_date, raw_debit_amount, raw_credit_amount, raw_description, predicted_account_id, counter_account_id, is_processed)
-    values (cA, '2025-05-01', 100, 100, 'imp closed', acash, arev, false) returning id into sI1;
-  insert into import_staging (company_id, raw_date, raw_debit_amount, raw_credit_amount, raw_description, predicted_account_id, counter_account_id, is_processed)
-    values (cA, '2026-05-01', 100, 100, 'imp open', acash, arev, false) returning id into sI2;
   set local role anon;
   perform t_chk('D01 新規仕訳(RPC)を拒否', t_err(format($q$select create_journal_entry(%L, '2025-05-01', 'x', null,
       jsonb_build_array(jsonb_build_object('side','DEBIT','account_id',%L,'amount','1','tax_code',null),
@@ -293,7 +298,7 @@ begin
   perform t_chk('D11 期首残高の保存(RPC)を拒否', t_err(format($q$select save_period_opening_balances(%L, '[]'::jsonb, null, false)$q$, pA1)) = 'PERIOD_CLOSED');
   perform t_chk('D12 期首残高の解除(RPC)は設定が無ければ何もしない', t_err(format('select clear_period_opening_balances(%L)', pA1)) = 'OK');
   perform t_chk('D13 期首残高ヘッダーの直接INSERTを拒否', t_err(format('insert into period_opening_balance_sets (company_id, period_id) values (%L, %L)', cA, pA1)) = 'PERIOD_CLOSED');
-  perform t_chk('D14 CSV本登録(RPC)は確定済みの期で必ず PERIOD_CLOSED（有効な取込データ）', t_err(format($q$select import_staging_entries(%L, array[%L]::uuid[])$q$, pA1, sI1)) = 'PERIOD_CLOSED');
+  perform t_chk('D14 CSV本登録(RPC)は確定済みの期で必ず PERIOD_CLOSED（有効な取込データ）', t_err(format($q$select import_staging_entries(%L, %L, %L, array[%L]::uuid[], null)$q$, cA, pA1, batch_closed, sI1)) = 'PERIOD_CLOSED');
   perform t_chk('D14b 拒否された取込は未処理のまま', (select not is_processed from import_staging where id = sI1));
   reset role;
   perform t_chk('D15 データは変わっていない', (select count(*) from journal_lines where entry_id = e1) = 2 and (select description from journal_entries where id = e1) = 'A1売上');
@@ -318,7 +323,7 @@ begin
   perform t_chk('D23 他社の期は影響を受けない（会社B）', t_err(format($q$select create_journal_entry(%L, '2025-06-01', 'B', null,
       jsonb_build_array(jsonb_build_object('side','DEBIT','account_id',%L,'amount','1','tax_code',null),
                         jsonb_build_object('side','CREDIT','account_id',%L,'amount','1','tax_code',null)), null)$q$, pB1, bcash, brev)) = 'OK');
-  perform t_chk('D24b CSV本登録(RPC)は未確定の期なら成功（同じ形式の取込データ）', t_err(format($q$select import_staging_entries(%L, array[%L]::uuid[])$q$, pA2, sI2)) = 'OK');
+  perform t_chk('D24b CSV本登録(RPC)は未確定の期なら成功（同じ形式の取込データ）', t_err(format($q$select import_staging_entries(%L, %L, %L, array[%L]::uuid[], null)$q$, cA, pA2, batch_open, sI2)) = 'OK');
   perform t_chk('D24 未確定の期の期首残高を保存できる', t_err(format($q$select save_period_opening_balances(%L, '[]'::jsonb, 'm', false)$q$, pA2)) = 'OK');
   perform t_chk('D25 未確定の期の期首残高を解除できる', t_err(format('select clear_period_opening_balances(%L)', pA2)) = 'OK');
   reset role;
