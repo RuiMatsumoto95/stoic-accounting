@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-12-06 @ f37bdf6
+verified: 2026-12-07 @ 1ab0127 # 段階1の画面・RPCを照合
 code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-import-performance.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts]
-related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md, ../60-testing/manual-verification.md, ADR-0016, ADR-0017]
+related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md, ../60-testing/manual-verification.md, ADR-0016, ADR-0017, ADR-0021]
 ---
 
 # CSVインポート
@@ -76,11 +76,17 @@ related: [README.md, settings.md, journals.md, opening-balances.md, ../20-databa
 
 本登録が時間切れになった場合は、同じバッチの確定結果を照会する。未確定ならファイルの分割を案内し、同じバッチの本登録操作を停止する。照会に失敗した場合は「本登録結果を再取得」から確認できる。 [本登録RPCの変更と再計測手順](../../supabase/manual-migrations/20261206150000_csv_import_rpc_performance_apply.md)
 
-移行時に元の会計ソフトから一括で書き出したCSVを扱えるよう、1ファイルあたりの仕訳数に上限は設けない。2026-12-06の試用DBでは、架空CSVの1,200仕訳・中間表1,599行を使った1回のブラウザー計測で、中間表への登録は1,962 ms、本登録は2,772 msで成功した。SQL Editorで別に測った本登録RPCは1,989〜2,263 msだった。大量取込への対応は別途検討する。 [試用DBの計測条件と結果](../60-testing/manual-verification.md#e-6のrpc改善適用後の計測)・[大量取込の検討課題](../70-ideas/backlog.md#csv取込とデータの持ち出し)
+移行時に元の会計ソフトから一括で書き出したCSVを扱えるよう、1ファイルあたりの仕訳数に上限は設けない。2026-12-06の試用DBでは、架空CSVの1,200仕訳・中間表1,599行を使った1回のブラウザー計測で、中間表への登録は1,962 ms、本登録は2,772 msで成功した。SQL Editorで別に測った本登録RPCは1,989〜2,263 msだった。 [試用DBの計測条件と結果](../60-testing/manual-verification.md#e-6のrpc改善適用後の計測)
 
 補助科目は独自形式を含む全形式とDB適用前から残っている未処理行で本登録に反映する。親科目や会社が合わない補助科目は本登録時に拒否する。 [DB本登録RPC](../20-database/functions-rpc.md#csv本登録)
 
 2026-11-29に弥生形式の複合仕訳対応のDB変更をSupabaseの試用環境に適用し、同対応のパーサーと確認画面を `main` にマージした。架空CSVの取込から本登録後の仕訳日記帳まで確認した範囲を記録している。 [複合仕訳対応時のブラウザー確認](../60-testing/manual-verification.md#弥生csvの複合仕訳)
+
+### 受付による本登録（ADR-0021 段階2・実装前）
+
+実際のワーカーの成功・時間切れ・回収を対象環境で確認し、DBの設定を有効にすると「その場で完了」と「受付」をトグルで選べる。初回は同期、以後は前回の選択を使う。同期の時間切れを照会して未確定を確認できた場合は、同じバッチを受付に回せる。 [有効化手順](../40-decisions/ADR-0021-csv-import-background-registration.md#段階2の適用と有効化)
+
+受付後は数秒おきに状態を取得する。開き直したときは作業中の会社の有効な受付と、対象バッチの直近の完了・失敗・取消に戻れる。失敗理由と特定できる元CSVの行番号を表示し、対応後に再受付できる。受付の応答が途切れたときは依頼UUIDで確認してから再送する。取消は受付の状態が `QUEUED` の間に限る。対象期で受付中の操作制限を表示する。 [受付と結果照会の設計](../40-decisions/ADR-0021-csv-import-background-registration.md#受付の再送と結果照会)
 
 ## 制約
 

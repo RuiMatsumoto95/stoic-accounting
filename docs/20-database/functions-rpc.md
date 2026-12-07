@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-12-06 @ f37bdf6
+verified: 2026-12-07 @ 1ab0127 # 段階1適用後の定義を照合
 code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, lib/journal-history.ts, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts]
-related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017, ADR-0018, ADR-0019]
+related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017, ADR-0018, ADR-0019, ADR-0021]
 ---
 
 # DB関数とRPC
@@ -30,7 +30,7 @@ related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-
 CSVの負数は、読み込み側で反対側の正の金額に振り替えてから中間表に追加する。本登録RPCは負数を含む中間行を従来どおり拒否する。 [CSVの負数変換](../30-features/csv-import.md#単純仕訳の負数)
 
 - グループなしは中間表1行を仕訳1件とする。負数は拒否し、片側だけが正ならその金額を両方に使う。両側が正で値が異なる場合も拒否する。複合仕訳は弥生形式で使い、入力配列にグループが最初に現れた位置で仕訳1件として採番する。各明細は `group_seq` 順。仕訳摘要はその順で最初の空でない摘要を採用し、行ごとの摘要は中間表に残す。
-- グループ全行の指定、実際の明細数と全行の予定明細数、連続した明細順、同じ日付、各行が片側だけに科目と正の金額を持つことを検査する。予定数との比較は、貸借が一致したままの明細欠損も検出する。貸借一致と明細の保存は既存関数で処理する。ロックは対象中間行をID順、続いて会計期の採番ロック。
+- グループ全行の指定、実際の明細数と全行の予定明細数、連続した明細順、同じ日付、各行が片側だけに科目と正の金額を持つことを検査する。予定数との比較は、貸借が一致したままの明細欠損も検出する。貸借一致と明細の保存は既存関数で処理する。ロックはバッチ行から取り、続いて対象中間行をID順、会計期の採番、ファイルハッシュがあれば会社・ハッシュ、会計期の順に取得する。 [ロック取得順序](triggers-constraints.md#ロック取得順序)
 - 補助科目の反映は、独自形式を含む全形式と適用前から残る未処理行に及ぶ。指定の親科目と会社が一致する補助科目を、仕訳明細の科目として保存する。
 - 複合仕訳対応時の2引数版は登録仕訳件数を返し、仕訳の検証エラーには仕訳の通し番号と摘要を付けた。現行のバッチ単位のRPCは下記の契約を使う。 [複合仕訳の変更SQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.sql)
 
@@ -66,6 +66,12 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 | `read_csv_import_uploads` | 会社を受け取り、未完了の送信のUUID・期・予定件数・受信済み件数・開始日時・更新日時を返す。 |
 
 送信中の見出しが見つからない場合は `CSV_IMPORT_UPLOAD_NOT_FOUND`、同じ番号と異なる内容を受け取った場合は `CSV_IMPORT_UPLOAD_CHUNK_CONFLICT`、予定のチャンクや件数がそろわない場合は `CSV_IMPORT_UPLOAD_INCOMPLETE` を `P0001` で返す。重複確認は送信確定時に会社とハッシュのロックの下で行う。内部の `lock_csv_import_upload_target` の実行権限は通常ロールから取り消す。 [ロック順](../../supabase/manual-migrations/20261206222500_csv_import_chunked_upload_apply.md#2-ロックと2接続での検証)
+
+### CSVの受付と定期実行（ADR-0021 段階2・実装前）
+
+公開の同期RPCは同じシグネチャと戻り値を維持し、同一バッチの有効な受付を確認してから内部の本登録関数を呼ぶ。ワーカーは受付に保存した会社・期・バッチ・順序付き中間行ID・重複確認IDを読み、同じ内部関数を呼ぶ。専用ロールはワーカーの入口と補助関数を実行できる。 [引数・関数と付与先の設計](../40-decisions/ADR-0021-csv-import-background-registration.md#受付に保存する値と本登録の呼び出し)
+
+受付RPCの依頼キーは会社IDと依頼UUID。照会は会社の有効な受付、指定バッチの直近の終了状態、指定UUIDの結果を読み、失敗コードと取得できる元CSV行番号を返す。受付中に拒否する操作と、既存ロックとの順序はADRに記載する。 [排他の設計](../40-decisions/ADR-0021-csv-import-background-registration.md#受付と既存操作の排他) · [結果照会の設計](../40-decisions/ADR-0021-csv-import-background-registration.md#受付の再送と結果照会)
 
 ### 仕訳履歴の段階1
 
