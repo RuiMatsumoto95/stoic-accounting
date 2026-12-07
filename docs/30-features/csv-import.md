@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-07 @ 1ab0127 # 段階1の画面・RPCを照合
-code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-import-performance.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts]
+verified: 2026-12-07 @ 8944df2 # 段階2のDB側を隔離DBで確認
+code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-import-performance.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql]
 related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md, ../60-testing/manual-verification.md, ADR-0016, ADR-0017, ADR-0021]
 ---
 
@@ -82,7 +82,9 @@ related: [README.md, settings.md, journals.md, opening-balances.md, ../20-databa
 
 2026-11-29に弥生形式の複合仕訳対応のDB変更をSupabaseの試用環境に適用し、同対応のパーサーと確認画面を `main` にマージした。架空CSVの取込から本登録後の仕訳日記帳まで確認した範囲を記録している。 [複合仕訳対応時のブラウザー確認](../60-testing/manual-verification.md#弥生csvの複合仕訳)
 
-### 受付による本登録（ADR-0021 段階2・実装前）
+### 受付による本登録（ADR-0021 段階2・DB側実装済み、試用DB未適用）
+
+受付の画面は未実装。以下は新画面への切り替え後の仕様。 [DB側の変更と適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 
 実際のワーカーの成功・時間切れ・回収を対象環境で確認し、DBの設定を有効にすると「その場で完了」と「受付」をトグルで選べる。初回は同期、以後は前回の選択を使う。同期の時間切れを照会して未確定を確認できた場合は、同じバッチを受付に回せる。 [有効化手順](../40-decisions/ADR-0021-csv-import-background-registration.md#段階2の適用と有効化)
 

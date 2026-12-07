@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-12-07 @ 3c29eeb # ADR-0021 段階1の定義ダンプを使用
+verified: 2026-12-07 @ 8944df2 # 段階2の初回適用後と切替後のSQLテストを隔離DBで確認
 code: [supabase/schema.sql, supabase/manual-migrations, .github/workflows/test.yml]
 related: [README.md, manual-verification.md, ../20-database/migrations.md, ../20-database/triggers-constraints.md, ../50-operations/db-change-procedure.md]
 ---
 
 # SQLテスト
 
-`supabase/manual-migrations/` には `.test.sql` が15本、ローカル専用の `.test_local.sql` が1本あります。仕訳保存と履歴、貸借一致、補足、伝票番号、会社の範囲、アーカイブ、期首残高、年度確定、CSV取込を確認します。CIでは実行せず、対象の定義を復元した検証DBで手動実行します。 [変更とテストSQLの一覧](../20-database/migrations.md)
+`supabase/manual-migrations/` には `.test.sql` が17本、ローカル専用の `.test_local.sql` が1本あります。仕訳保存と履歴、貸借一致、補足、伝票番号、会社の範囲、アーカイブ、期首残高、年度確定、CSV取込を確認します。CIでは実行せず、対象の定義を復元した検証DBで手動実行します。 [変更とテストSQLの一覧](../20-database/migrations.md)
 
 ## 通常のテスト
 
@@ -28,6 +28,12 @@ related: [README.md, manual-verification.md, ../20-database/migrations.md, ../20
 - 制約を検査するテストが実際に失敗を検出するかは、別の使い捨てDBで対象の仕組みを一時的に変え、該当テストが失敗することを確かめる方法があります。年度確定ではこの変異テストも実施されています。 [年度確定のSQL検証報告](../../supabase/manual-migrations/step3-sql-report.md)
 
 ## 記録にある検証範囲
+
+### ADR-0021 段階2のDB検証（2026-12-07）
+
+- 段階1の定義ダンプをループバックだけのWindows PostgreSQL 17.11に復元し、初回適用、編集権限の切替、ロールバック、再適用を確認した。旧画面の直接編集を許す初回適用後と、直接編集を取り消す切替後に、現行定義用の既存14本と段階2のSQLテスト1本がそれぞれ `ALL PASSED`。段階1の検証で分けた旧定義専用の2本は回帰対象外。 [適用と再現手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md) · [段階2のSQLテスト](../../supabase/manual-migrations/20261207170000_csv_import_background.test.sql)
+- 独立接続で、11操作と受付の3順序、受付のロールバック、別期・別会社、同じ期の別バッチの受付、チャンク追加、取消と取得、年度確定・解除と本登録を確認した。ワーカーの直呼び出しでは、仕訳と成功の原子的な確定、実行中と遅延制約検査中の時間切れ、明示的な取消との区別、実行中の回収回避と接続断後の回収を確認した。専用ロールの接続時設定は5分で、時間切れの再現だけ2秒に短縮した。 [同時実行スクリプト](../../supabase/manual-migrations/20261207170000_csv_import_background_concurrency.test_local.py)
+- このローカルDBに `pg_cron` はなく、Cron経由の実行と5分経過時の挙動は未確認。試用DBへの変更の適用とSQLテストの実行は行っていない。 [対象環境での確認手順](../40-decisions/ADR-0021-csv-import-background-registration.md#登録したcallの確認手順)
 
 ### ADR-0021 段階1ダンプでの回帰検証（2026-12-07）
 
@@ -64,7 +70,7 @@ related: [README.md, manual-verification.md, ../20-database/migrations.md, ../20
 | 検査 | 変更と理由 |
 | --- | --- |
 | 仕訳保存 OK-6、伝票番号 G1、会社の範囲 I5、複合仕訳 A2・E2、仕訳履歴の書き込み経路のCSV本登録 | 仕訳件数は整数戻り値から JSON の `registered_entry_count` に変わった。比較する仕訳件数は維持した。 |
-| 仕訳保存 NG-36 | 旧2引数版の「処理済み行の再送を拒否する」は、現行の確定済みバッチへの再送には適用できない。現行RPCは確定結果を返す。NG-36を残し、確定結果と仕訳件数が変わらないこと、別の未確定バッチに処理済み行を混ぜると `INVALID_STAGING_ROWS` になることを確認する形にした。旧検査の代替として採用するかは段階2に進む前に相談する。 |
+| 仕訳保存 NG-36 | 旧2引数版の「処理済み行の再送を拒否する」は、現行の確定済みバッチへの再送には適用できない。現行RPCは確定結果を返す。NG-36を残し、確定結果と仕訳件数が変わらないこと、別の未確定バッチに処理済み行を混ぜると `INVALID_STAGING_ROWS` になることを確認する。段階2の回帰基準として採用済み。 |
 | 仕訳保存 NG-40〜42、NG-43〜58 | 仕訳内の順番・摘要・エラー別の説明を含む `DETAIL` から、元CSVの行番号に変わった。架空の元行番号を付け、NG-40〜42は2、NG-43〜58は1の `DETAIL` と従来の業務コードを確認した。 |
 | 会社の範囲 I1・I3・I4 | 他社の期や存在しない期を指定すると、バッチに保存した期と一致しないため `CSV_IMPORT_PERIOD_MISMATCH` になる。旧版の `COMPANY_MISMATCH`・`PERIOD_NOT_FOUND` から変わった。拒否時に仕訳・処理済み行が残らない検査は維持した。 |
 | 複合仕訳 A10 | 元CSVの行番号を保持しない旧中間行の `DETAIL` は `行番号不明`。親科目の異なる補助科目を拒否するコードは維持した。 |

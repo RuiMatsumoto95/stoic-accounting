@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-07 @ 1ab0127 # 段階1適用後の定義を照合
-code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, lib/journal-history.ts, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts]
+verified: 2026-12-07 @ 8944df2 # 段階2のRPCを隔離DBで確認
+code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, lib/journal-history.ts, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql]
 related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017, ADR-0018, ADR-0019, ADR-0021]
 ---
 
@@ -67,11 +67,23 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 
 送信中の見出しが見つからない場合は `CSV_IMPORT_UPLOAD_NOT_FOUND`、同じ番号と異なる内容を受け取った場合は `CSV_IMPORT_UPLOAD_CHUNK_CONFLICT`、予定のチャンクや件数がそろわない場合は `CSV_IMPORT_UPLOAD_INCOMPLETE` を `P0001` で返す。重複確認は送信確定時に会社とハッシュのロックの下で行う。内部の `lock_csv_import_upload_target` の実行権限は通常ロールから取り消す。 [ロック順](../../supabase/manual-migrations/20261206222500_csv_import_chunked_upload_apply.md#2-ロックと2接続での検証)
 
-### CSVの受付と定期実行（ADR-0021 段階2・実装前）
+### CSVの受付と定期実行（ADR-0021 段階2・試用DB未適用）
 
-公開の同期RPCは同じシグネチャと戻り値を維持し、同一バッチの有効な受付を確認してから内部の本登録関数を呼ぶ。ワーカーは受付に保存した会社・期・バッチ・順序付き中間行ID・重複確認IDを読み、同じ内部関数を呼ぶ。専用ロールはワーカーの入口と補助関数を実行できる。 [引数・関数と付与先の設計](../40-decisions/ADR-0021-csv-import-background-registration.md#受付に保存する値と本登録の呼び出し)
+公開の同期RPCは同じシグネチャと戻り値を維持し、対象の会計期・バッチに有効な受付がなければ内部の本登録関数を呼ぶ。確定済みバッチの再送は既存の結果を読み取る。ワーカーは受付に保存した会社・期・バッチ・順序付き中間行ID・重複確認IDを読み、同じ内部関数を呼ぶ。専用ロールはワーカーの入口と補助関数を実行できる。 [引数・関数と付与先の設計](../40-decisions/ADR-0021-csv-import-background-registration.md#受付に保存する値と本登録の呼び出し)
 
 受付RPCの依頼キーは会社IDと依頼UUID。照会は会社の有効な受付、指定バッチの直近の終了状態、指定UUIDの結果を読み、失敗コードと取得できる元CSV行番号を返す。受付中に拒否する操作と、既存ロックとの順序はADRに記載する。 [排他の設計](../40-decisions/ADR-0021-csv-import-background-registration.md#受付と既存操作の排他) · [結果照会の設計](../40-decisions/ADR-0021-csv-import-background-registration.md#受付の再送と結果照会)
+
+| 公開RPC | 引数 | 戻り値 |
+| --- | --- | --- |
+| `enqueue_csv_import_job` | `p_company_id uuid`、`p_period_id uuid`、`p_batch_id uuid`、`p_staging_ids uuid[]`、`p_confirmed_batch_id uuid`、`p_staging_revision bigint`、`p_request_id uuid` | 受付または同一依頼の状態を `jsonb` で返す。 |
+| `read_csv_import_jobs` | `p_company_id uuid`、`p_batch_id uuid DEFAULT NULL`、`p_request_id uuid DEFAULT NULL` | `setof jsonb`。会社の有効な受付。バッチ指定時はそのバッチに絞り、直近の終了結果も返す。依頼指定時はその依頼だけを返す。 |
+| `cancel_csv_import_job` | `p_company_id uuid`、`p_job_id uuid` | `jsonb`。`QUEUED` なら取消後、他の状態なら現状態、対象がなければNULL。 |
+| `read_csv_import_background_enabled` | なし | `boolean`。未設定時は `false`。 |
+| `read_csv_import_staging_revision` | `p_company_id uuid`、`p_batch_id uuid` | `bigint`。バッチがなければNULL。 |
+| `edit_csv_import_staging_row` | `p_company_id uuid`、`p_batch_id uuid`、`p_staging_id uuid`、`p_changes jsonb` | 対象1行の編集後の版を `bigint` で返す。変更のないキーは既存値を維持する。 |
+| `import_staging_entries` | `p_company_id uuid`、`p_period_id uuid`、`p_batch_id uuid`、`p_staging_ids uuid[]`、`p_confirmed_batch_id uuid` | 従来と同じ照合概要の `jsonb`。同じ確定済みバッチの再照会でも既存結果を返す。 |
+
+新規受付の `P0001` は無効時の `CSV_IMPORT_BACKGROUND_DISABLED`、有効受付があるときの `CSV_IMPORT_IN_PROGRESS`、一時競合の `CSV_IMPORT_OPERATION_BUSY`、版不一致の `CSV_IMPORT_STAGING_CHANGED`、依頼キー再利用時の `CSV_IMPORT_REQUEST_CONFLICT`。対象の照合・中間行の検査では既存の `CSV_IMPORT_BATCH_NOT_FOUND`、`CSV_IMPORT_PERIOD_MISMATCH`、`CSV_IMPORT_BATCH_NOT_PENDING`、`INVALID_CSV_IMPORT_BATCH`、`INVALID_STAGING_ROWS`、`PERIOD_CLOSED`、`CSV_IMPORT_ISOLATION_REQUIRED` を返す。処理失敗は受付に既存の業務コード、または `CSV_IMPORT_WORKER_TIMEOUT`、`CSV_IMPORT_WORKER_QUERY_CANCELLED`、`CSV_IMPORT_WORKER_ABORTED` を記録する。 [変更SQLと適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 
 ### 仕訳履歴の段階1
 
