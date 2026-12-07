@@ -1,6 +1,6 @@
 'use client'
 
-import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { usePathname } from 'next/navigation'
 import { useCompany } from './CompanyContext'
 import { isActiveCsvImportJob, watchCsvImportJobs, type CsvImportJob } from '@/lib/csv-import-jobs'
@@ -9,6 +9,15 @@ type JobList = {
   jobs: CsvImportJob[] | null
   failed: boolean
   refresh: () => void
+}
+
+function sameJobs(previous: CsvImportJob[] | null, next: CsvImportJob[]) {
+  return previous !== null && previous.length === next.length && previous.every((job, index) => {
+    const other = next[index]
+    return job.id === other.id && job.company_id === other.company_id && job.period_id === other.period_id
+      && job.batch_id === other.batch_id && job.request_id === other.request_id && job.status === other.status
+      && job.error_code === other.error_code && job.error_source_row === other.error_source_row
+  })
 }
 
 export function useCsvImportJobList(companyId: string, batchId?: string, enabled = true): JobList {
@@ -20,16 +29,22 @@ export function useCsvImportJobList(companyId: string, batchId?: string, enabled
   useEffect(() => {
     if (!enabled) return
     return watchCsvImportJobs({ companyId, batchId },
-      jobs => setSnapshot({ companyId, batchId, jobs, failed: false }),
-      () => setSnapshot(previous => ({
-        companyId, batchId,
-        jobs: previous?.companyId === companyId && previous.batchId === batchId ? previous.jobs : null,
-        failed: true,
-      })),
+      jobs => setSnapshot(previous => {
+        if (previous?.companyId === companyId && previous.batchId === batchId && sameJobs(previous.jobs, jobs)) {
+          return previous.failed ? { ...previous, failed: false } : previous
+        }
+        return { companyId, batchId, jobs, failed: false }
+      }),
+      () => setSnapshot(previous => {
+        if (previous?.companyId === companyId && previous.batchId === batchId) {
+          return previous.failed ? previous : { ...previous, failed: true }
+        }
+        return { companyId, batchId, jobs: null, failed: true }
+      }),
     )
   }, [companyId, batchId, enabled, version])
   const current = enabled && snapshot?.companyId === companyId && snapshot.batchId === batchId ? snapshot : null
-  return { jobs: current?.jobs ?? null, failed: current?.failed ?? false, refresh }
+  return useMemo(() => ({ jobs: current?.jobs ?? null, failed: current?.failed ?? false, refresh }), [current, refresh])
 }
 
 const CsvImportJobsContext = createContext<JobList>({ jobs: null, failed: false, refresh: () => {} })

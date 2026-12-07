@@ -7,6 +7,7 @@ import {
   saveCsvImportPreference, submitCsvImportJob, watchCsvImportJobs, type CsvImportJob, type CsvImportJobRequest,
 } from '@/lib/csv-import-jobs'
 import { ERROR_CODES } from '@/lib/errors'
+import { registerActiveCompany } from '@/lib/company-guard'
 import { translateSupabaseError } from '@/lib/supabase-error-handler'
 
 const { rpc, fetchStagingRows } = vi.hoisted(() => ({ rpc: vi.fn(), fetchStagingRows: vi.fn() }))
@@ -128,6 +129,81 @@ describe('CSV import job RPCs', () => {
     expect(oldAbort.mock.calls[0]).toEqual([expect.objectContaining({ aborted: true })])
     expect(onOldJobs).not.toHaveBeenCalled()
     expect(onOldError).not.toHaveBeenCalled()
+  })
+
+  it('非表示で開始すると取得せず、表示に戻るたびにすぐ取得して3秒間隔で再開する', async () => {
+    const page = Object.assign(new EventTarget(), { hidden: true, cookie: 'sa_company_id=company' })
+    vi.stubGlobal('document', page)
+    vi.useFakeTimers()
+    registerActiveCompany('company')
+    rpc.mockReturnValue({ abortSignal: () => Promise.resolve(ok([job])) })
+    const receive = vi.fn()
+    const error = vi.fn()
+    const stop = watchCsvImportJobs({ companyId: 'company' }, receive, error)
+    const setHidden = (hidden: boolean) => { page.hidden = hidden; page.dispatchEvent(new Event('visibilitychange')) }
+    try {
+      await vi.advanceTimersByTimeAsync(9_000)
+      expect(rpc).not.toHaveBeenCalled()
+      setHidden(false)
+      expect(rpc).toHaveBeenCalledTimes(1)
+      await vi.advanceTimersByTimeAsync(2_999)
+      expect(receive).toHaveBeenCalledExactlyOnceWith([job])
+      expect(rpc).toHaveBeenCalledTimes(1)
+
+      setHidden(true)
+      await vi.advanceTimersByTimeAsync(9_000)
+      expect(rpc).toHaveBeenCalledTimes(1)
+      setHidden(false)
+      expect(rpc).toHaveBeenCalledTimes(2)
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(rpc).toHaveBeenCalledTimes(3)
+      expect(receive).toHaveBeenCalledTimes(3)
+      expect(error).not.toHaveBeenCalled()
+
+      stop()
+      setHidden(true)
+      setHidden(false)
+      await vi.advanceTimersByTimeAsync(9_000)
+      expect(rpc).toHaveBeenCalledTimes(3)
+    } finally {
+      stop()
+      registerActiveCompany(null)
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('非表示になったとき進行中の取得を中断し、遅い応答は復帰後にも反映しない', async () => {
+    const page = Object.assign(new EventTarget(), { hidden: false, cookie: 'sa_company_id=company' })
+    vi.stubGlobal('document', page)
+    vi.useFakeTimers()
+    registerActiveCompany('company')
+    let complete!: (value: ReturnType<typeof ok>) => void
+    const pending = new Promise<ReturnType<typeof ok>>(resolve => { complete = resolve })
+    const oldRequest = vi.fn((_signal: AbortSignal) => pending)
+    rpc.mockReturnValueOnce({ abortSignal: oldRequest })
+      .mockReturnValue({ abortSignal: () => Promise.resolve(ok([{ ...job, status: 'RUNNING' }])) })
+    const receive = vi.fn()
+    const error = vi.fn()
+    const stop = watchCsvImportJobs({ companyId: 'company' }, receive, error)
+    try {
+      page.hidden = true
+      page.dispatchEvent(new Event('visibilitychange'))
+      expect(oldRequest.mock.calls[0][0].aborted).toBe(true)
+      page.hidden = false
+      page.dispatchEvent(new Event('visibilitychange'))
+      complete(ok([job]))
+      await vi.advanceTimersByTimeAsync(0)
+      expect(receive).toHaveBeenCalledExactlyOnceWith([{ ...job, status: 'RUNNING' }])
+      expect(error).not.toHaveBeenCalled()
+      await vi.advanceTimersByTimeAsync(3_000)
+      expect(rpc).toHaveBeenCalledTimes(3)
+    } finally {
+      stop()
+      registerActiveCompany(null)
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 })
 

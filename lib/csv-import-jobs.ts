@@ -204,20 +204,48 @@ export function canSwitchTimedOutCsvImport(enabled: boolean, confirmedPending: b
 export function watchCsvImportJobs(
   scope: JobScope, onJobs: (jobs: CsvImportJob[]) => void, onError: () => void, interval = 3000,
 ) {
-  const controller = new AbortController()
-  let timer: ReturnType<typeof setTimeout>
+  const page = typeof document === 'undefined' ? undefined : document
+  let request: AbortController | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+
   async function poll() {
+    if (page?.hidden || request) return
+    const controller = new AbortController()
+    request = controller
     try {
       const jobs = await readCsvImportJobs(scope, controller.signal)
-      if (!controller.signal.aborted) onJobs(jobs)
+      if (!controller.signal.aborted && !page?.hidden) onJobs(jobs)
     } catch {
-      if (!controller.signal.aborted) onError()
+      if (!controller.signal.aborted && !page?.hidden) onError()
     } finally {
-      if (!controller.signal.aborted) timer = setTimeout(poll, interval)
+      if (request === controller) {
+        request = undefined
+        if (!page?.hidden) timer = setTimeout(poll, interval)
+      }
     }
   }
+
+  function pause() {
+    clearTimeout(timer)
+    request?.abort()
+    request = undefined
+  }
+
+  function onVisibilityChange() {
+    if (page?.hidden) {
+      pause()
+    } else {
+      clearTimeout(timer)
+      void poll()
+    }
+  }
+
+  page?.addEventListener('visibilitychange', onVisibilityChange)
   void poll()
-  return () => { controller.abort(); clearTimeout(timer) }
+  return () => {
+    page?.removeEventListener('visibilitychange', onVisibilityChange)
+    pause()
+  }
 }
 
 function requestKey(companyId: string, batchId: string) {
