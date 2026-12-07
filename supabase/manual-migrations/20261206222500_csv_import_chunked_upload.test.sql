@@ -1,6 +1,7 @@
 -- DOブロック全体を1回で実行する。最後の TEST RESULT: ALL PASSED で全データを取り消す。
 do $test$
 declare
+  v_direct_updates boolean := true;
   v_company uuid;
   v_other_company uuid;
   v_period uuid;
@@ -25,6 +26,9 @@ declare
   v_role text;
   v_case record;
 begin
+  if to_regclass('public.csv_import_background_settings') is not null then
+    select not direct_staging_updates_revoked into strict v_direct_updates from public.csv_import_background_settings;
+  end if;
   perform set_config('plpgsql.check_asserts', 'on', true);
   insert into public.companies (name, kind) values ('分割送信試験 ' || v_batch, 'CORPORATION') returning id into v_company;
   insert into public.companies (name, kind) values ('分割送信試験 別会社 ' || v_batch, 'CORPORATION') returning id into v_other_company;
@@ -80,8 +84,16 @@ begin
   assert not exists (select from public.read_csv_import_batches(v_company, v_batch)), '送信中は通常一覧の対象外';
   assert public.find_csv_import_duplicate(v_company, v_hash) is null, '送信中は重複判定の対象外';
   assert not exists (select from public.import_staging where csv_import_batch_id = v_batch), '中間表に現れない';
-  update public.import_staging set raw_debit_amount = 1 where csv_import_batch_id = v_batch;
-  assert not found, '中間表から編集できる行がある';
+  if v_direct_updates then
+    update public.import_staging set raw_debit_amount = 1 where csv_import_batch_id = v_batch;
+    assert not found, '中間表から編集できる行がある';
+  else
+    begin
+      update public.import_staging set raw_debit_amount = 1 where csv_import_batch_id = v_batch;
+      raise exception '中間行の直接編集ができる';
+    exception when insufficient_privilege then null;
+    end;
+  end if;
   assert (select received_chunk_count = 1 and received_row_count = 2 from public.read_csv_import_uploads(v_company) where id = v_batch), '送信中専用の一覧';
   assert not exists (select from public.read_csv_import_uploads(v_other_company)), '別会社の一覧';
   assert not public.discard_csv_import_upload(v_other_company, v_batch), '別会社から破棄';
