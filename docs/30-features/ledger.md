@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-05 @ cd2c22d
-code: [app/ledger/page.tsx, app/api/pdf/ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/ledger.ts, lib/report-pagination.ts, lib/ledger-search.ts, lib/ledger-output.ts, lib/pdf/ledger-route.ts, components/pdf/documents/LedgerDocument.tsx, lib/account-master.ts, lib/balance-calculator.ts, supabase/schema.sql, components/journals/FixedJournalId.tsx]
+verified: 2026-12-07 @ 0a2a3bd # 受付中の保存制限を実装と照合
+code: [app/ledger/page.tsx, app/api/pdf/ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/ledger.ts, lib/report-pagination.ts, lib/ledger-search.ts, lib/ledger-output.ts, lib/pdf/ledger-route.ts, components/pdf/documents/LedgerDocument.tsx, lib/account-master.ts, lib/balance-calculator.ts, supabase/schema.sql, components/journals/FixedJournalId.tsx, contexts/CsvImportJobsContext.tsx]
 related: [README.md, subsidiary-ledger.md, opening-balances.md, ../20-database/tables.md]
 ---
 
@@ -24,6 +24,8 @@ related: [README.md, subsidiary-ledger.md, opening-balances.md, ../20-database/t
 - 期首からの残高を全明細で計算し、その後で絞り込む。抽出に表示しなかった行の増減も残高に反映する。検索欄を編集中は、直前に適用した条件と結果を表示する。
 
 ## 仕訳の編集
+
+対象期に有効なCSV受付がある間は、仕訳編集の保存を停止して理由を表示する。 [CSV本登録の受付](csv-import.md#受付による本登録adr-0021-段階2試用db未適用)
 
 摘要の下に伝票番号と別の「固定ID」を先頭8桁で表示する。ボタンで全桁を確認・コピーできる。印刷とPDFでは同じ行の摘要の下に全桁を載せる。前期繰越の集計行には仕訳の固定IDはない。 [仕訳履歴](journal-history.md)
 

@@ -7,30 +7,66 @@ import { csvBatch, csvTarget } from './helpers/csv-import'
 // 実際のハンドラーとJSXを検証する。DOM・ブラウザ・IMEの実機確認を代替しない。
 const hooks = vi.hoisted(() => {
   let slots: unknown[] = [], cursor = 0, mounted = false, effects: (() => unknown)[] = []
+  const equal = (previous: readonly unknown[] | undefined, next: readonly unknown[] | undefined) =>
+    previous && next && previous.length === next.length && previous.every((value, index) => Object.is(value, next[index]))
+  function flush() { mounted = true; const pending = effects; effects = []; pending.forEach(fn => fn()) }
   return {
     reset() { slots = []; cursor = 0; mounted = false; effects = [] },
     begin() { cursor = 0 },
-    flush() { mounted = true; const pending = effects; effects = []; pending.forEach(fn => fn()) },
+    flush,
+    commit() { if (mounted) flush() },
     useState<T>(initial: T | (() => T)) {
       const index = cursor++
       if (!(index in slots)) slots[index] = typeof initial === 'function' ? (initial as () => T)() : initial
       return [slots[index] as T, (next: T | ((current: T) => T)) => { slots[index] = typeof next === 'function' ? (next as (current: T) => T)(slots[index] as T) : next }] as const
     },
     useRef<T>(initial: T) { const index = cursor++; if (!(index in slots)) slots[index] = { current: initial }; return slots[index] as { current: T } },
-    useEffect(fn: () => unknown) { if (!mounted) effects.push(fn) },
+    useEffect(fn: () => unknown, deps?: readonly unknown[]) {
+      const index = cursor++
+      const previous = slots[index] as { deps?: readonly unknown[]; cleanup?: unknown } | undefined
+      if (previous && equal(previous.deps, deps)) return
+      effects.push(() => {
+        if (typeof previous?.cleanup === 'function') previous.cleanup()
+        slots[index] = { deps, cleanup: fn() }
+      })
+    },
+    useCallback<T>(fn: T, deps?: readonly unknown[]) {
+      const index = cursor++
+      const previous = slots[index] as { deps?: readonly unknown[]; fn: T } | undefined
+      if (previous && equal(previous.deps, deps)) return previous.fn
+      slots[index] = { fn, deps }
+      return fn
+    },
   }
 })
 const mocks = vi.hoisted(() => ({ check: vi.fn(), close: vi.fn(), reopen: vi.fn(), all: vi.fn(), from: vi.fn(), rpc: vi.fn(), staging: vi.fn(), register: vi.fn(), refresh: vi.fn(), error: vi.fn(), success: vi.fn(), period: { id: 'p', name: '2025年', start_date: '2025-01-01', end_date: '2025-12-31', is_current: true, closed_at: null as string | null } }))
 const csv = vi.hoisted(() => ({ batches: vi.fn(), read: vi.fn(), duplicate: vi.fn(), stage: vi.fn(), details: vi.fn(), download: vi.fn(),
-  upload: vi.fn(), commitUpload: vi.fn(), discardUpload: vi.fn(), readUploads: vi.fn() }))
+  upload: vi.fn(), commitUpload: vi.fn(), discardUpload: vi.fn(), readUploads: vi.fn(), rows: [] as { csv_import_batch_id: string | null }[],
+  enabled: vi.fn(), jobs: vi.fn(), refreshJobs: vi.fn() }))
 vi.mock('react', async original => ({ ...await original<typeof import('react')>(), useState: hooks.useState, useRef: hooks.useRef,
-  useEffect: hooks.useEffect, useCallback: <T,>(fn: T) => fn, useMemo: <T,>(compute: () => T) => compute(),
+  useEffect: hooks.useEffect, useCallback: hooks.useCallback, useMemo: <T,>(compute: () => T) => compute(),
   memo: <T,>(component: T) => component,
   useTransition: () => [false, (fn: () => unknown) => fn()] }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn() }), useSearchParams: () => new URLSearchParams() }))
 vi.mock('@/lib/supabase', () => ({ supabase: { from: mocks.from, rpc: mocks.rpc } }))
 vi.mock('@/lib/csv-import', async original => ({
-  ...await original<typeof import('@/lib/csv-import')>(), fetchStagingRows: mocks.staging,
+  ...await original<typeof import('@/lib/csv-import')>(),
+  fetchStagingRows: async (companyId: string) => {
+    csv.rows = await mocks.staging(companyId)
+    return csv.rows.filter(row => row.csv_import_batch_id === null)
+  },
+}))
+vi.mock('@/lib/csv-import-jobs', async original => ({
+  ...await original<typeof import('@/lib/csv-import-jobs')>(),
+  readCsvImportBackgroundEnabled: csv.enabled, readCsvImportJobs: csv.jobs,
+  readCsvImportReview: async (_companyId: string, batchId: string) => ({
+    rows: csv.rows.filter(row => row.csv_import_batch_id === batchId), revision: 1,
+  }),
+}))
+vi.mock('@/contexts/CsvImportJobsContext', () => ({
+  useCsvImportPeriodInProgress: () => false,
+  useCompanyCsvImportJobs: () => ({ jobs: [], failed: false, refresh: csv.refreshJobs }),
+  useCsvImportJobList: () => ({ jobs: [], failed: false, refresh: csv.refreshJobs }),
 }))
 vi.mock('@/lib/journal-save', async original => ({
   ...await original<typeof import('@/lib/journal-save')>(), registerCsvImportWithRecovery: mocks.register,
@@ -78,7 +114,7 @@ function button(node: ReactNode, text: string) {
   if (!found) throw new Error(`ボタンなし: ${text}`)
   return found
 }
-function renderWithHooks<T>(render: () => T) { return () => { hooks.begin(); return render() } }
+function renderWithHooks<T>(render: () => T) { return () => { hooks.begin(); const node = render(); hooks.commit(); return node } }
 const period = (closed = false): FiscalPeriod => ({ ...mocks.period, closed_at: closed ? '2026-11-15T00:00:00Z' : null })
 const entry = { id: 'e', is_opening_balance: false } as JournalEntryWithLines
 const batch = csvBatch({ company_id: 'a', period_id: 'p', committed_at: null })
@@ -93,6 +129,9 @@ beforeEach(() => {
   mocks.close.mockResolvedValue({ period_id: 'p', closed_at: '2026-11-15T00:00:00Z', warnings: [] })
   mocks.reopen.mockResolvedValue({ period_id: 'p', closed_at: null })
   csv.readUploads.mockResolvedValue([])
+  csv.enabled.mockReset().mockResolvedValue(false)
+  csv.jobs.mockReset().mockResolvedValue([])
+  csv.rows = []
 })
 
 describe('設定画面の確定・解除', () => {
@@ -123,7 +162,15 @@ describe('設定画面の確定・解除', () => {
     const render = renderWithHooks(() => FiscalPeriodSettings({ initialPeriods: [period()] }))
     await button(render(), '確定').props.onClick!()
     await button(render(), 'この期を確定する').props.onClick!()
-    expect(elements(render()).some(e => e.props.role === 'alert' && label(e).includes('E5: 重なっています'))).toBe(true)
+    await vi.waitFor(() => expect(elements(render()).some(e => e.props.role === 'alert' && label(e).includes('E5: 重なっています'))).toBe(true))
+  })
+  it('確認画面を開いた後に受付が成立した期の確定を送信しない', async () => {
+    csv.jobs.mockResolvedValueOnce([{ status: 'QUEUED', period_id: 'p' }])
+    const render = renderWithHooks(() => FiscalPeriodSettings({ initialPeriods: [period()] }))
+    await button(render(), '確定').props.onClick!()
+    await button(render(), 'この期を確定する').props.onClick!()
+    await vi.waitFor(() => expect(label(render())).toContain(ERROR_CODES.CSV_IMPORT_IN_PROGRESS.message))
+    expect(mocks.close).not.toHaveBeenCalled()
   })
   it('確定済みバッジと解除の注意を表示し、確認してから1期を解除する', async () => {
     const render = renderWithHooks(() => FiscalPeriodSettings({ initialPeriods: [period(true)] }))
@@ -227,6 +274,19 @@ describe('CSV取込の確認画面', () => {
     return elements(node).find(e => e.type === 'select' && e.props.id === 'csv-pending-batch')
   }
 
+  function readyTable(render: () => ReactNode) {
+    return vi.waitFor(() => {
+      const table = elements(render()).find(e => e.type === StagingTable) as ReactElement<Parameters<typeof StagingTable>[0]> | undefined
+      expect(table?.props.editsDisabled).toBe(false)
+      return table!
+    })
+  }
+
+  async function registerBatch(render: () => ReactNode) {
+    await readyTable(render)
+    button(render(), '本登録').props.onClick!()
+  }
+
   function expectNoBatchSelected(node: ReactNode, pendingIds: string[]) {
     const select = pendingSelect(node)
     expect(select?.props.value).toBe('')
@@ -245,6 +305,43 @@ describe('CSV取込の確認画面', () => {
     expect(label(render())).toContain('取込データ確認（1件）')
   })
 
+  it.each([false, new Error('設定を取得できません')])('保存済みの選択がオンでも有効化されなければ同期だけを表示する (%s)', async setting => {
+    const storage = { getItem: vi.fn(() => 'true'), setItem: vi.fn() }
+    vi.stubGlobal('localStorage', storage)
+    try {
+      if (setting instanceof Error) csv.enabled.mockRejectedValueOnce(setting)
+      else csv.enabled.mockResolvedValueOnce(setting)
+      mocks.staging.mockResolvedValue([stashedRow])
+      const render = renderWithHooks(CsvImportPage)
+      render(); hooks.flush()
+      await readyTable(render)
+      expect(elements(render()).some(element => element.props.role === 'switch')).toBe(false)
+      expect(button(render(), '本登録')).toBeDefined()
+      expect(storage.getItem).not.toHaveBeenCalled()
+    } finally { vi.unstubAllGlobals() }
+  })
+
+  it('有効なときだけ初回オフのトグルを表示し、選択を次回の表示で復元する', async () => {
+    let stored: string | null = null
+    vi.stubGlobal('localStorage', { getItem: () => stored, setItem: (_key: string, value: string) => { stored = value } })
+    try {
+      csv.enabled.mockResolvedValue(true)
+      mocks.staging.mockResolvedValue([stashedRow])
+      const render = renderWithHooks(CsvImportPage)
+      render(); hooks.flush()
+      await readyTable(render)
+      const toggle = elements(render()).find(element => element.props.role === 'switch')
+      expect(toggle).toMatchObject({ props: { checked: false } })
+      toggle!.props.onChange!({ target: { value: '', checked: true } })
+      expect(stored).toBe('true')
+      expect(button(render(), '本登録を受け付ける')).toBeDefined()
+      hooks.reset()
+      render(); hooks.flush()
+      await readyTable(render)
+      expect(elements(render()).find(element => element.props.role === 'switch')).toMatchObject({ props: { checked: true } })
+    } finally { vi.unstubAllGlobals() }
+  })
+
   it('初回に2件あれば未選択で、本登録後も残りを自動選択しない', async () => {
     csv.batches.mockResolvedValueOnce([batch, otherBatch]).mockResolvedValue([committedBatch, otherBatch])
     mocks.staging.mockResolvedValueOnce([stashedRow, otherRow]).mockResolvedValue([otherRow])
@@ -253,7 +350,7 @@ describe('CSV取込の確認画面', () => {
     render(); hooks.flush()
     await vi.waitFor(() => expectNoBatchSelected(render(), [batch.id, otherBatch.id]))
     pendingSelect(render())!.props.onChange!({ target: { value: batch.id } })
-    button(render(), '本登録').props.onClick!()
+    await registerBatch(render)
     await vi.waitFor(() => expectNoBatchSelected(render(), [otherBatch.id]))
     expect(mocks.register).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ batchId: batch.id }), [stashedRow.id])
     expect(elements(render()).some(e => e.type === CsvImportResult)).toBe(true)
@@ -285,7 +382,7 @@ describe('CSV取込の確認画面', () => {
     const render = renderWithHooks(CsvImportPage)
     render(); hooks.flush()
     await vi.waitFor(() => expect(pendingSelect(render())?.props.value).toBe(batch.id))
-    const table = elements(render()).find(e => e.type === StagingTable) as ReactElement<Parameters<typeof StagingTable>[0]>
+    const table = await readyTable(render)
     table.props.onWrite(async () => {})
     await vi.waitFor(() => expectNoBatchSelected(render(), [otherBatch.id]))
   })
@@ -299,7 +396,7 @@ describe('CSV取込の確認画面', () => {
     const uploader = elements(render()).find(e => e.type === CsvUploader) as ReactElement<Parameters<typeof CsvUploader>[0]>
     await uploader.props.onUploaded(otherBatch.id)
     expect(pendingSelect(render())?.props.value).toBe(otherBatch.id)
-    const table = elements(render()).find(e => e.type === StagingTable) as ReactElement<Parameters<typeof StagingTable>[0]>
+    const table = await readyTable(render)
     expect(table.props.entries[0].rows[0].id).toBe(otherRow.id)
   })
 
@@ -403,7 +500,7 @@ describe('CSV取込の確認画面', () => {
     const render = renderWithHooks(CsvImportPage)
     const notice = () => elements(render()).find(element => element.type === CsvDuplicateNotice) as ReactElement<Parameters<typeof CsvDuplicateNotice>[0]> | undefined
     render(); hooks.flush()
-    await vi.waitFor(() => button(render(), '本登録')).then(item => item.props.onClick!())
+    await registerBatch(render)
     await vi.waitFor(() => expect(notice()?.props.duplicate).toEqual(duplicate))
     await vi.waitFor(() => expect(elements(render()).filter(element => element.type === 'fieldset').map(item => item.props.disabled)).toEqual([false, false]))
     notice()!.props.onCancel()
@@ -552,7 +649,7 @@ describe('CSV取込の確認画面', () => {
     csv.read.mockResolvedValue(committedBatch)
     const render = renderWithHooks(CsvImportPage)
     render(); hooks.flush()
-    await vi.waitFor(() => button(render(), '本登録')).then(item => item.props.onClick!())
+    await registerBatch(render)
     await vi.waitFor(() => expect(label(render())).toContain('本登録結果を確認中です'))
     await vi.waitFor(() => expect(button(render(), '本登録結果を再取得').props.disabled).toBe(false))
     await button(render(), '本登録結果を再取得').props.onClick!()
@@ -567,7 +664,7 @@ describe('CSV取込の確認画面', () => {
     mocks.register.mockRejectedValueOnce(new DatabaseError(timeout.code, timeout.message))
     const render = renderWithHooks(CsvImportPage)
     render(); hooks.flush()
-    await vi.waitFor(() => button(render(), '本登録')).then(item => item.props.onClick!())
+    await registerBatch(render)
     await vi.waitFor(() => expect(label(render())).toContain(timeout.message))
     expect(label(render())).not.toContain('再試行')
     expect(elements(render()).some(e => e.props.onClick && label(e.props.children) === '本登録')).toBe(false)
@@ -581,7 +678,7 @@ describe('CSV取込の確認画面', () => {
     csv.read.mockResolvedValue(batch)
     const render = renderWithHooks(CsvImportPage)
     render(); hooks.flush()
-    await vi.waitFor(() => button(render(), '本登録')).then(item => item.props.onClick!())
+    await registerBatch(render)
     await vi.waitFor(() => expect(button(render(), '本登録結果を再取得').props.disabled).toBe(false))
     expect(label(render())).toContain(unknown.message)
     expect(label(render())).not.toMatch(/再試行|ファイルを小さく分割/)

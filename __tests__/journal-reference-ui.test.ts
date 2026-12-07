@@ -39,6 +39,7 @@ vi.mock('react', async importOriginal => ({
 }))
 vi.mock('@/contexts/FiscalPeriodContext', () => ({ useCurrentPeriod: () => ({ period: { id: 'p', start_date: '2026-04-01', end_date: '2027-03-31' } }) }))
 vi.mock('@/contexts/CompanyContext', () => ({ useCompany: () => ({ id: 'fixture-company' }) }))
+vi.mock('@/contexts/CsvImportJobsContext', () => ({ useCsvImportPeriodInProgress: () => false }))
 vi.mock('@/contexts/DisplaySettingsContext', () => ({ useDisplaySettings: () => [{ showSubAccount: false, showTaxClass: false }] }))
 vi.mock('@/lib/tax-codes', () => ({ getTaxMethod: async () => 'EXEMPT', getAllTaxCodes: async () => [], filterTaxCodes: () => [] }))
 const saved = vi.hoisted(() => ({ create: vi.fn(), update: vi.fn(), toast: vi.fn() }))

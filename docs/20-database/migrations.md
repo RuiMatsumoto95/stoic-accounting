@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-12-06 @ f37bdf6
+verified: 2026-12-07 @ 152b583 # 段階2の適用とロールバックを隔離DBで確認
 code: [supabase/schema.sql, supabase/manual-migrations]
 related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md, ../60-testing/manual-verification.md, ../60-testing/sql-tests.md]
 ---
 
 # 手動マイグレーション
 
-[手動マイグレーション](../../supabase/manual-migrations/) には61ファイルがある。変更SQLが19本（修正パッチと権限の追加付与を含む）、テストSQLが17本（うち1本はローカル専用）、ロールバック専用SQLが7本、適用手順・同時実行手順・検証報告が18本。
+[手動マイグレーション](../../supabase/manual-migrations/) には67ファイルがある。変更SQLが21本（修正パッチと権限の追加付与を含む）、テストSQLが18本（うち1本はローカル専用）、ロールバック専用SQLが8本、適用手順・同時実行手順・検証報告が19本、ローカル同時実行用のPythonスクリプトが1本。
 
 変更SQLは既存DBに対してSupabase SQL Editorで手動適用し、Supabase CLIのマイグレーション履歴には登録しない。[スキーマ](../../supabase/schema.sql) は2026-12-06に試用DBから取得した `public` の定義ダンプ（`pg_dump` 17.12、サーバー17.6）で置き換えた。フェーズE、CSV取込RPCの性能改善、CSVの分割送信（ADR-0021 段階1）を反映済み。収録時に改行をLFへそろえた。段階2の切り替え検証には段階1のダンプを使う。 [定義ダンプの更新手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する)
 
@@ -35,6 +35,8 @@ related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md,
 | 16 | [20261205120000_csv_import_trace.sql](../../supabase/manual-migrations/20261205120000_csv_import_trace.sql) | ファイル単位のバッチと照合結果、再取込確認、仕訳の生成元を追加。 | 2026-12-05に利用者が試用DBへ手動適用（コミット `0619536` 版の変更SQL）。直後のテストSQLが本登録の摘要NULLで失敗したため、同日に修正パッチ [20261205120100_csv_import_trace_fix_description.sql](../../supabase/manual-migrations/20261205120100_csv_import_trace_fix_description.sql) を適用し、修正済みのテストSQLが `TEST RESULT: ALL PASSED (phase E CSV import trace)` で終了。2026-12-06に、手順4の移行結果の確認、2接続の同時実行、アプリ切替後のブラウザー確認を実施し、いずれも想定どおりだった（[検証記録](../60-testing/manual-verification.md#フェーズeの実機同時実行の確認2026-12-06)）。同日に `schema.sql` をダンプで置き換えた。日本語IME（Edge・Google日本語入力）は2026-12-06に別途確認した。 | [テストSQL](../../supabase/manual-migrations/20261205120000_csv_import_trace.test.sql)・[適用](../../supabase/manual-migrations/20261205120000_csv_import_trace_apply.md)・[ロールバック](../../supabase/manual-migrations/20261205120000_csv_import_trace_rollback.sql) |
 | 17 | [20261206150000_csv_import_rpc_performance.sql](../../supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql) | 中間行の検索・集計、バッチ内採番と例外処理を効率化する。 | 2026-12-06に利用者が試用DBに適用し、性能改善とフェーズEのSQLテスト2本が成功。索引と新しい採番処理の存在、適用前後の `statement_timeout` 一致を確認。適用後の定義ダンプを `schema.sql` に収録し、変更した関数2本と追加索引1本を照合した。 | [テストSQL](../../supabase/manual-migrations/20261206150000_csv_import_rpc_performance.test.sql)・[適用・計測](../../supabase/manual-migrations/20261206150000_csv_import_rpc_performance_apply.md)・[ロールバック](../../supabase/manual-migrations/20261206150000_csv_import_rpc_performance_rollback.sql) |
 | 18 | [20261206222500_csv_import_chunked_upload.sql](../../supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql) | CSV取込の中間表への登録を分割送信にする（ADR-0021 段階1）。送信中の内部表3つと、開始・追加・送信確定・破棄・一覧のRPCを追加。 | 2026-12-06に利用者が試用DBへ手動適用。前提確認、内部表3つの実効権限（3表×3ロールで `rls` が `true`、`can_access` が `false`）、テストSQLの `TEST RESULT: ALL PASSED (CSV import chunked upload)` を確認。アプリ切り替え後に架空の少量CSVで、追加1回での送信、送信確定後の確認画面、本登録と照合結果の表示を利用者が画面確認。適用後の定義ダンプを `schema.sql` に収録し、追加分（表3・関数6・制約・索引・RLS・権限）と `pg_dump` の版表記以外に差分がないことを照合した。試用DBでの2接続の競合確認と、同じファイルを2回続けて選んだときの事前の重複確認は未実施。 | [テストSQL](../../supabase/manual-migrations/20261206222500_csv_import_chunked_upload.test.sql)・[適用・計測](../../supabase/manual-migrations/20261206222500_csv_import_chunked_upload_apply.md)・[ロールバック](../../supabase/manual-migrations/20261206222500_csv_import_chunked_upload_rollback.sql) |
+| 19 | [20261207170000_csv_import_background.sql](../../supabase/manual-migrations/20261207170000_csv_import_background.sql) | ADR-0021 段階2の初回適用。受付・照会・取消、編集と版の照合、同期・ワーカーの共用本体、Cron登録と未完了送信の掃除を追加。 | 試用DB未適用。受付は初期値 `false`。既存画面の直接編集権限を維持する。 | [適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)・[SQLテスト](../../supabase/manual-migrations/20261207170000_csv_import_background.test.sql)・[同時実行](../../supabase/manual-migrations/20261207170000_csv_import_background_concurrency.test_local.py) |
+| 20 | [20261207170000_csv_import_background_cutover.sql](../../supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql) | 新画面の編集RPCへの切替後に `import_staging` の直接更新権限を取り消す。 | 試用DB未適用。権限切替後も、実際のCronで成功・時間切れ・異常終了後の回収を確認してから受付を有効にする。 | [適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)・[ロールバック](../../supabase/manual-migrations/20261207170000_csv_import_background_rollback.sql) |
 
 ### 弥生CSV複合仕訳のDB適用結果（2026-11-29）
 
@@ -44,6 +46,7 @@ related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md,
 
 ## 適用順の前提
 
+- ADR-0021 段階2の初回適用では、Cronスキーマの使用権と登録・解除関数の一時付与の可否を事前に確認する。ロールバックは登録したロールでジョブを解除する。 [適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 - 仕訳の変更は、連鎖UPDATEのログ除外 → 原子化（A） → アプリの全保存経路をRPCに切り替えて確認 → 借貸一致の遅延制約（B）の順。Bの適用後、ヘッダーだけの挿入はコミットできない。
 - 会社のアーカイブは会社対応の後、期首残高は繰越先を持つ会社対応後のスキーマに適用する。初回の期首残高適用後、補助関数の実行権限不足で `anon` の保存に失敗したため、同日に追加の `GRANT` を適用した。期首残高の更新版テスト66項目は、11-15の年度確定適用後にも本番で通過した。
 - 年度確定は期首残高と繰越の導入後に適用する。11-15の記録では適用前後の件数を照合し、年度確定に加えて会社対応・アーカイブ・期首残高のテストが通過した。SQL検証報告にある本番適用保留の記載は、適用前の検証段階の記録。

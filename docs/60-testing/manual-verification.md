@@ -1,11 +1,31 @@
 ---
 status: 現行
-verified: 2026-12-06 @ 28be649
-code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/journal-query.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql, app/journal-history/page.tsx, lib/journal-history.ts, lib/journal-unchanged.ts, __tests__/journal-history.test.ts, __tests__/journal-fixed-id-pdf.test.ts, __tests__/journal-full-output.test.ts, __tests__/journal-output-ui.test.ts, supabase/manual-migrations/20261204120000_journal_history_read.test.sql, lib/ledger-search.ts, lib/ledger-output.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, lib/pdf/ledger-route.ts, lib/ledger-counterparts.ts, lib/account-master.ts, lib/balance-calculator.ts, lib/toast.tsx, __tests__/ledger-output-ui.test.ts, __tests__/ledger-search-output.test.ts, __tests__/ledger-source-pagination.test.ts]
+verified: 2026-12-08 @ b18d46d # 受付の定期取得中の仕訳フォームを隔離DBで確認
+code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/journal-query.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql, app/journal-history/page.tsx, lib/journal-history.ts, lib/journal-unchanged.ts, __tests__/journal-history.test.ts, __tests__/journal-fixed-id-pdf.test.ts, __tests__/journal-full-output.test.ts, __tests__/journal-output-ui.test.ts, supabase/manual-migrations/20261204120000_journal_history_read.test.sql, lib/ledger-search.ts, lib/ledger-output.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, lib/pdf/ledger-route.ts, lib/ledger-counterparts.ts, lib/account-master.ts, lib/balance-calculator.ts, lib/toast.tsx, __tests__/ledger-output-ui.test.ts, __tests__/ledger-search-output.test.ts, __tests__/ledger-source-pagination.test.ts, lib/csv-import-jobs.ts, contexts/CsvImportJobsContext.tsx, __tests__/csv-import-jobs.test.ts, __tests__/csv-import-jobs-context.test.ts]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/ledger.md, ../30-features/subsidiary-ledger.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
 
 # ブラウザーでの確認
+
+## ADR-0021 段階2の画面確認（2026-12-07）
+
+段階1のダンプを復元したWindows PostgreSQL 17.11に段階2を適用した。公式Windows版PostgRESTの起動が端末のアプリケーション制御で止まったため、ブラウザーはループバックの一時HTTP接続を使い、隔離DBのRPCを `anon` で実行した。ワーカーは専用ロールから `CALL` した。架空の会社・会計期・バッチを使用した。試用DBには未適用。
+
+| 確認 | 結果 |
+| --- | --- |
+| 初回適用、受付無効 | トグルなし。編集した42.25円が同期本登録の照合結果に反映された。 |
+| 権限切替後 | 直接更新権限がない状態で編集した73.50円がDBに保存され、開き直した画面にも表示された。 |
+| 受付有効 | 初回のトグルはオフ。オンで受け付け、開き直しても選択を保持した。実行待ちから実行中に変わり、実行中は取消が出ない。 |
+| 再読込と操作制限 | 実行中に再読込して受付の状態が復元された。CSVファイル選択、仕訳日記帳の保存、年度確定のボタンが無効になり理由が表示された。 |
+| 完了・取消・失敗 | 完了後に73.50円の照合結果を表示。別の実行待ちの受付を取り消し確認画面に戻った。不正日付の失敗で理由と元CSVの行番号1、再受付の操作を確認した。 |
+| 同期の時間切れ | 架空バッチに `57014` を発生させた。未確定の照会後に分割案内と受付への切替が表示され、同じバッチを受け付けた。 |
+
+実際のPostgRESTとCron経由の実行、年度解除の操作、会社切替時や照会失敗時の画面操作、日本語IMEの実機再確認は未実施。会社切替時の遅延応答の破棄と応答消失時の照会・再送は差し替えテストで確認した。 [受付のSQL検証](sql-tests.md#adr-0021-段階2のdb検証2026-12-07) · [受付のテスト](../../__tests__/csv-import-jobs.test.ts)
+
+### 定期取得と仕訳入力（2026-12-08）
+
+同じ隔離DBにブラウザーをつなぎ、`QUEUED` の受付を繰り返し取得しながら仕訳日記帳の補足欄を検証した。一時的なReact Profilerの計測では、入力途中の約10秒間にフォームの描画の確定回数は増えず、入力値・フォーカス・カーソル位置も維持された。その後のキー入力で計測値が増えることを確認した。タブの非表示・復帰と、取得失敗・回復、会社切替時の遅延応答は自動テストで確認した。日本語IMEの変換中の操作は未確認。 [状態の同一性テスト](../../__tests__/csv-import-jobs-context.test.ts) · [定期取得のテスト](../../__tests__/csv-import-jobs.test.ts)
+
 
 入力方式、フォーカス、画面遷移、端末での出力は、架空データを入れた試用環境で確認します。変更した画面から、保存や出力までの該当経路を選びます。
 

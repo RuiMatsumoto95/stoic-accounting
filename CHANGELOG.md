@@ -1,5 +1,9 @@
 # 変更履歴
 
+## 2026-12-07（CSV本登録の受付・試用DB未適用）
+
+- 本登録の同期・受付の切り替え、受付の状態表示と取消、未確定を確認した同期時間切れからの受付を実装した。中間行の編集をRPCへ切り替え、受付中の会計期では仕訳保存・CSV読込・同期本登録・年度確定と解除を画面で制限する。 [CSVインポート](docs/30-features/csv-import.md) · [切替の順序](supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
+
 ## 2026-12-06（大量CSVの分割送信・試用DBへ適用済み）
 
 - CSV解析結果を開始・追加・送信確定のRPCで送り、同じ内容の再送と未完了の送信の破棄に対応した。1回の追加は500中間行、1,000,000バイトまで。隔離環境で1,200仕訳の本登録と10,000仕訳の分割送信・確認画面を検証した。 [CSVインポート](docs/30-features/csv-import.md) · [適用手順と検証結果](supabase/manual-migrations/20261206222500_csv_import_chunked_upload_apply.md)

@@ -39,6 +39,7 @@ vi.mock('react', async importOriginal => ({
 }))
 vi.mock('@/contexts/FiscalPeriodContext', () => ({ useCurrentPeriod: () => ({ period: { id: 'p', start_date: '2026-01-01', end_date: '2026-12-31' } }) }))
 vi.mock('@/contexts/CompanyContext', () => ({ useCompany: () => ({ id: 'fixture-company' }) }))
+vi.mock('@/contexts/CsvImportJobsContext', () => ({ useCsvImportPeriodInProgress: () => false }))
 vi.mock('@/contexts/DisplaySettingsContext', () => ({ useDisplaySettings: () => [{ showSubAccount: false, showTaxClass: false }] }))
 vi.mock('@/lib/tax-codes', () => ({ getTaxMethod: async () => 'EXEMPT', getAllTaxCodes: async () => [], filterTaxCodes: () => [] }))
 vi.mock('@/lib/supabase', () => ({ supabase: {} }))

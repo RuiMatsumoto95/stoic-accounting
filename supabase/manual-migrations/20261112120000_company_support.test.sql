@@ -1,4 +1,4 @@
--- 先に 20261112120000_company_support.sql を SQL Editor で実行する。
+-- ADR-0021 段階1の定義ダンプが前提。CSV本登録はフェーズEの5引数版を検査する。
 -- このファイル全体を実行し、ERROR: TEST RESULT: ALL PASSED を確認する。
 -- 最後の意図的な例外により、会社・科目・期間・仕訳・取込データ・履歴をすべてロールバックする（ZZCO で始まる架空データ）。
 -- ALL PASSED 以外のエラー（FAILED を含む）は成功と判断しない。
@@ -595,31 +595,32 @@ begin
   -- I. 取込本登録: 取込行の会社と期の会社が違えば拒否
   -- ------------------------------------------------------------
   declare
-    t1 uuid; t2 uuid;
+    t1 uuid; t2 uuid; v_batch uuid;
   begin
     insert into public.import_staging (company_id, raw_date, raw_debit_amount, raw_credit_amount, raw_description, predicted_account_id, counter_account_id)
     values (c1, '2098-07-01', 50, 50, 'ZZCO import1', a1_cash, a1_sales) returning id into t1;
     insert into public.import_staging (company_id, raw_date, raw_debit_amount, raw_credit_amount, raw_description, predicted_account_id, counter_account_id)
     values (c1, '2098-07-02', 60, 60, 'ZZCO import2', a1_cash, a1_sales) returning id into t2;
+    v_batch := public.adopt_legacy_csv_import(c1, p1, gen_random_uuid(), array[t1, t2]);
 
     v_total := v_total + 1;
-    v_t := pg_temp.err(format('select public.import_staging_entries(%L, array[%L]::uuid[])', p3, t1));
-    if split_part(v_t, '|', 2) <> 'COMPANY_MISMATCH' then v_fails := array_append(v_fails, ('I1: 他社の期への本登録は COMPANY_MISMATCH: ' || v_t)); end if;
+    v_t := pg_temp.err(format('select public.import_staging_entries(%L, %L, %L, array[%L]::uuid[], null)', c1, p3, v_batch, t1));
+    if split_part(v_t, '|', 2) <> 'CSV_IMPORT_PERIOD_MISMATCH' then v_fails := array_append(v_fails, ('I1: 他社の期への本登録は CSV_IMPORT_PERIOD_MISMATCH: ' || v_t)); end if;
     v_total := v_total + 1;
     if exists (select 1 from public.import_staging where id in (t1, t2) and coalesce(is_processed, false))
        or exists (select 1 from public.journal_entries where description like 'ZZCO import%') then
       v_fails := array_append(v_fails, 'I2: 拒否された本登録で何も残らないこと');
     end if;
     v_total := v_total + 1;
-    v_t := pg_temp.err(format('select public.import_staging_entries(%L, array[%L, %L]::uuid[])', p3, t2, t1));
-    if split_part(v_t, '|', 2) <> 'COMPANY_MISMATCH' then v_fails := array_append(v_fails, ('I3: 複数行でも拒否: ' || v_t)); end if;
+    v_t := pg_temp.err(format('select public.import_staging_entries(%L, %L, %L, array[%L, %L]::uuid[], null)', c1, p3, v_batch, t2, t1));
+    if split_part(v_t, '|', 2) <> 'CSV_IMPORT_PERIOD_MISMATCH' then v_fails := array_append(v_fails, ('I3: 複数行でも拒否: ' || v_t)); end if;
     v_total := v_total + 1;
-    v_t := pg_temp.err(format('select public.import_staging_entries(%L, array[%L]::uuid[])', gen_random_uuid(), t1));
-    if split_part(v_t, '|', 2) <> 'PERIOD_NOT_FOUND' then v_fails := array_append(v_fails, ('I4: 存在しない期は従来どおり PERIOD_NOT_FOUND: ' || v_t)); end if;
+    v_t := pg_temp.err(format('select public.import_staging_entries(%L, %L, %L, array[%L]::uuid[], null)', c1, gen_random_uuid(), v_batch, t1));
+    if split_part(v_t, '|', 2) <> 'CSV_IMPORT_PERIOD_MISMATCH' then v_fails := array_append(v_fails, ('I4: 存在しない期は CSV_IMPORT_PERIOD_MISMATCH: ' || v_t)); end if;
 
     v_total := v_total + 1;
     -- 関数の結果を先に受け取る（同じ文の中の副問い合わせからは、関数内の INSERT が見えないため）
-    v_n := public.import_staging_entries(p1, array[t1, t2]);
+    v_n := (public.import_staging_entries(c1, p1, v_batch, array[t1, t2], null)->>'registered_entry_count')::integer;
     if v_n <> 2
        or (select count(*) from public.journal_entries where description like 'ZZCO import%' and company_id = c1) <> 2
        or (select count(*) from public.journal_lines l join public.journal_entries e on e.id = l.entry_id

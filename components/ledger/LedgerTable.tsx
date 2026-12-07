@@ -16,6 +16,7 @@ import type { LedgerReport, LedgerRow } from '@/lib/reports/ledger'
 import type { TaxCode, TaxMethod } from '@/lib/tax-codes'
 import { useToast } from '@/lib/toast'
 import { useJournalEditSave } from '@/lib/use-journal-edit-save'
+import { useCsvImportPeriodInProgress } from '@/contexts/CsvImportJobsContext'
 
 type Row = LedgerRow
 type Position = { rowId: string; column: LedgerColumn }
@@ -56,8 +57,9 @@ export default function LedgerTable({
 }: Props) {
   const { rows, openingBalance } = report
   const closed = isPeriodClosed(period)
+  const csvImportInProgress = useCsvImportPeriodInProgress(period.id)
   const toast = useToast()
-  const saveJournalEdit = useJournalEditSave(companyId, closed)
+  const saveJournalEdit = useJournalEditSave(companyId, closed, period.id)
   const [current, setCurrent] = useState<Position | null>(null)
   const [focusRequest, setFocusRequest] = useState<Position | null>(null)
   const [pending, setPending] = useState<string | null>(null)
@@ -166,6 +168,7 @@ export default function LedgerTable({
   async function persist(editor: ActiveEdit, header: LedgerHeader, change: LedgerChange): Promise<boolean> {
     if (saveInFlight.current) return false
     if (closed) { reportError(editor.row.id, ERROR_CODES.PERIOD_CLOSED.message); return false }
+    if (csvImportInProgress) { reportError(editor.row.id, ERROR_CODES.CSV_IMPORT_IN_PROGRESS.message); return false }
     if (header.date < period.start_date || header.date > period.end_date) {
       reportError(editor.row.id, '会計期間内の日付を入力してください。')
       return false
@@ -287,7 +290,7 @@ export default function LedgerTable({
             </td></tr>}
             {editor && !editor.expanded && <LedgerCellEditor entry={editor.entry} edit={editor.edit} scope={scope} accounts={accounts}
               taxCodes={taxCodes} taxMethod={taxMethod} period={period} column={editor.column} text={editor.text} values={values}
-              saving={saving} closed={closed} onCancel={cancel} onSave={(header, change) => void persist(editor, header, change)}
+              saving={saving} closed={closed || csvImportInProgress} onCancel={cancel} onSave={(header, change) => void persist(editor, header, change)}
               onError={message => reportError(row.id, message)} />}
             {pending === row.id && <tr className="no-print"><td colSpan={ledgerColumns.length} role="status" className="px-2 py-1">仕訳を取得中…</td></tr>}
             {renderNotice(row.id)}
@@ -303,5 +306,6 @@ export default function LedgerTable({
       </tr></tfoot>
     </table>
     {saving && <p className="no-print text-sm" role="status">保存・元帳の再取得中…</p>}
+    {csvImportInProgress && <p className="no-print text-sm" role="status">{ERROR_CODES.CSV_IMPORT_IN_PROGRESS.message}</p>}
   </div>
 }

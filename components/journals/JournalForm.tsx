@@ -10,6 +10,7 @@ import JournalLineRow, { LineState, Account } from './JournalLineRow'
 import DateInput from './DateInput'
 import { useCompany } from '@/contexts/CompanyContext'
 import { useCurrentPeriod } from '@/contexts/FiscalPeriodContext'
+import { useCsvImportPeriodInProgress } from '@/contexts/CsvImportJobsContext'
 import { useDisplaySettings } from '@/contexts/DisplaySettingsContext'
 import { resolveYearFromMonth } from '@/lib/fiscal-period'
 import { isPeriodClosed } from '@/lib/period-close-state'
@@ -83,6 +84,7 @@ const JournalForm = forwardRef<JournalFormHandle, Props>(
   }, ref) {
     const company = useCompany()
     const { period } = useCurrentPeriod()
+    const csvImportInProgress = useCsvImportPeriodInProgress(period?.id)
     const [displaySettings] = useDisplaySettings()
     const toast = useToast()
 
@@ -231,6 +233,7 @@ const JournalForm = forwardRef<JournalFormHandle, Props>(
     })
 
     const handleSubmit = async () => {
+      if (csvImportInProgress) { setErrorMessage(ERROR_CODES.CSV_IMPORT_IN_PROGRESS.message); return }
       if (isPeriodClosed(period)) { setErrorMessage('この期は確定済みです。設定画面で確定を解除してください。'); return }
       if (isSaving) return
       setErrorMessage('')
@@ -479,7 +482,7 @@ const JournalForm = forwardRef<JournalFormHandle, Props>(
         )}
 
         <div className="flex gap-2">
-          <Button onClick={handleSubmit} disabled={isSaving || isPeriodClosed(period)}>
+          <Button onClick={handleSubmit} disabled={isSaving || isPeriodClosed(period) || csvImportInProgress}>
             {isSaving ? '保存中...' : editTarget ? '保存' : duplicateSource ? '複製して保存' : '確定保存'}
           </Button>
           <Button variant="outline" onClick={onCancel}>

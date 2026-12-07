@@ -97,6 +97,11 @@ describe('本登録後の結果再取得', () => {
     ])
   })
 
+  it('時間切れ後に対象バッチが見つからなければ未確定と判定しない', async () => {
+    rpc.mockResolvedValueOnce({ data: null, error: timeout }).mockResolvedValueOnce({ data: [], error: null })
+    await expect(registerCsvImportWithRecovery(csvTarget, [uuid(1)])).rejects.toMatchObject(ERROR_CODES.CSV_IMPORT_TIMEOUT_RESULT_UNKNOWN)
+  })
+
   it('応答切断後に同じ会社とバッチIDの確定結果を取得する', async () => {
     const batch = csvBatch()
     rpc.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockResolvedValueOnce({ data: [batch], error: null })

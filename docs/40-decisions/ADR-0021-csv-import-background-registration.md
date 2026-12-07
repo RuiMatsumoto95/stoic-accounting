@@ -1,14 +1,14 @@
 ---
 status: 採用
 decided: 2026-12-06
-verified: 2026-12-07 @ 1ab0127 # 段階1の現行定義とアプリを照合
-code: [supabase/schema.sql, lib/journal-save.ts, lib/csv-import-batches.ts, app/csv-import/page.tsx, components/csv-import/StagingTable.tsx, supabase/manual-migrations/20261206150000_csv_import_rpc_performance_apply.md, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts]
+verified: 2026-12-07 @ 0a2a3bd # 段階2のCSV画面とRPCを隔離DBで確認
+code: [supabase/schema.sql, lib/journal-save.ts, lib/csv-import-batches.ts, app/csv-import/page.tsx, components/csv-import/StagingTable.tsx, supabase/manual-migrations/20261206150000_csv_import_rpc_performance_apply.md, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql, lib/csv-import-jobs.ts, contexts/CsvImportJobsContext.tsx]
 related: [README.md, ADR-0002, ADR-0003, ADR-0009, ADR-0018, ADR-0020, ../30-features/csv-import.md, ../20-database/functions-rpc.md, ../20-database/triggers-constraints.md]
 ---
 
 # ADR-0021 大量のCSV本登録をDB内の受付処理に移す
 
-2026-12-06、段階0の事前確認を終え、当時の判断事項がすべて決まったため採用とした。段階1の分割送信は実装して隔離環境で検証し、2026-12-06に試用DBへ適用した。段階2は実装前。2026-12-07に現行定義を照合し、排他・受付の引数・再送と照会・有効化の設計を具体化した。同日、段階2の実装前の判断事項もすべて決めた。
+2026-12-06、段階0の事前確認を終え、当時の判断事項がすべて決まったため採用とした。段階1の分割送信は隔離環境で検証し、同日に試用DBへ適用した。2026-12-07に段階2の設計を確定し、DBと画面を実装した。段階2は試用DB未適用。 [段階2の適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md) · [画面の検証](../60-testing/manual-verification.md#adr-0021-段階2の画面確認2026-12-07)
 
 ## 背景
 
@@ -71,6 +71,7 @@ related: [README.md, ADR-0002, ADR-0003, ADR-0009, ADR-0018, ADR-0020, ../30-fea
 - 処理中のプロセスが異常終了すると `RUNNING` が残る。回収は、手順1と同じアドバイザリロックを取れたときだけ、残った `RUNNING` を `FAILED`（`CSV_IMPORT_WORKER_ABORTED`）にする。行ロックだけで判定すると、手順2のコミットから本登録の開始までロックが外れる間に、正常な処理を失敗扱いにしてしまう。セッション単位のロックは、接続が切れると解放される。自動で再実行はせず、利用者が再受付する。本登録は同じバッチIDで冪等なので、再受付で二重登録は起きない。
 - 実行ロールの `statement_timeout` は **5分** とし、トップレベルの `CALL` 全体に適用する。本登録を実行する例外ブロックで `query_canceled` を明示的に捕捉し、失敗理由と `FAILED` を記録する。時間切れを識別できた場合はファイルの分割を案内する。捕捉範囲外で時間切れになった場合や失敗の記録をコミットできなかった場合は、次回の回収で `CSV_IMPORT_WORKER_ABORTED` を記録する。ロールの設定で時間制限を適用し、`anon`・`authenticated` の設定は現行のままとする。
 - 専用ロールのジョブは、`postgres` が専用ロールへの `SET` の付与（`GRANT ... WITH SET TRUE, INHERIT FALSE`）を受け、`SET ROLE` で切り替えて `cron.schedule` で登録する。非スーパーユーザーは別のロールを指定したジョブを作れないため。専用ロールにパスワードは設定しない。`cron.job` への直接の書き込みは使わない。この方法は試用環境で確認済み。
+- 登録・解除時だけ専用ロールに `cron` の `USAGE` を付与する。対象関数を `PUBLIC` が実行できればスキーマの使用権だけで足りる。関数への直接付与が必要な環境では、必要な操作の直前に付与し、終了後にスキーマ使用権とともに取り消す。ロールバック時の解除も `SET ROLE` で行う。 [適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 - `cron.job_run_details` は自動では削除されない。10秒間隔では1日に約8,600行増えるため、古い記録を消す定期実行も設ける。異常終了した回は終了時刻が空になるので、`start_time` で7日より古い記録を削除する。削除のジョブは `postgres`（`BYPASSRLS`）が持つ。
 
 ### 受付と既存操作の排他
@@ -93,6 +94,8 @@ APIの書き込みは `READ COMMITTED` とし、`VOLATILE` のRPC内でロック
 受付は両ロックの下で既存依頼、有効受付、対象バッチの未確定状態・版、期の状態を検査して短いトランザクションで `QUEUED` を作る。会計期の状態の検査は現行と同様に期を `FOR SHARE` で読む。ワーカーは従来の本体の順で処理する。有効な受付があるかは、手入力・読込・同期本登録は会計期単位、中間行変更はバッチ単位で判定する。同期本登録は、同じ期に有効な受付があれば別バッチでも拒否する。別バッチの**受付**は、同じ期に有効な受付があっても、その別バッチに有効な受付がなく、受付ロックを取得できれば作成できる。別会社・別期への操作の結果も検証する。
 
 `StagingTable.tsx` の現行の直接 `UPDATE` は、競合行のロックを待ってから行トリガーに到達することがあり、行トリガーだけでは即時拒否を保証できない。そのため、中間行の編集は専用RPCに移す（2026-12-07に決定）。会社・バッチ・行IDと変更した項目を既存画面から送り、現在の列単位の編集範囲（借方・貸方の科目、補助科目、税区分、金額）、未処理条件と更新1件の確認をRPCで維持する。既存行の読み取り、ページ送り・絞り込み、除外・破棄のRPCは継続する。受付を有効にする前に新画面に切り替え、`anon`・`authenticated` の `import_staging` の直接 `UPDATE` 権限を取り消す。旧画面のまま開いているタブは編集前に再読込が必要になる。
+
+中間行の金額編集は、現行画面が送る整数部13桁まで・小数第2位までの0以上の金額を受け付ける。範囲外、負数、数値でない値は列型への変換前に `INVALID_STAGING_ROWS` で拒否する。ファイルを読み込むときの整数円の検査はCSVパーサーで行う。
 
 一括変更・削除、期首残高の保存には現行の排他を適用する。これらの操作は採番ロックを取らず、期に対する `FOR SHARE` 同士は両立するため、ワーカーが保持する期・採番ロックを理由とする待機は発生しない。採番範囲の事前予約は、採番基準と失敗時の欠番の扱いが変わるため採らない。 [既存のロック取得順序](../20-database/triggers-constraints.md#ロック取得順序)
 
@@ -139,7 +142,7 @@ APIの書き込みは `READ COMMITTED` とし、`VOLATILE` のRPC内でロック
 
 受付の有効化は環境ごとのDB設定 `csv_import_background_enabled` に持ち、初期値は `false`。設定を変更できるのは適用担当の管理ロールに限る。画面はDBの読み取りRPCで明示的に `true` を得た場合にトグルと時間切れからの受付操作を出す。設定が未適用・未取得・取得失敗の場合は同期経路を使う。トグルの前回選択を記憶する `localStorage` の値で機能を有効化しない。DB側の受付RPCも新規受付の作成前に設定を検査する。設定を閉じた後も、既存依頼の再照会・同一キーでの取得・`QUEUED` の取消は使える。
 
-### 変更SQLと適用手順の案
+### 変更SQLと適用手順
 
 1. 段階1の定義ダンプから隔離検証DBを作る。受付表・内部関数・RPC・権限とロックの変更を、対応するテストとともに実装する。中間行編集の移行は設定を閉じた状態で新旧画面の切替を確認する。回帰試験には同期側の既存の重複確認・採番・照合を含める。
 2. 対象環境で、受付無効のままDBを適用する。専用ロールに5分の `statement_timeout` を設定し、`postgres` から `SET ROLE` して10秒間隔・1回1件のジョブを登録する。登録するコマンドはトップレベルの `CALL public.csv_import_worker_tick()` 1文とする。実行時の専用ロールとタイムアウトを確認する。プロシージャ内の `COMMIT` は例外ブロックの外に置き、`SET` やトランザクション開始を `CALL` と同じ実行文に含めない。
@@ -154,11 +157,11 @@ APIの書き込みは `READ COMMITTED` とし、`VOLATILE` のRPC内でロック
 | b. 時間切れの記録 | 別バッチで、本登録を囲む例外ブロック内の書き込みを検証用の待ち合わせで止める。ローカルの先行テストでは短いタイムアウトで再現し、対象環境の有効化判定では実効5分のまま待つ。 `SET CONSTRAINTS ALL IMMEDIATE` の処理中に止めるケースも検証する。 | `FAILED`、SQLSTATE `57014` とタイムアウトの理由、バッチ未確定、仕訳・明細・版・結果0件。元行を特定できなければ行番号NULL。後続の別バッチが処理できる。 |
 | c. 接続終了後の回収 | 別バッチを `RUNNING` のコミット後、本登録中に止める。独立した接続の回収側がセッションロックを取れない間は `RUNNING` のままであることを確認する。管理接続の終了権限を事前に確認し、検証対象の受付に対応するCron実行のPIDと専用ロールを照合して、そのバックエンドだけを終了する。 | 終了直後は `RUNNING`、仕訳と結果0件、バッチ未確定。次の登録済みジョブの実行で `FAILED / CSV_IMPORT_WORKER_ABORTED` になる。自動で再実行せず、次の受付が処理できる。 |
 
-内部関数で `WHEN query_canceled` を明示して扱う。PostgreSQLでは `statement_timeout` と管理者などによるクエリ取消がいずれも `57014` を返す。SQLSTATEや経過時間だけでは区別できないため、分類に使う `MESSAGE_TEXT` はワーカーの実効 `lc_messages` に依存する。確認済みの設定と診断の組だけを時間切れとして扱う。例えば `lc_messages = 'C'` で `MESSAGE_TEXT` が `canceling statement due to statement timeout` と完全一致する組を、対象環境の手順bで確認する。同じ設定で時間切れ前にクエリを明示的に取り消す試験も行い、分割案内を出さないことを確認する。
+内部関数で `WHEN query_canceled` を明示して扱う。PostgreSQLでは `statement_timeout` と管理者などによるクエリ取消がいずれも `57014` を返す。`MESSAGE_TEXT` が `canceling statement due to statement timeout` と完全一致するとき、`CSV_IMPORT_WORKER_TIMEOUT` を記録して分割を案内する。対象環境の手順bで、時間切れの診断と、時間切れ前の明示的な取消の診断をそれぞれ確認する。
 
-確認済みの時間切れは `CSV_IMPORT_WORKER_TIMEOUT` として分割を案内する。実効設定が未確認、診断が不一致、診断を取得できない場合を含め、それ以外の `57014` は `CSV_IMPORT_WORKER_QUERY_CANCELLED` として、原因を断定せず「本登録が中断されました」と表示する。設定を判別のために一律変更せず、完全なメッセージは照会RPCに含めない。Cronの実行結果が `succeeded` でも受付が `FAILED` の場合があるため、有効化判定では受付表・仕訳の結果と実行記録を照合する。 [PostgreSQLのエラーコード](https://www.postgresql.org/docs/17/errcodes-appendix.html) · [メッセージ言語の設定](https://www.postgresql.org/docs/17/runtime-config-client.html#GUC-LC-MESSAGES)
+翻訳された診断など、完全一致しない `57014` は `CSV_IMPORT_WORKER_QUERY_CANCELLED` を記録し、「本登録が中断されました」と表示する。PostgreSQLが返す診断の文言には `lc_messages` が影響する。照会RPCが返すのは分類した業務コード。Cronの実行結果が `succeeded` でも受付が `FAILED` の場合があるため、有効化判定では受付表・仕訳の結果と実行記録を照合する。 [PostgreSQLのエラーコード](https://www.postgresql.org/docs/17/errcodes-appendix.html) · [メッセージ言語の設定](https://www.postgresql.org/docs/17/runtime-config-client.html#GUC-LC-MESSAGES)
 
-**検証SQLの案**。実装時の列名に合わせ、例のUUIDは架空の確認バッチを受け付けた依頼UUIDに置き換える。待ち合わせ・専用ロールでの実行・接続終了は独立した接続で行う。
+**検証SQL**。例のUUIDは架空の確認バッチを受け付けた依頼UUIDに置き換える。待ち合わせ・専用ロールでの実行・接続終了は独立した接続で行う。 [実行順と検証用データ](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 
 1. 状態を観測するたびに、この1文を **1回ずつ実行する**。期待結果は上表のa〜c。受付状態と各件数を1文で同じスナップショットから取得する。
 
@@ -250,7 +253,7 @@ APIの書き込みは `READ COMMITTED` とし、`VOLATILE` のRPC内でロック
 ## 未確認の点
 
 - 確認済み（2026-12-06）：試用環境（無料枠）で、`postgres` が `SET ROLE` で登録した確認用ジョブの実行とロールの `statement_timeout` を確認した。Linuxの隔離環境では試作品で途中コミット、異常終了後の回収、重複実行の防止、実行記録の削除を確認した。
-- 未確認：段階2を実装した後のRPC・既存ロックとの組み合わせ・権限・ブラウザー、実際に登録するワーカーのa〜c、試用環境での段階1の2接続競合、プロジェクト停止・再開時の挙動。 [段階2の有効化手順](#段階2の適用と有効化)
+- 未確認：試用環境の設定と実際に登録するワーカーのa〜c、段階2のブラウザー動作、試用環境での段階1の2接続競合、プロジェクト停止・再開時の挙動。 [段階2の有効化手順](#段階2の適用と有効化)
 - 未確認：試用環境の `postgres` が専用ロールのバックエンドを終了できるか。段階0で確認した `SET ROLE` によるジョブ登録とは別に、`INHERIT FALSE` の付与、専用ロールへの実効的な権限継承、`pg_signal_backend` の実効権限と対象PIDの可視性を確認する。 [手順cの権限確認SQL](#登録したcallの確認手順)
 - 未確認：試用環境の実際のワーカーの `lc_messages` と、時間切れ・明示的な取消それぞれの診断。 [登録したCALLの確認手順](#登録したcallの確認手順)
 - 確認済み（2026-12-06）：試用DBでの5,000・10,000仕訳の本登録・中間表RPCの時間（「段階0の結果」の「試用DBでの5,000仕訳以上の計測結果」）。20,000仕訳と繰り返しの計測は未実施。
@@ -470,6 +473,14 @@ Windowsの隔離したPostgreSQL 17.11に、架空の受付・仕訳・遅延制
 同じWindows環境・同じ700msの条件で両結果を再現できた。失敗を記録できる条件は、**`query_canceled` を明示し、時間切れの発生箇所をそのブロックが覆い、その後の記録をコミットできること**。段階0の試作そのものの差は未確認。段階2では権限付き実行関数の中で明示して捕捉し、共用本体から遅延制約検査と `SUCCEEDED` の更新までを覆う。コミット自体や接続終了は回収の対象とする。今回の実験は `psql` からの呼び出し。実際のワーカーの定義、5分待つ実験、対象環境での `pg_cron` 実行、実データ構造でのa〜cは未確認。 [PostgreSQL 17の例外処理](https://www.postgresql.org/docs/17/plpgsql-control-structures.html#PLPGSQL-ERROR-TRAPPING)
 
 同じ版の別の隔離クラスターでは、架空の受付行と中間行を用意し、独立した2接続で非待機ロックと直接更新を比較した。編集側が共有ロックを保持中は受付側の排他取得が `false`、受付が排他ロックを保持して未コミットなら編集RPCが `CSV_IMPORT_OPERATION_BUSY`、受付コミット後は中間行がロック中でも編集RPCが `CSV_IMPORT_IN_PROGRESS` を返した。同じ行への行トリガー付き直接 `UPDATE` はロック待ちで500msの時間切れになり、行ロックを解放したあとはトリガーが `CSV_IMPORT_IN_PROGRESS` を返した。会計期・バッチの2種類のキーを実際の全RPCに組み込んだ競合試験は未確認。
+
+### 段階2のDB実装後の検証（2026-12-07）
+
+隔離したWindows PostgreSQL 17.11に段階1の定義ダンプを復元し、初回適用、切替、ロールバック、再適用と、対象のSQLテスト・独立接続での競合を確認した。同じ確定済みバッチへの同期RPCの再送は、準備のNG-36で採用したとおり既存結果を返す。この結果の読み取りは採番や書き込みを行わない。
+
+ローカルには `pg_cron` がないため、専用ロールの新規接続で実際の `CALL public.csv_import_worker_tick()` を直接実行した。成功時の原子性、本登録と遅延制約検査の時間切れ、明示的なクエリ取消、接続終了後の回収が通った。接続時の既定値が5分であることを確認し、時間切れの試験では2秒に短縮した。実際のCronと5分経過の試験は対象環境で行う。 [テスト結果と再現手順](../60-testing/sql-tests.md#adr-0021-段階2のdb検証2026-12-07)
+
+未完了の分割送信は受付の有効化後に毎時確認し、最終更新から7日を過ぎたものを1回100件まで削除する。別の接続で処理中の送信は次回に回す。 [適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 
 ## 実装の段階
 

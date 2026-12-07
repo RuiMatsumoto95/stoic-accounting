@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-06 @ f37bdf6
-code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql]
+verified: 2026-12-07 @ 8944df2 # 段階2の表定義を隔離DBで確認
+code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql]
 related: [README.md, triggers-constraints.md, security-rls.md, ADR-0016, ADR-0018, ADR-0019]
 ---
 
@@ -381,6 +381,15 @@ CSV取り込みの中間データ。元の文字列、科目・税区分の照�
 | `csv_import_upload_rows` | 送信UUID・会社・チャンク番号・チャンク内の行番号と型付きの中間データ。チャンクの削除時に連動して削除する。 |
 
 3表はRLSを有効にし、通常ロールには表権限を付与しない。送信確定時に既存の `csv_import_batches` と `import_staging` に行を追加し、内部表の送信データを同じトランザクションで削除する。旧アプリや本登録は既存の表を使用する。 [変更SQLと適用手順](../../supabase/manual-migrations/20261206222500_csv_import_chunked_upload_apply.md)
+
+#### 本登録の受付表（ADR-0021 段階2・試用DB未適用）
+
+| 表 | 内容 |
+| --- | --- |
+| `csv_import_jobs` | 会社と依頼UUIDで再送を識別し、1バッチにつき `QUEUED` または `RUNNING` を1件まで持つ。順序付き中間行ID、重複確認ID、確認した版、状態・各時刻・試行回数・失敗情報を保存する。存在するバッチへの会社・期を含む参照は、終了後にバッチを破棄したとき解除される。履歴用のバッチIDは残る。 |
+| `csv_import_background_settings` | 環境ごとに1行。受付を初期値 `false` にし、中間行の直接更新権限を閉じるまで有効化できない。 |
+
+`csv_import_batches.staging_revision` は、専用RPCでの中間行の編集・除外と同じトランザクションで進む。直接更新を閉じる切り替え時に未確定バッチの版も進む。更新のない未完了送信は、受付有効化後に最終更新から7日で定期削除の対象になる。 [変更SQLと適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 
 ### `mapping_rules`
 

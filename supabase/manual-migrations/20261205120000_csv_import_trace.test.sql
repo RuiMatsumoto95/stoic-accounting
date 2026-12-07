@@ -83,7 +83,12 @@ begin
     assert not has_function_privilege(v_role, 'public.import_staging_entries_before_phase_e(uuid,uuid[])', 'EXECUTE'), '旧RPCが実行可能';
     assert not has_function_privilege(v_role, 'public.register_csv_import_entries(uuid,uuid,uuid,uuid[])', 'EXECUTE'), '内部RPCが実行可能';
     assert not has_column_privilege(v_role, 'public.import_staging', 'csv_import_batch_id', 'UPDATE'), 'バッチID列が更新可能';
-    assert has_column_privilege(v_role, 'public.import_staging', 'raw_debit_amount', 'UPDATE'), '金額の修正権限がない';
+    if to_regclass('public.csv_import_background_settings') is null then
+      assert has_column_privilege(v_role, 'public.import_staging', 'raw_debit_amount', 'UPDATE'), '金額の修正権限がない';
+    else
+      assert has_column_privilege(v_role, 'public.import_staging', 'raw_debit_amount', 'UPDATE')
+        = (select not direct_staging_updates_revoked from public.csv_import_background_settings), '適用段階ごとの金額の修正権限';
+    end if;
   end loop;
 
   foreach v_rpc in array array[

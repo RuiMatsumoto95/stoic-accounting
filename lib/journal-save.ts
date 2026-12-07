@@ -178,6 +178,7 @@ export async function registerCsvImportWithRecovery(target: CsvImportTarget, sta
         finishRecovery()
       }
       if (batch?.committed_at) return confirmCsvImportResult(batch, target)
+      if (timedOut && !batch) throw new Error('The target batch could not be confirmed')
     } catch (readError) {
       if (isAppError(readError) && readError.code === ERROR_CODES.STALE_COMPANY.code) throw readError
       if (timedOut) {

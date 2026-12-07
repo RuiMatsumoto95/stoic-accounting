@@ -4,6 +4,7 @@ import { companyDb } from './helpers/company-supabase'
 
 vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn(), rpc: vi.fn() } }))
 vi.mock('@/lib/toast', () => ({ useToast: () => ({ error: toastError }) }))
+vi.mock('@/contexts/CsvImportJobsContext', () => ({ useCsvImportPeriodInProgress: () => false }))
 
 import { registerActiveCompany } from '@/lib/company-guard'
 import { ERROR_CODES } from '@/lib/errors'

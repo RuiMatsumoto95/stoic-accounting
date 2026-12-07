@@ -1,5 +1,4 @@
--- 1a（20261112120000_company_support.sql）適用後のDBが前提。
--- 先に 20261110170000_auto_reference_number.sql をSQL Editorで実行する。
+-- ADR-0021 段階1の定義ダンプが前提。CSV本登録はフェーズEの5引数版を検査する。
 -- このファイル全体を実行し、ERROR: TEST RESULT: ALL PASSED を確認する。
 -- 最後の意図的な例外により、期間・科目・仕訳・取込データ・履歴をすべてロールバックする。
 -- ALL PASSED 以外のエラー（FAILED を含む）は成功と判断しない。
@@ -10,6 +9,7 @@
 do $test$
 declare
   v_company uuid;
+  v_batch uuid;
   v_p1 uuid;
   v_p2 uuid;
   v_p3 uuid;
@@ -102,7 +102,7 @@ begin
     case when to_regprocedure('public.update_journal_entry(uuid,date,text,integer,jsonb,text,timestamptz)') is null
       then 'public.update_journal_entry(uuid,date,text,integer,jsonb,text)'
       else 'public.update_journal_entry(uuid,date,text,integer,jsonb,text,timestamptz)' end,
-    'public.import_staging_entries(uuid, uuid[])'
+    'public.import_staging_entries(uuid, uuid, uuid, uuid[], uuid)'
   ] loop
     v_total := v_total + 1;
     v_oid := v_fn::regprocedure;
@@ -443,7 +443,8 @@ begin
   values (v_company, '2101-05-15', 300, 300, 'ZZREF import C', v_cash, v_sales) returning id into s3;
 
   select max(reference_number) into v_before from public.journal_entries where period_id = v_p3;
-  v_n := public.import_staging_entries(v_p3, array[s3, s1, s2]);
+  v_batch := public.adopt_legacy_csv_import(v_company, v_p3, gen_random_uuid(), array[s3, s1, s2]);
+  v_n := (public.import_staging_entries(v_company, v_p3, v_batch, array[s3, s1, s2], null)->>'registered_entry_count')::integer;
   if v_n <> 3 then
     v_fails := array_append(v_fails, 'G1: 登録件数 3 であること: ' || v_n);
   end if;
@@ -466,8 +467,11 @@ begin
   -- 取込が失敗（存在しない取込行）したら採番も含めて何も残らない
   v_total := v_total + 1;
   select max(reference_number) into v_before from public.journal_entries where period_id = v_p3;
+  insert into public.import_staging (company_id, raw_date, raw_debit_amount, raw_credit_amount, raw_description, predicted_account_id, counter_account_id)
+  values (v_company, '2101-08-01', 10, 10, 'ZZREF import pending', v_cash, v_sales) returning id into s1;
+  v_batch := public.adopt_legacy_csv_import(v_company, v_p3, gen_random_uuid(), array[s1]);
   begin
-    perform public.import_staging_entries(v_p3, array[gen_random_uuid()]);
+    perform public.import_staging_entries(v_company, v_p3, v_batch, array[gen_random_uuid()], null);
     v_fails := array_append(v_fails, 'G3: 存在しない取込行は拒否されること');
   exception when others then
     if sqlerrm <> 'INVALID_STAGING_ROWS' then
@@ -486,9 +490,10 @@ begin
     values (v_company, '2101-02-30', 20, 20, 'ZZREF rb2', v_cash, v_sales) returning id into r2;
     insert into public.import_staging (company_id, raw_date, raw_debit_amount, raw_credit_amount, raw_description, predicted_account_id, counter_account_id)
     values (v_company, '2101-08-03', 30, 30, 'ZZREF rb3', v_cash, v_sales) returning id into r3;
+    v_batch := public.adopt_legacy_csv_import(v_company, v_p3, gen_random_uuid(), array[r1, r2, r3]);
     select max(reference_number) into v_before from public.journal_entries where period_id = v_p3;
     begin
-      perform public.import_staging_entries(v_p3, array[r1, r2, r3]);
+      perform public.import_staging_entries(v_company, v_p3, v_batch, array[r1, r2, r3], null);
       v_fails := array_append(v_fails, 'G4: 実在しない日付を含む取込は拒否されること');
     exception when others then
       if sqlerrm <> 'INVALID_DATE' then

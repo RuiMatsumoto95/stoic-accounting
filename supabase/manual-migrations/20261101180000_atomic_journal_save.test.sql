@@ -1,4 +1,4 @@
--- 1a（20261112120000_company_support.sql）適用後のDBが前提。
+-- ADR-0021 段階1の定義ダンプが前提。CSV本登録はフェーズEの5引数版を検査する。
 -- Migration A（20261101180000_atomic_journal_save.sql）のテスト
 --
 -- 使い方: Supabase の SQL Editor にこのファイル全体を貼り付けて実行する。
@@ -33,23 +33,16 @@ declare
   v_s2      uuid;
   v_s3      uuid;
   v_s_done  uuid;
+  v_batch   uuid;
+  v_committed_batch uuid;
+  v_committed_result jsonb;
   v_n       integer;
   v_txt     text;
   v_lines_ok jsonb;
   v_total   integer := 0;
   v_fails   text[] := '{}';
   v_role_note text := '';
-  v_import_label_1 text := '1行目';
-  v_import_label_2 text := '2行目';
 begin
-  -- 複合仕訳対応後は、同じ異常を仕訳単位の番号で表示する。
-  if exists (
-    select 1 from information_schema.columns
-     where table_schema = 'public' and table_name = 'import_staging' and column_name = 'entry_group_id'
-  ) then
-    v_import_label_1 := '1件目の仕訳';
-    v_import_label_2 := '2件目の仕訳';
-  end if;
 
   -- 既存会社・当期を使わず、このDOブロック内の架空の会社だけで準備する。
   insert into public.companies (name, kind, tax_method)
@@ -166,7 +159,9 @@ begin
   insert into import_staging (company_id, raw_date, raw_debit_amount, raw_credit_amount, raw_description,
                               predicted_account_id, counter_account_id)
   values (v_company, '2099-06-02', 0, 250.25, 'ZZTEST CSV2', v_exp, v_cash) returning id into v_s2;
-  v_n := import_staging_entries(v_period, array[v_s1, v_s2]);
+  v_committed_batch := public.adopt_legacy_csv_import(v_company, v_period, gen_random_uuid(), array[v_s1, v_s2]);
+  v_committed_result := import_staging_entries(v_company, v_period, v_committed_batch, array[v_s1, v_s2], null);
+  v_n := (v_committed_result->>'registered_entry_count')::integer;
   if v_n <> 2 then v_fails := v_fails || format('OK-6 CSV: 戻り値 %s', v_n); end if;
   select count(*) into v_n from journal_entries where description in ('ZZTEST CSV1', 'ZZTEST CSV2');
   if v_n <> 2 then v_fails := v_fails || format('OK-6 CSV: 仕訳 %s 件', v_n); end if;
@@ -339,36 +334,43 @@ begin
   -- ============================================================
   -- 異常系: CSV本登録
   -- ============================================================
-  v_total := v_total + 1;
-  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s1]),
-             'INVALID_STAGING_ROWS');
-  if v_txt is not null then v_fails := v_fails || ('NG-36 処理済みの再登録: ' || v_txt); end if;
+  insert into import_staging (company_id, raw_date, raw_debit_amount, raw_description, predicted_account_id, counter_account_id, source_row)
+  values (v_company, '2099-08-01', 100, 'ZZTEST CSV-A', v_cash, v_sales, 1) returning id into v_s3;
+  insert into import_staging (company_id, raw_date, raw_debit_amount, raw_description, predicted_account_id, counter_account_id, source_row)
+  values (v_company, '2099/13/45', 100, 'ZZTEST CSV-B', v_cash, v_sales, 2) returning id into v_s_done;
+  v_batch := public.adopt_legacy_csv_import(v_company, v_period, gen_random_uuid(), array[v_s3, v_s_done]);
 
-  insert into import_staging (company_id, raw_date, raw_debit_amount, raw_description, predicted_account_id, counter_account_id)
-  values (v_company, '2099-08-01', 100, 'ZZTEST CSV-A', v_cash, v_sales) returning id into v_s3;
+  -- 確定済みバッチの再照会は既存結果を返す。処理済み行を別バッチとして再登録することは拒否する。
+  v_total := v_total + 1;
+  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L, %L, %L::uuid[], null)',
+             v_company, v_period, v_batch, array[v_s3, v_s1]), 'INVALID_STAGING_ROWS');
+  if import_staging_entries(v_company, v_period, v_committed_batch, array[v_s1], null) is distinct from v_committed_result
+     or v_txt is not null
+     or (select count(*) from journal_entries where csv_import_batch_id = v_committed_batch) <> 2 then
+    v_fails := v_fails || ('NG-36 処理済みの再登録: ' || coalesce(v_txt, '確定済み結果または仕訳件数が異なる'));
+  end if;
 
   v_total := v_total + 1;
-  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s3, v_s3]),
+  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L, %L, %L::uuid[], null)',
+             v_company, v_period, v_batch, array[v_s3, v_s3]),
              'INVALID_STAGING_ROWS');
   if v_txt is not null then v_fails := v_fails || ('NG-37 重複指定: ' || v_txt); end if;
 
   v_total := v_total + 1;
-  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period,
+  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L, %L, %L::uuid[], null)', v_company, v_period, v_batch,
              array[v_s3, gen_random_uuid()]), 'INVALID_STAGING_ROWS');
   if v_txt is not null then v_fails := v_fails || ('NG-38 存在しない ID: ' || v_txt); end if;
 
   v_total := v_total + 1;
-  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, '{}'::uuid[]),
+  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L, %L, %L::uuid[], null)',
+             v_company, v_period, v_batch, '{}'::uuid[]),
              'INVALID_STAGING_ROWS');
   if v_txt is not null then v_fails := v_fails || ('NG-39 空配列: ' || v_txt); end if;
 
   -- 2行目が不正な日付 → 1行目も登録されない・staging は未処理のまま・DELETE ログも出ない
-  insert into import_staging (company_id, raw_date, raw_debit_amount, raw_description, predicted_account_id, counter_account_id)
-  values (v_company, '2099/13/45', 100, 'ZZTEST CSV-B', v_cash, v_sales) returning id into v_s_done;
-
   v_total := v_total + 1;
-  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s3, v_s_done]),
-             'INVALID_DATE', v_import_label_2 || '（ZZTEST CSV-B）%');
+  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L, %L, %L::uuid[], null)',
+             v_company, v_period, v_batch, array[v_s3, v_s_done]), 'INVALID_DATE', '元CSVの行番号 2');
   if v_txt is not null then v_fails := v_fails || ('NG-40 不正な日付: ' || v_txt); end if;
   if exists (select 1 from journal_entries where description = 'ZZTEST CSV-A')
      or exists (select 1 from import_staging where id = v_s3 and is_processed)
@@ -380,22 +382,24 @@ begin
   -- 金額が両方0 → 行番号つきで INVALID_JOURNAL_LINES
   update import_staging set raw_date = '2099-08-02', raw_debit_amount = 0, raw_credit_amount = 0 where id = v_s_done;
   v_total := v_total + 1;
-  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s3, v_s_done]),
-             'INVALID_JOURNAL_LINES', v_import_label_2 || '%');
+  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L, %L, %L::uuid[], null)',
+             v_company, v_period, v_batch, array[v_s3, v_s_done]), 'INVALID_JOURNAL_LINES', '元CSVの行番号 2');
   if v_txt is not null then v_fails := v_fails || ('NG-41 金額0: ' || v_txt); end if;
 
   -- 期間外の日付 → 行番号つきで OUT_OF_PERIOD
   update import_staging set raw_date = '2100-04-01', raw_debit_amount = 100 where id = v_s_done;
   v_total := v_total + 1;
-  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s3, v_s_done]),
-             'OUT_OF_PERIOD', v_import_label_2 || '%');
+  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L, %L, %L::uuid[], null)',
+             v_company, v_period, v_batch, array[v_s3, v_s_done]), 'OUT_OF_PERIOD', '元CSVの行番号 2');
   if v_txt is not null then v_fails := v_fails || ('NG-42 期間外: ' || v_txt); end if;
 
   -- 科目未設定
-  update import_staging set raw_date = '2099-08-02', counter_account_id = null where id = v_s_done;
+  insert into import_staging (company_id, raw_date, raw_debit_amount, predicted_account_id, source_row)
+  values (v_company, '2099-08-02', 100, v_cash, 1) returning id into v_s_done;
+  v_batch := public.adopt_legacy_csv_import(v_company, v_period, gen_random_uuid(), array[v_s_done]);
   v_total := v_total + 1;
-  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s_done]),
-             'INVALID_JOURNAL_LINES', v_import_label_1 || '%');
+  v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L, %L, %L::uuid[], null)',
+             v_company, v_period, v_batch, array[v_s_done]), 'INVALID_JOURNAL_LINES', '元CSVの行番号 1');
   if v_txt is not null then v_fails := v_fails || ('NG-43 科目未設定: ' || v_txt); end if;
 
   -- 日付: NULL・空・YYYY-MM-DD 以外はすべて INVALID_DATE（NOT NULL 違反などの素のエラーにしない）
@@ -414,8 +418,8 @@ begin
     loop
       update import_staging set raw_date = d.val where id = v_s_done;
       v_total := v_total + 1;
-      v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s_done]),
-                 'INVALID_DATE', v_import_label_1 || '%');
+      v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L, %L, %L::uuid[], null)',
+                 v_company, v_period, v_batch, array[v_s_done]), 'INVALID_DATE', '元CSVの行番号 1');
       if v_txt is not null then v_fails := v_fails || (d.name || ': ' || v_txt); end if;
     end loop;
   end;
@@ -432,8 +436,8 @@ begin
     loop
       update import_staging set raw_debit_amount = m.d, raw_credit_amount = m.c where id = v_s_done;
       v_total := v_total + 1;
-      v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s_done]),
-                 m.expected, v_import_label_1 || '%一致しません');
+      v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L, %L, %L::uuid[], null)',
+                 v_company, v_period, v_batch, array[v_s_done]), m.expected, '元CSVの行番号 1');
       if v_txt is not null then v_fails := v_fails || (m.name || ': ' || v_txt); end if;
     end loop;
   end;
@@ -456,8 +460,8 @@ begin
       update import_staging set raw_date = '2099-08-02', raw_debit_amount = n.d, raw_credit_amount = n.c
        where id = v_s_done;
       v_total := v_total + 1;
-      v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s_done]),
-                 n.expected, v_import_label_1 || '%');
+      v_txt := pg_temp.expect_error(format('select import_staging_entries(%L, %L, %L, %L::uuid[], null)',
+                 v_company, v_period, v_batch, array[v_s_done]), n.expected, '元CSVの行番号 1');
       if v_txt is not null then v_fails := v_fails || (n.name || ': ' || v_txt); end if;
     end loop;
   end;
@@ -477,7 +481,9 @@ begin
                                   predicted_account_id, counter_account_id)
       values (v_company, '2099-08-03', k.d, k.c, 'ZZTEST CSV-OK', v_cash, v_sales) returning id into v_s1;
       v_total := v_total + 1;
-      v_txt := pg_temp.expect_ok(format('select import_staging_entries(%L, %L::uuid[])', v_period, array[v_s1]));
+      v_batch := public.adopt_legacy_csv_import(v_company, v_period, gen_random_uuid(), array[v_s1]);
+      v_txt := pg_temp.expect_ok(format('select import_staging_entries(%L, %L, %L, %L::uuid[], null)',
+                 v_company, v_period, v_batch, array[v_s1]));
       if v_txt is not null then v_fails := v_fails || (k.name || ': ' || v_txt); end if;
     end loop;
   end;
@@ -503,7 +509,7 @@ begin
       case when to_regprocedure('public.update_journal_entry(uuid,date,text,integer,jsonb,text,timestamptz)') is null
         then 'update_journal_entry(uuid,date,text,integer,jsonb,text)'
         else 'update_journal_entry(uuid,date,text,integer,jsonb,text,timestamptz)' end,
-      'import_staging_entries(uuid,uuid[])'
+      'import_staging_entries(uuid,uuid,uuid,uuid[],uuid)'
     ] loop
       v_expected := not (v_stage2 and f in ('validate_journal_lines(jsonb)', 'insert_journal_lines(uuid,jsonb)'));
       foreach r in array array['anon', 'authenticated'] loop
@@ -522,6 +528,7 @@ begin
   -- (b) 実際に anon で呼ぶ。事前準備（取込データ）は postgres のうちに済ませる
   insert into import_staging (company_id, raw_date, raw_debit_amount, raw_description, predicted_account_id, counter_account_id)
   values (v_company, '2099-09-02', 40, 'ZZTEST anon CSV', v_cash, v_sales) returning id into v_s1;
+  v_batch := public.adopt_legacy_csv_import(v_company, v_period, gen_random_uuid(), array[v_s1]);
 
   declare
     v_can_switch boolean := false;
@@ -552,7 +559,7 @@ begin
 
       v_total := v_total + 1;
       begin
-        perform import_staging_entries(v_period, array[v_s1]);
+        perform import_staging_entries(v_company, v_period, v_batch, array[v_s1], null);
       exception when others then
         v_fails := v_fails || format('PERM-b anon で import_staging_entries が失敗: [%s] %s', sqlstate, sqlerrm);
       end;

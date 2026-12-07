@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-11-24 @ cc4d9d2
-code: [app/settings/page.tsx, components/settings/DisplaySettings.tsx, components/settings/CompanySettings.tsx, components/settings/CompanyCreateForm.tsx, components/settings/CompanyArchiveList.tsx, components/settings/FiscalPeriodSettings.tsx, components/settings/FiscalPeriodModal.tsx, components/layout/CompanySwitcher.tsx, contexts/CompanyContext.tsx, contexts/FiscalPeriodContext.tsx, lib/company-dirty.ts, lib/display-settings.ts, lib/tax-codes.ts, lib/period-close-state.ts, lib/fiscal-period-operations.ts, actions/company-actions.ts, actions/fiscal-period-actions.ts, lib/company-operations.ts]
+verified: 2026-12-07 @ 0a2a3bd # 受付中の年度確定の制限を隔離DBで確認
+code: [app/settings/page.tsx, components/settings/DisplaySettings.tsx, components/settings/CompanySettings.tsx, components/settings/CompanyCreateForm.tsx, components/settings/CompanyArchiveList.tsx, components/settings/FiscalPeriodSettings.tsx, components/settings/FiscalPeriodModal.tsx, components/layout/CompanySwitcher.tsx, contexts/CompanyContext.tsx, contexts/FiscalPeriodContext.tsx, lib/company-dirty.ts, lib/display-settings.ts, lib/tax-codes.ts, lib/period-close-state.ts, lib/fiscal-period-operations.ts, actions/company-actions.ts, actions/fiscal-period-actions.ts, lib/company-operations.ts, lib/csv-import-jobs.ts, contexts/CsvImportJobsContext.tsx]
 related: [README.md, journals.md, csv-import.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/security-rls.md]
 ---
 
@@ -31,6 +31,8 @@ related: [README.md, journals.md, csv-import.md, opening-balances.md, ../20-data
 - 削除の対象は当期ではない最新の未確定期。仕訳や期首残高の手動設定が残っている期は削除できない。
 
 ## 年度の確定と解除
+
+対象期に有効なCSV受付がある間は、確定・解除のボタンを無効にして理由を表示する。操作の直前にも受付状況を再確認し、取得できなかった場合は操作を続けずエラーを表示する。 [CSV本登録の受付](csv-import.md#受付による本登録adr-0021-段階2試用db未適用)
 
 - 一覧では確定済みの期に「確定済み」と表示する。確定は古い期から、解除は新しい期から行う。前後の期の状態で実行できない場合は理由を表示する。
 - 「確定」ダイアログはDBで確認したエラーと警告を表示する。エラーがない場合に確定でき、警告だけなら確定できる。確定・解除のメモは任意で、DBの履歴に記録する。

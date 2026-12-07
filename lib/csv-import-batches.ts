@@ -129,11 +129,13 @@ export function confirmCsvImportResult(data: unknown, target: CsvImportTarget): 
   return batch
 }
 
-export async function readCsvImportBatches(companyId: string): Promise<CsvImportBatch[]> {
+export async function readCsvImportBatches(companyId: string, signal?: AbortSignal): Promise<CsvImportBatch[]> {
   assertActiveCompany(companyId)
   const batches = await readAllCountedPages<CsvImportBatch>(async (from, to) => {
-    const { data, count, error } = await supabase.rpc('read_csv_import_batches', { p_company_id: companyId }, { count: 'exact' })
+    const query = supabase.rpc('read_csv_import_batches', { p_company_id: companyId }, { count: 'exact' })
       .order('loaded_at', { ascending: false }).order('id').range(from, to)
+    const { data, count, error } = await (signal ? query.abortSignal(signal) : query)
+    signal?.throwIfAborted()
     if (error) throw translateCsvImportError(error)
     return { data, count, error: null }
   })
@@ -142,9 +144,11 @@ export async function readCsvImportBatches(companyId: string): Promise<CsvImport
   return batches
 }
 
-export async function readCsvImportBatch(companyId: string, batchId: string): Promise<CsvImportBatch | null> {
+export async function readCsvImportBatch(companyId: string, batchId: string, signal?: AbortSignal): Promise<CsvImportBatch | null> {
   assertActiveCompany(companyId)
-  const { data, error } = await supabase.rpc('read_csv_import_batches', { p_company_id: companyId, p_batch_id: batchId })
+  const query = supabase.rpc('read_csv_import_batches', { p_company_id: companyId, p_batch_id: batchId })
+  const { data, error } = await (signal ? query.abortSignal(signal) : query)
+  signal?.throwIfAborted()
   if (error) throw translateCsvImportError(error)
   if (!Array.isArray(data) || data.length > 1) throw incompleteResult()
   const batch = data[0] as CsvImportBatch | undefined

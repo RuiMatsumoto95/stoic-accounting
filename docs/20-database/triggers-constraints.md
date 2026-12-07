@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-07 @ 1ab0127 # CSV本登録と年度確定の現行ロック順を照合
-code: [supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close_concurrency.md, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql]
+verified: 2026-12-07 @ 8944df2 # 段階2のロック競合と遅延制約を隔離DBで確認
+code: [supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close_concurrency.md, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql]
 related: [README.md, tables.md, functions-rpc.md, security-rls.md, ADR-0021]
 ---
 
@@ -50,7 +50,7 @@ related: [README.md, tables.md, functions-rpc.md, security-rls.md, ADR-0021]
 
 採番には期の行ロックを使わず、`stoic.journal_reference_number` と期IDをキーにしたトランザクション単位のアドバイザリロックを使う。採番で先に期の行を `FOR UPDATE` すると、仕訳行から期を `FOR SHARE` する直接更新と逆順になる。年度確定・解除は1トランザクションにつき1期とする。複数期をまとめて処理すると、別トランザクションによる期の日付変更との間で `40P01` が発生し得る。再現条件は [同時実行テスト C10](../../supabase/manual-migrations/20261115120000_period_close_concurrency.md) を参照。
 
-CSVの受付処理（ADR-0021 段階2・実装前）は、対象の競合操作が既存ロックを取る前に、会計期またはバッチ単位の新しいトランザクションロックで受付と順序を決める設計。年度確定・解除の取得順は現行を維持する。 [操作別の順序と競合時の結果](../40-decisions/ADR-0021-csv-import-background-registration.md#受付と既存操作の排他)
+CSVの受付処理（ADR-0021 段階2・試用DB未適用）は、対象の競合操作が既存ロックを取る前に、会計期またはバッチ単位の新しい非待機トランザクションロックで受付と順序を決める。両方取る場合は会計期が先。同期処理は未確定の同じ期の別バッチも対象。確定済みバッチの結果の再取得は書き込みを行わない。ワーカーの取得・回収・実行はワーカー全体のセッションロックで直列化する。年度確定・解除の取得順は現行を維持する。 [操作別の順序と競合時の結果](../40-decisions/ADR-0021-csv-import-background-registration.md#受付と既存操作の排他)
 
 ### 段階2適用時のテーブルロック
 

@@ -1,4 +1,5 @@
--- 段階2の適用後、DOブロック全体を1回で実行する。最後の意図的な例外で取り消す。
+-- ADR-0021 段階1の定義ダンプを復元した検証DBで、DOブロック全体を1回で実行する。
+-- 仕訳履歴の段階2を検査し、最後の意図的な例外で取り消す。
 do $test$
 declare
   v_role text;
@@ -10,6 +11,7 @@ declare
   v_csv uuid;
   v_other uuid;
   v_stage uuid;
+  v_batch uuid;
   v_lines jsonb;
   v_expanded jsonb;
   v_created timestamptz;
@@ -72,6 +74,7 @@ begin
     );
     insert into public.import_staging (company_id, raw_date, raw_debit_amount, raw_description, predicted_account_id, counter_account_id)
     values (v_company, '2099-03-05', 41, 'CSV本登録', v_debit, v_credit) returning id into v_stage;
+    v_batch := public.adopt_legacy_csv_import(v_company, v_period, gen_random_uuid(), array[v_stage]);
 
     v_before_create := clock_timestamp();
     execute format('set local role %I', v_role);
@@ -159,7 +162,8 @@ begin
 
     execute format('set local role %I', v_role);
     perform public.bulk_update_journal_entries(v_company, array[v_entry], '2099-03-04', '一括変更');
-    if public.import_staging_entries(v_period, array[v_stage]) <> 1 then raise exception 'CSV本登録の件数'; end if;
+    if (public.import_staging_entries(v_company, v_period, v_batch, array[v_stage], null)->>'registered_entry_count')::integer
+       is distinct from 1 then raise exception 'CSV本登録の件数'; end if;
     v_other := (public.create_journal_entry(v_period, '2099-03-06', '一括削除用', null, v_lines)->>'id')::uuid;
     select id into strict v_csv from public.journal_entries where period_id = v_period and description = 'CSV本登録';
     set constraints public.trg_journal_entries_balance, public.trg_journal_lines_balance immediate;
