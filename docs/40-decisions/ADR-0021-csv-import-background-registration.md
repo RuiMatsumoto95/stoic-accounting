@@ -1,14 +1,14 @@
 ---
 status: 採用
 decided: 2026-12-06
-verified: 2026-12-07 @ 152b583 # 適用前の修正を隔離DBで確認
-code: [supabase/schema.sql, lib/journal-save.ts, lib/csv-import-batches.ts, app/csv-import/page.tsx, components/csv-import/StagingTable.tsx, supabase/manual-migrations/20261206150000_csv_import_rpc_performance_apply.md, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql]
+verified: 2026-12-07 @ 0a2a3bd # 段階2のCSV画面とRPCを隔離DBで確認
+code: [supabase/schema.sql, lib/journal-save.ts, lib/csv-import-batches.ts, app/csv-import/page.tsx, components/csv-import/StagingTable.tsx, supabase/manual-migrations/20261206150000_csv_import_rpc_performance_apply.md, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql, lib/csv-import-jobs.ts, contexts/CsvImportJobsContext.tsx]
 related: [README.md, ADR-0002, ADR-0003, ADR-0009, ADR-0018, ADR-0020, ../30-features/csv-import.md, ../20-database/functions-rpc.md, ../20-database/triggers-constraints.md]
 ---
 
 # ADR-0021 大量のCSV本登録をDB内の受付処理に移す
 
-2026-12-06、段階0の事前確認を終え、当時の判断事項がすべて決まったため採用とした。段階1の分割送信は隔離環境で検証し、同日に試用DBへ適用した。2026-12-07に段階2の設計を確定し、DB側を実装した。試用DBへの適用と画面側の実装は未着手。 [段階2の適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
+2026-12-06、段階0の事前確認を終え、当時の判断事項がすべて決まったため採用とした。段階1の分割送信は隔離環境で検証し、同日に試用DBへ適用した。2026-12-07に段階2の設計を確定し、DBと画面を実装した。段階2は試用DB未適用。 [段階2の適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md) · [画面の検証](../60-testing/manual-verification.md#adr-0021-段階2の画面確認2026-12-07)
 
 ## 背景
 

@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-04 @ 8de0bbb
-code: [app/journals/page.tsx, app/globals.css, components/journals, lib/journal-fetch.ts, lib/journal-query.ts, lib/report-pagination.ts, lib/journal-order.ts, lib/journal-paging.ts, lib/journal-cell-shortcuts.ts, lib/inline-form-navigation.ts, lib/journal-duplicate.ts, lib/journal-lines.ts, lib/ime-free-input.ts, lib/date-input.ts, lib/account-search.ts, lib/amount-sync.ts, lib/reference-number.ts, lib/journal-save.ts, lib/journal-unchanged.ts, lib/csv-export.ts, lib/tax-codes.ts, lib/reports/journal.ts, app/api/pdf/journal/route.ts, components/pdf/documents/JournalDocument.tsx, components/pdf/PDFButton.tsx, components/print/PrintButton.tsx, components/OpeningBalanceImpactNotice.tsx, components/PeriodClosedNotice.tsx, supabase/schema.sql, lib/journal-metadata.ts]
+verified: 2026-12-07 @ 0a2a3bd # 受付中の保存制限を隔離DBで確認
+code: [app/journals/page.tsx, app/globals.css, components/journals, lib/journal-fetch.ts, lib/journal-query.ts, lib/report-pagination.ts, lib/journal-order.ts, lib/journal-paging.ts, lib/journal-cell-shortcuts.ts, lib/inline-form-navigation.ts, lib/journal-duplicate.ts, lib/journal-lines.ts, lib/ime-free-input.ts, lib/date-input.ts, lib/account-search.ts, lib/amount-sync.ts, lib/reference-number.ts, lib/journal-save.ts, lib/journal-unchanged.ts, lib/csv-export.ts, lib/tax-codes.ts, lib/reports/journal.ts, app/api/pdf/journal/route.ts, components/pdf/documents/JournalDocument.tsx, components/pdf/PDFButton.tsx, components/print/PrintButton.tsx, components/OpeningBalanceImpactNotice.tsx, components/PeriodClosedNotice.tsx, supabase/schema.sql, lib/journal-metadata.ts, contexts/CsvImportJobsContext.tsx, lib/use-journal-edit-save.ts]
 related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/triggers-constraints.md]
 ---
 
@@ -10,6 +10,8 @@ related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.m
 `/journals` では、選択中の会社と当期の仕訳を入力・検索し、一覧から訂正・複製・削除する。画面下部の入力欄と一覧を使い、単純仕訳・複合仕訳とも編集は一覧内で行い、複合仕訳の複製は上部のフォームで行う。
 
 ## 新規入力と保存
+
+有効なCSV受付が現在期にある間は、仕訳の新規・編集の保存を停止して理由を表示する。入力欄の内容やキー操作は維持する。 [CSV本登録の受付](csv-import.md#受付による本登録adr-0021-段階2試用db未適用)
 
 - 一覧下部の日付・借方・貸方・摘要・補足の欄に入力する。初期状態は借方1行と貸方1行。「借方+」「貸方+」で明細を増やせる。仕訳で補助科目を選んだ場合、明細には補助科目のIDを保存する。
 - 日付は月日3〜4桁または `M/D` 形式で入力でき、会計期の開始月を基準に年を解決する。金額は正の数で、小数第2位まで。借方と貸方が一致することを画面とDBで確認する。税区分候補は会社の事業者タイプに応じて絞る。

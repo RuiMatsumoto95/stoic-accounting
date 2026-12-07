@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-07 @ 152b583 # 現行画面が送る金額の形式と編集RPCを照合
-code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-import-performance.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql]
+verified: 2026-12-07 @ 0a2a3bd # 段階2のCSV画面を隔離DBで確認
+code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-import-performance.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql, lib/csv-import-jobs.ts, contexts/CsvImportJobsContext.tsx]
 related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md, ../60-testing/manual-verification.md, ADR-0016, ADR-0017, ADR-0021]
 ---
 
@@ -82,15 +82,17 @@ related: [README.md, settings.md, journals.md, opening-balances.md, ../20-databa
 
 2026-11-29に弥生形式の複合仕訳対応のDB変更をSupabaseの試用環境に適用し、同対応のパーサーと確認画面を `main` にマージした。架空CSVの取込から本登録後の仕訳日記帳まで確認した範囲を記録している。 [複合仕訳対応時のブラウザー確認](../60-testing/manual-verification.md#弥生csvの複合仕訳)
 
-### 受付による本登録（ADR-0021 段階2・DB側実装済み、試用DB未適用）
+### 受付による本登録（ADR-0021 段階2・試用DB未適用）
 
-受付の画面は未実装。以下は新画面への切り替え後の仕様。 [DB側の変更と適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
+段階2のDBを初回適用し、受付を無効にした状態で新画面へ切り替える。編集RPCでの保存を確認した後、2回目のSQLで中間行の直接更新権限を取り消す。新画面の編集には初回適用で追加するRPCが必要。 [DB側の変更と適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 
 確認画面で編集する中間行の金額は、現行画面と同じく、整数部13桁・小数第2位までの0以上の値を編集RPCで受け付ける。CSVファイルの読み込みには整数円の入力条件が適用される。 [編集RPC](../20-database/functions-rpc.md#csvの受付と定期実行adr-0021-段階2試用db未適用)
 
 実際のワーカーの成功・時間切れ・回収を対象環境で確認し、DBの設定を有効にすると「その場で完了」と「受付」をトグルで選べる。初回は同期、以後は前回の選択を使う。同期の時間切れを照会して未確定を確認できた場合は、同じバッチを受付に回せる。 [有効化手順](../40-decisions/ADR-0021-csv-import-background-registration.md#段階2の適用と有効化)
 
-受付後は数秒おきに状態を取得する。開き直したときは作業中の会社の有効な受付と、対象バッチの直近の完了・失敗・取消に戻れる。失敗理由と特定できる元CSVの行番号を表示し、対応後に再受付できる。受付の応答が途切れたときは依頼UUIDで確認してから再送する。取消は受付の状態が `QUEUED` の間に限る。対象期で受付中の操作制限を表示する。 [受付と結果照会の設計](../40-decisions/ADR-0021-csv-import-background-registration.md#受付の再送と結果照会)
+受付後は3秒おきに状態を取得する。開き直したときは作業中の会社の有効な受付が表示され、バッチを選ぶと直近の完了・失敗・取消を確認できる。完了時は照合結果に進み、失敗時は理由と特定できる元CSVの行番号を表示する。取消は実行待ちの間に限る。受付中のバッチは編集・破棄を停止し、同じ期へのCSV読込と同期本登録も停止する。
+
+受付の応答が不明なら、そのタブの `sessionStorage` に保存した会社・バッチ別の依頼UUIDと送信内容を使う。再読込時は同じUUIDで照会し、再試行時も照会を先に行う。失敗・取消後に再確認して受け付け直すときは新しいUUIDを発行する。 [受付と結果照会の設計](../40-decisions/ADR-0021-csv-import-background-registration.md#受付の再送と結果照会)
 
 ## 制約
 
