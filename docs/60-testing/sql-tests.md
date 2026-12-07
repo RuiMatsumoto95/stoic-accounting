@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-07 @ 8944df2 # 段階2の初回適用後と切替後のSQLテストを隔離DBで確認
+verified: 2026-12-07 @ 152b583 # 段階2の適用前修正後にSQLと独立接続のテストを確認
 code: [supabase/schema.sql, supabase/manual-migrations, .github/workflows/test.yml]
 related: [README.md, manual-verification.md, ../20-database/migrations.md, ../20-database/triggers-constraints.md, ../50-operations/db-change-procedure.md]
 ---
@@ -34,6 +34,8 @@ related: [README.md, manual-verification.md, ../20-database/migrations.md, ../20
 - 段階1の定義ダンプをループバックだけのWindows PostgreSQL 17.11に復元し、初回適用、編集権限の切替、ロールバック、再適用を確認した。旧画面の直接編集を許す初回適用後と、直接編集を取り消す切替後に、現行定義用の既存14本と段階2のSQLテスト1本がそれぞれ `ALL PASSED`。段階1の検証で分けた旧定義専用の2本は回帰対象外。 [適用と再現手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md) · [段階2のSQLテスト](../../supabase/manual-migrations/20261207170000_csv_import_background.test.sql)
 - 独立接続で、11操作と受付の3順序、受付のロールバック、別期・別会社、同じ期の別バッチの受付、チャンク追加、取消と取得、年度確定・解除と本登録を確認した。ワーカーの直呼び出しでは、仕訳と成功の原子的な確定、実行中と遅延制約検査中の時間切れ、明示的な取消との区別、実行中の回収回避と接続断後の回収を確認した。専用ロールの接続時設定は5分で、時間切れの再現だけ2秒に短縮した。 [同時実行スクリプト](../../supabase/manual-migrations/20261207170000_csv_import_background_concurrency.test_local.py)
 - このローカルDBに `pg_cron` はなく、Cron経由の実行と5分経過時の挙動は未確認。試用DBへの変更の適用とSQLテストの実行は行っていない。 [対象環境での確認手順](../40-decisions/ADR-0021-csv-import-background-registration.md#登録したcallの確認手順)
+- 適用前の修正後も、初回適用・切替・ロールバック・再適用、切替前後のSQL各15本、独立接続のテストが通った。`lc_messages = 'en-US'` でも、注入した英語の時間切れ診断の完全一致、明示的な取消、似たメッセージの分類を確認した。中間行の両金額列では、画面と同じ文字列の保存、余分な小数桁・負数・非数値の拒否、金額と版の保持を確認した。旧読込RPCは固定スナップショットで `CSV_IMPORT_ISOLATION_REQUIRED` を返した。 [SQLテスト](../../supabase/manual-migrations/20261207170000_csv_import_background.test.sql) · [独立接続のテスト](../../supabase/manual-migrations/20261207170000_csv_import_background_concurrency.test_local.py)
+- Cronの所有者・RLS・実行権限を模擬した隔離DBで、`postgres` に関数の付与権がない場合と、一時的に関数の実行権を付与する場合の両方を検証した。各経路で確認SQL、3ジョブの登録、専用ロールの権限の取り消し、ロールバック後のジョブと専用ロールの削除を確認した。ネイティブの拡張は端末のアプリケーション制御で読み込めず、実際のCronによる登録・解除と定期実行は未確認。 [適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 
 ### ADR-0021 段階1ダンプでの回帰検証（2026-12-07）
 

@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-07 @ 8944df2 # 段階2の適用とロールバックを隔離DBで確認
+verified: 2026-12-07 @ 152b583 # 段階2の適用とロールバックを隔離DBで確認
 code: [supabase/schema.sql, supabase/manual-migrations]
 related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md, ../60-testing/manual-verification.md, ../60-testing/sql-tests.md]
 ---
@@ -46,6 +46,7 @@ related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md,
 
 ## 適用順の前提
 
+- ADR-0021 段階2の初回適用では、Cronスキーマの使用権と登録・解除関数の一時付与の可否を事前に確認する。ロールバックは登録したロールでジョブを解除する。 [適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 - 仕訳の変更は、連鎖UPDATEのログ除外 → 原子化（A） → アプリの全保存経路をRPCに切り替えて確認 → 借貸一致の遅延制約（B）の順。Bの適用後、ヘッダーだけの挿入はコミットできない。
 - 会社のアーカイブは会社対応の後、期首残高は繰越先を持つ会社対応後のスキーマに適用する。初回の期首残高適用後、補助関数の実行権限不足で `anon` の保存に失敗したため、同日に追加の `GRANT` を適用した。期首残高の更新版テスト66項目は、11-15の年度確定適用後にも本番で通過した。
 - 年度確定は期首残高と繰越の導入後に適用する。11-15の記録では適用前後の件数を照合し、年度確定に加えて会社対応・アーカイブ・期首残高のテストが通過した。SQL検証報告にある本番適用保留の記載は、適用前の検証段階の記録。

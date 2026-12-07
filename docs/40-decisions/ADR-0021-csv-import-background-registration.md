@@ -1,7 +1,7 @@
 ---
 status: 採用
 decided: 2026-12-06
-verified: 2026-12-07 @ 8944df2 # 段階2のDB側を隔離DBで確認
+verified: 2026-12-07 @ 152b583 # 適用前の修正を隔離DBで確認
 code: [supabase/schema.sql, lib/journal-save.ts, lib/csv-import-batches.ts, app/csv-import/page.tsx, components/csv-import/StagingTable.tsx, supabase/manual-migrations/20261206150000_csv_import_rpc_performance_apply.md, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql]
 related: [README.md, ADR-0002, ADR-0003, ADR-0009, ADR-0018, ADR-0020, ../30-features/csv-import.md, ../20-database/functions-rpc.md, ../20-database/triggers-constraints.md]
 ---
@@ -71,6 +71,7 @@ related: [README.md, ADR-0002, ADR-0003, ADR-0009, ADR-0018, ADR-0020, ../30-fea
 - 処理中のプロセスが異常終了すると `RUNNING` が残る。回収は、手順1と同じアドバイザリロックを取れたときだけ、残った `RUNNING` を `FAILED`（`CSV_IMPORT_WORKER_ABORTED`）にする。行ロックだけで判定すると、手順2のコミットから本登録の開始までロックが外れる間に、正常な処理を失敗扱いにしてしまう。セッション単位のロックは、接続が切れると解放される。自動で再実行はせず、利用者が再受付する。本登録は同じバッチIDで冪等なので、再受付で二重登録は起きない。
 - 実行ロールの `statement_timeout` は **5分** とし、トップレベルの `CALL` 全体に適用する。本登録を実行する例外ブロックで `query_canceled` を明示的に捕捉し、失敗理由と `FAILED` を記録する。時間切れを識別できた場合はファイルの分割を案内する。捕捉範囲外で時間切れになった場合や失敗の記録をコミットできなかった場合は、次回の回収で `CSV_IMPORT_WORKER_ABORTED` を記録する。ロールの設定で時間制限を適用し、`anon`・`authenticated` の設定は現行のままとする。
 - 専用ロールのジョブは、`postgres` が専用ロールへの `SET` の付与（`GRANT ... WITH SET TRUE, INHERIT FALSE`）を受け、`SET ROLE` で切り替えて `cron.schedule` で登録する。非スーパーユーザーは別のロールを指定したジョブを作れないため。専用ロールにパスワードは設定しない。`cron.job` への直接の書き込みは使わない。この方法は試用環境で確認済み。
+- 登録・解除時だけ専用ロールに `cron` の `USAGE` を付与する。対象関数を `PUBLIC` が実行できればスキーマの使用権だけで足りる。関数への直接付与が必要な環境では、必要な操作の直前に付与し、終了後にスキーマ使用権とともに取り消す。ロールバック時の解除も `SET ROLE` で行う。 [適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 - `cron.job_run_details` は自動では削除されない。10秒間隔では1日に約8,600行増えるため、古い記録を消す定期実行も設ける。異常終了した回は終了時刻が空になるので、`start_time` で7日より古い記録を削除する。削除のジョブは `postgres`（`BYPASSRLS`）が持つ。
 
 ### 受付と既存操作の排他
@@ -93,6 +94,8 @@ APIの書き込みは `READ COMMITTED` とし、`VOLATILE` のRPC内でロック
 受付は両ロックの下で既存依頼、有効受付、対象バッチの未確定状態・版、期の状態を検査して短いトランザクションで `QUEUED` を作る。会計期の状態の検査は現行と同様に期を `FOR SHARE` で読む。ワーカーは従来の本体の順で処理する。有効な受付があるかは、手入力・読込・同期本登録は会計期単位、中間行変更はバッチ単位で判定する。同期本登録は、同じ期に有効な受付があれば別バッチでも拒否する。別バッチの**受付**は、同じ期に有効な受付があっても、その別バッチに有効な受付がなく、受付ロックを取得できれば作成できる。別会社・別期への操作の結果も検証する。
 
 `StagingTable.tsx` の現行の直接 `UPDATE` は、競合行のロックを待ってから行トリガーに到達することがあり、行トリガーだけでは即時拒否を保証できない。そのため、中間行の編集は専用RPCに移す（2026-12-07に決定）。会社・バッチ・行IDと変更した項目を既存画面から送り、現在の列単位の編集範囲（借方・貸方の科目、補助科目、税区分、金額）、未処理条件と更新1件の確認をRPCで維持する。既存行の読み取り、ページ送り・絞り込み、除外・破棄のRPCは継続する。受付を有効にする前に新画面に切り替え、`anon`・`authenticated` の `import_staging` の直接 `UPDATE` 権限を取り消す。旧画面のまま開いているタブは編集前に再読込が必要になる。
+
+中間行の金額編集は、現行画面が送る整数部13桁まで・小数第2位までの0以上の金額を受け付ける。範囲外、負数、数値でない値は列型への変換前に `INVALID_STAGING_ROWS` で拒否する。ファイルを読み込むときの整数円の検査はCSVパーサーで行う。
 
 一括変更・削除、期首残高の保存には現行の排他を適用する。これらの操作は採番ロックを取らず、期に対する `FOR SHARE` 同士は両立するため、ワーカーが保持する期・採番ロックを理由とする待機は発生しない。採番範囲の事前予約は、採番基準と失敗時の欠番の扱いが変わるため採らない。 [既存のロック取得順序](../20-database/triggers-constraints.md#ロック取得順序)
 
@@ -154,9 +157,9 @@ APIの書き込みは `READ COMMITTED` とし、`VOLATILE` のRPC内でロック
 | b. 時間切れの記録 | 別バッチで、本登録を囲む例外ブロック内の書き込みを検証用の待ち合わせで止める。ローカルの先行テストでは短いタイムアウトで再現し、対象環境の有効化判定では実効5分のまま待つ。 `SET CONSTRAINTS ALL IMMEDIATE` の処理中に止めるケースも検証する。 | `FAILED`、SQLSTATE `57014` とタイムアウトの理由、バッチ未確定、仕訳・明細・版・結果0件。元行を特定できなければ行番号NULL。後続の別バッチが処理できる。 |
 | c. 接続終了後の回収 | 別バッチを `RUNNING` のコミット後、本登録中に止める。独立した接続の回収側がセッションロックを取れない間は `RUNNING` のままであることを確認する。管理接続の終了権限を事前に確認し、検証対象の受付に対応するCron実行のPIDと専用ロールを照合して、そのバックエンドだけを終了する。 | 終了直後は `RUNNING`、仕訳と結果0件、バッチ未確定。次の登録済みジョブの実行で `FAILED / CSV_IMPORT_WORKER_ABORTED` になる。自動で再実行せず、次の受付が処理できる。 |
 
-内部関数で `WHEN query_canceled` を明示して扱う。PostgreSQLでは `statement_timeout` と管理者などによるクエリ取消がいずれも `57014` を返す。SQLSTATEや経過時間だけでは区別できないため、分類に使う `MESSAGE_TEXT` はワーカーの実効 `lc_messages` に依存する。確認済みの設定と診断の組だけを時間切れとして扱う。例えば `lc_messages = 'C'` で `MESSAGE_TEXT` が `canceling statement due to statement timeout` と完全一致する組を、対象環境の手順bで確認する。同じ設定で時間切れ前にクエリを明示的に取り消す試験も行い、分割案内を出さないことを確認する。
+内部関数で `WHEN query_canceled` を明示して扱う。PostgreSQLでは `statement_timeout` と管理者などによるクエリ取消がいずれも `57014` を返す。`MESSAGE_TEXT` が `canceling statement due to statement timeout` と完全一致するとき、`CSV_IMPORT_WORKER_TIMEOUT` を記録して分割を案内する。対象環境の手順bで、時間切れの診断と、時間切れ前の明示的な取消の診断をそれぞれ確認する。
 
-確認済みの時間切れは `CSV_IMPORT_WORKER_TIMEOUT` として分割を案内する。実効設定が未確認、診断が不一致、診断を取得できない場合を含め、それ以外の `57014` は `CSV_IMPORT_WORKER_QUERY_CANCELLED` として、原因を断定せず「本登録が中断されました」と表示する。設定を判別のために一律変更せず、完全なメッセージは照会RPCに含めない。Cronの実行結果が `succeeded` でも受付が `FAILED` の場合があるため、有効化判定では受付表・仕訳の結果と実行記録を照合する。 [PostgreSQLのエラーコード](https://www.postgresql.org/docs/17/errcodes-appendix.html) · [メッセージ言語の設定](https://www.postgresql.org/docs/17/runtime-config-client.html#GUC-LC-MESSAGES)
+翻訳された診断など、完全一致しない `57014` は `CSV_IMPORT_WORKER_QUERY_CANCELLED` を記録し、「本登録が中断されました」と表示する。PostgreSQLが返す診断の文言には `lc_messages` が影響する。照会RPCが返すのは分類した業務コード。Cronの実行結果が `succeeded` でも受付が `FAILED` の場合があるため、有効化判定では受付表・仕訳の結果と実行記録を照合する。 [PostgreSQLのエラーコード](https://www.postgresql.org/docs/17/errcodes-appendix.html) · [メッセージ言語の設定](https://www.postgresql.org/docs/17/runtime-config-client.html#GUC-LC-MESSAGES)
 
 **検証SQL**。例のUUIDは架空の確認バッチを受け付けた依頼UUIDに置き換える。待ち合わせ・専用ロールでの実行・接続終了は独立した接続で行う。 [実行順と検証用データ](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 

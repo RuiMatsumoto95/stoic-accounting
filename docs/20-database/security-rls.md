@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-07 @ 8944df2 # 段階2の実効権限を隔離DBで確認
+verified: 2026-12-07 @ 152b583 # Cronの登録・解除に使う権限を隔離DBで模擬確認
 code: [supabase/schema.sql, supabase/manual-migrations/20261110170000_auto_reference_number.sql, supabase/manual-migrations/20261114190000_grant_opening_balance_account_ok.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261204120000_journal_history_read.test.sql, lib/supabase.ts, lib/company-operations.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql]
 related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018, ADR-0019]
 ---
@@ -78,6 +78,8 @@ related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018, ADR-0
 ## CSV本登録の受付（ADR-0021 段階2・試用DB未適用）
 
 `csv_import_jobs` と `csv_import_background_settings` はRLSを有効にし、`PUBLIC`・`anon`・`authenticated`・`service_role` の直接権限を取り消す。取り消しには既定の `TRUNCATE`・`REFERENCES`・`TRIGGER` も含む。公開RPCの `EXECUTE` は `anon`・`authenticated` に付与する。共用本体は所有者だけが実行し、ワーカーの入口と取得・回収・実行用の関数は専用ロールにも付与する。専用ロールでの実行は接続時の5分の `statement_timeout` を使う。 [RPC一覧](functions-rpc.md#csvの受付と定期実行adr-0021-段階2試用db未適用)
+
+専用ロールがCronの登録・解除を行うときだけ、`cron` スキーマの `USAGE` を付与する。対象関数の `PUBLIC` の実行権限を使えない場合は、その操作に必要な関数の `EXECUTE` も一時付与する。操作後は一時付与を取り消す。 [適用とロールバック](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 
 初回適用では `import_staging` の既存の列別 `UPDATE` を維持する。新画面への切り替え後、2回目で通常ロールから列別 `UPDATE` と表単位の `UPDATE` を取り消す。受付は切り替え後の環境設定で有効にする。 [切り替え手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 
