@@ -17,7 +17,7 @@ related: [README.md, ledger.md, subsidiary-balance.md, opening-balances.md, ../2
 
 ## 仕訳の編集
 
-対象期に有効なCSV受付がある間は、仕訳編集の保存を停止して理由を表示する。 [CSV本登録の受付](csv-import.md#受付による本登録adr-0021-段階2試用db未適用)
+対象期に有効なCSV受付がある間は、仕訳編集の保存を停止して理由を表示する。 [CSV本登録の受付](csv-import.md#受付による本登録adr-0021-段階2)
 
 摘要の下に伝票番号と別の「固定ID」を先頭8桁で表示する。ボタンで全桁を確認・コピーできる。印刷とPDFでは同じ行の摘要の下に全桁を載せる。前期繰越の集計行には仕訳の固定IDはない。 [仕訳履歴](journal-history.md)
 

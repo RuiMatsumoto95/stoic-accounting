@@ -67,7 +67,7 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 
 送信中の見出しが見つからない場合は `CSV_IMPORT_UPLOAD_NOT_FOUND`、同じ番号と異なる内容を受け取った場合は `CSV_IMPORT_UPLOAD_CHUNK_CONFLICT`、予定のチャンクや件数がそろわない場合は `CSV_IMPORT_UPLOAD_INCOMPLETE` を `P0001` で返す。重複確認は送信確定時に会社とハッシュのロックの下で行う。内部の `lock_csv_import_upload_target` の実行権限は通常ロールから取り消す。 [ロック順](../../supabase/manual-migrations/20261206222500_csv_import_chunked_upload_apply.md#2-ロックと2接続での検証)
 
-### CSVの受付と定期実行（ADR-0021 段階2・試用DB未適用）
+### CSVの受付と定期実行（ADR-0021 段階2）
 
 公開の同期RPCは同じシグネチャと戻り値を維持し、対象の会計期・バッチに有効な受付がなければ内部の本登録関数を呼ぶ。確定済みバッチの再送は既存の結果を読み取る。ワーカーは受付に保存した会社・期・バッチ・順序付き中間行ID・重複確認IDを読み、同じ内部関数を呼ぶ。専用ロールはワーカーの入口と補助関数を実行できる。 [引数・関数と付与先の設計](../40-decisions/ADR-0021-csv-import-background-registration.md#受付に保存する値と本登録の呼び出し)
 
