@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-08 @ b18d46d # 受付の定期取得中の仕訳フォームを隔離DBで確認
+verified: 2026-12-08 @ 7554ff7 # 試用DBで受付無効・切替後・受付有効の画面を利用者が確認
 code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/journal-query.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql, app/journal-history/page.tsx, lib/journal-history.ts, lib/journal-unchanged.ts, __tests__/journal-history.test.ts, __tests__/journal-fixed-id-pdf.test.ts, __tests__/journal-full-output.test.ts, __tests__/journal-output-ui.test.ts, supabase/manual-migrations/20261204120000_journal_history_read.test.sql, lib/ledger-search.ts, lib/ledger-output.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, lib/pdf/ledger-route.ts, lib/ledger-counterparts.ts, lib/account-master.ts, lib/balance-calculator.ts, lib/toast.tsx, __tests__/ledger-output-ui.test.ts, __tests__/ledger-search-output.test.ts, __tests__/ledger-source-pagination.test.ts, lib/csv-import-jobs.ts, contexts/CsvImportJobsContext.tsx, __tests__/csv-import-jobs.test.ts, __tests__/csv-import-jobs-context.test.ts]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/ledger.md, ../30-features/subsidiary-ledger.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
@@ -21,6 +21,18 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 | 同期の時間切れ | 架空バッチに `57014` を発生させた。未確定の照会後に分割案内と受付への切替が表示され、同じバッチを受け付けた。 |
 
 実際のPostgRESTとCron経由の実行、年度解除の操作、会社切替時や照会失敗時の画面操作、日本語IMEの実機再確認は未実施。会社切替時の遅延応答の破棄と応答消失時の照会・再送は差し替えテストで確認した。 [受付のSQL検証](sql-tests.md#adr-0021-段階2のdb検証2026-12-07) · [受付のテスト](../../__tests__/csv-import-jobs.test.ts)
+
+### 試用DBでの確認（2026-12-08）
+
+利用者が試用DBにつないだローカル起動のアプリで確認した（OS・ブラウザーは報告になし）。
+
+| 確認 | 結果 |
+| --- | --- |
+| 初回適用後、受付無効 | トグルと受付の枠は出ない。CSVの読込、中間行の編集と不正な金額の拒否、同期の本登録、バッチの破棄と除外ができた。仕訳日記帳の保存、日本語の変換確定・取消、Tab移動、入力途中の保持、総勘定元帳の編集、年度確定・解除の表示が従来どおり。受付状況の取得は約3秒ごとで、失敗はなかった。 |
+| 切替後、受付無効 | 中間行の編集、不正な金額の拒否、同期の本登録ができ、トグルは出ない。 |
+| 受付有効 | トグルが表示され、初期はオフ。オンでボタンが「本登録を受け付ける」になった。1仕訳の架空CSVを受け付け、受付の枠が出て約2秒で完了した。仕訳日記帳に伝票番号つきで1件だけ入った。 |
+
+受付の取消、同期の時間切れからの切替、受付中の保存・年度確定の制限、年度解除の実行、会社切替時の表示は試用環境では未確認。 [実ジョブの確認結果](../40-decisions/ADR-0021-csv-import-background-registration.md#試用dbへの適用と実ジョブの確認2026-12-08)
 
 ### 定期取得と仕訳入力（2026-12-08）
 

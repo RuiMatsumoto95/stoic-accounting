@@ -1,6 +1,6 @@
 # CSV本登録の受付と定期実行の適用手順
 
-ADR-0021の段階2のDB側。試用DBには未適用。適用前に [DB変更手順](../../docs/50-operations/db-change-procedure.md) に従ってバックアップを取る。対象は段階1の分割送信が適用されたDB。
+ADR-0021の段階2のDB側。2026-12-08に試用DBへ初回適用・切替を行い、実ジョブの確認後に受付を有効にした。 [適用と確認の結果](../../docs/40-decisions/ADR-0021-csv-import-background-registration.md#試用dbへの適用と実ジョブの確認2026-12-08) `supabase/schema.sql` は未更新。適用前に [DB変更手順](../../docs/50-operations/db-change-procedure.md) に従ってバックアップを取る。対象は段階1の分割送信が適用されたDB。
 
 ## 初回適用
 

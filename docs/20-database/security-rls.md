@@ -75,9 +75,9 @@ related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018, ADR-0
 
 `postgres` 所有の読み取りRPC2本は `STABLE SECURITY DEFINER` で、`search_path` は `pg_catalog, public, pg_temp`。実行権限は `anon` と `authenticated` に付与し、`PUBLIC` と `service_role` は取り消す。`journal_entry_versions` の直接SELECTの権限は付与しない。RPCは引数で指定された会社の版だけを返す。ログインや利用者の所属確認はなく、一人で架空データを扱う試用を対象とする。 [ADR-0019](../40-decisions/ADR-0019-journal-history-view-and-fixed-id.md)
 
-## CSV本登録の受付（ADR-0021 段階2・試用DB未適用）
+## CSV本登録の受付（ADR-0021 段階2）
 
-`csv_import_jobs` と `csv_import_background_settings` はRLSを有効にし、`PUBLIC`・`anon`・`authenticated`・`service_role` の直接権限を取り消す。取り消しには既定の `TRUNCATE`・`REFERENCES`・`TRIGGER` も含む。公開RPCの `EXECUTE` は `anon`・`authenticated` に付与する。共用本体は所有者だけが実行し、ワーカーの入口と取得・回収・実行用の関数は専用ロールにも付与する。専用ロールでの実行は接続時の5分の `statement_timeout` を使う。 [RPC一覧](functions-rpc.md#csvの受付と定期実行adr-0021-段階2試用db未適用)
+`csv_import_jobs` と `csv_import_background_settings` はRLSを有効にし、`PUBLIC`・`anon`・`authenticated`・`service_role` の直接権限を取り消す。取り消しには既定の `TRUNCATE`・`REFERENCES`・`TRIGGER` も含む。公開RPCの `EXECUTE` は `anon`・`authenticated` に付与する。共用本体は所有者だけが実行し、ワーカーの入口と取得・回収・実行用の関数は専用ロールにも付与する。専用ロールでの実行は接続時の5分の `statement_timeout` を使う。 [RPC一覧](functions-rpc.md#csvの受付と定期実行adr-0021-段階2)
 
 専用ロールがCronの登録・解除を行うときだけ、`cron` スキーマの `USAGE` を付与する。対象関数の `PUBLIC` の実行権限を使えない場合は、その操作に必要な関数の `EXECUTE` も一時付与する。操作後は一時付与を取り消す。 [適用とロールバック](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 
