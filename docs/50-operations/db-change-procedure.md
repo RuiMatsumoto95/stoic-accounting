@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-11-26 @ 361f869
+verified: 2026-12-08 @ e332e04 # 試用DBからの定義ダンプの取得手順を実施して追記
 code: [supabase/schema.sql, supabase/manual-migrations, CLAUDE.md, lib/journal-save.ts]
 related: [README.md, backup-restore.md, ../20-database/migrations.md, ../20-database/security-rls.md, ../60-testing/sql-tests.md]
 ---
@@ -24,6 +24,28 @@ related: [README.md, backup-restore.md, ../20-database/migrations.md, ../20-data
 4. 適用後の `public` の定義をダンプし、次の手順で `supabase/schema.sql` を更新します。マイグレーション履歴と影響する仕様に適用結果を反映します。ローカル、本番、ブラウザーなど、どの環境で何を確認したかを記録します。 [マイグレーション履歴](../20-database/migrations.md)
 
 ### 定義ダンプをリポジトリへ収録する
+
+#### 接続先の調べ方と取得コマンド
+
+接続先のホスト名・ユーザー名・パスワードは、リポジトリの文書やコミットに書きません。Supabaseのホスト名とユーザー名にはプロジェクトの識別子が含まれるため、`.env.local` のURLと同じ扱いにします。手元で使い回す場合は、リポジトリの外にあるPostgreSQLの接続サービスファイルに接続先とユーザーを置き、パスワードは実行のたびに入力します。 [取得と保管](backup-restore.md#取得と保管)・[環境変数と秘密情報](../10-architecture/security.md)
+
+1. Supabaseのダッシュボードで対象プロジェクトを開き、「Connect」の Session pooler の接続情報から、ホスト名（`aws-…pooler.supabase.com` の形）、ポート `5432`、ユーザー名（`postgres.` にプロジェクトの識別子が続く形）、DB名 `postgres` を確認します。2026-12-08は、この接続で試用DBの定義を取得できました。Transaction pooler（ポート `6543`）と直接接続での取得は試していません。
+2. リポジトリのフォルダーで次を実行します。`<HOST>` と `<USER>` を置き換え、`Password:` の表示でDBのパスワードを入力します。成功すると何も表示されずに終わります。定義を読み取るだけで、DBは変更しません。
+
+   ```text
+   pg_dump --host=<HOST> --port=5432 --username=<USER> --dbname=postgres --schema=public --schema-only --no-owner --password --file=supabase/schema.new.sql
+   ```
+
+   接続サービスファイルに接続先とユーザーを登録してある場合は、サービス名で指定できます。例の `stoic-trial` は手元で付けた名前です。Windowsでは `%APPDATA%\postgresql\.pg_service.conf`（先頭にドットが付く）が読まれ、ドットのない名前では「サービス定義が見つかりません」になります（2026-12-08に確認）。 [PostgreSQLの接続サービスファイル](https://www.postgresql.org/docs/17/libpq-pgservice.html)
+
+   ```text
+   pg_dump --dbname="service=stoic-trial" --schema=public --schema-only --no-owner --password --file=supabase/schema.new.sql
+   ```
+
+3. `schema.new.sql` は一時ファイルです。下の手順で照合して `schema.sql` に反映した後に削除し、コミットしません。Windowsの `pg_dump` で取得したファイルは、関数の本体にCRLFが混ざることがあります（2026-12-08の取得ではCRLFとLFが混在）。`schema.sql` はLFにそろえて収録します。
+4. 収録前に、追加・変更された関数の本体が変更SQLと一致すること、それ以外の関数が更新前のダンプと同じであること、検証用に一時追加したトリガーや関数が残っていないこと、取り消した権限が残っていないことを照合します。 [2026-12-08の照合結果](../40-decisions/ADR-0021-csv-import-background-registration.md#試用dbへの適用と実ジョブの確認2026-12-08)
+
+#### メタコマンドの扱い
 
 1. 変更を適用したDBから、`pg_dump` で `public` の定義だけをプレーンテキスト形式で取得します。現行のダンプは `--schema=public --schema-only --no-owner` で取得しています。
 2. 最近のマイナー版の `pg_dump` は、先頭付近に `restrict`、末尾に `unrestrict` の psql メタコマンドを出力します。両方に同じランダムなトークンが付きます。これはダンプを読む間に別のメタコマンドが実行されるのを防ぐ仕組みです。トークンはDBの認証情報とは無関係です。 [PostgreSQLの psql](https://www.postgresql.org/docs/17/app-psql.html)・[PostgreSQLの pg_dump](https://www.postgresql.org/docs/17/app-pgdump.html)

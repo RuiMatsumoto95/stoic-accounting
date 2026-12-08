@@ -2,9 +2,8 @@
 -- PostgreSQL database dump
 --
 
-
 -- Dumped from database version 17.6
--- Dumped by pg_dump version 17.12
+-- Dumped by pg_dump version 17.11
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -48,6 +47,7 @@ begin
   if not exists (select 1 from public.fiscal_periods where id = p_period_id and company_id = p_company_id) then
     raise exception using errcode = 'P0001', message = 'COMPANY_MISMATCH';
   end if;
+  perform public.csv_import_assert_write_allowed(p_period_id, null);
   select count(*) into v_count from (
     select s.id from public.import_staging s where s.id = any(p_staging_ids) and s.company_id = p_company_id
       and s.csv_import_batch_id is null and s.is_processed is not true order by s.id for update
@@ -68,7 +68,7 @@ begin
     where id = any(p_staging_ids) and company_id = p_company_id;
   return p_batch_id;
 exception when others then
-  if sqlerrm in ('INVALID_STAGING_ROWS', 'COMPANY_MISMATCH', 'PERIOD_CLOSED') then
+  if sqlerrm in ('CSV_IMPORT_IN_PROGRESS', 'CSV_IMPORT_OPERATION_BUSY', 'INVALID_STAGING_ROWS', 'COMPANY_MISMATCH', 'PERIOD_CLOSED', 'CSV_IMPORT_ISOLATION_REQUIRED') then
     raise exception using errcode = 'P0001', message = sqlerrm;
   end if;
   raise exception using errcode = 'P0001', message = 'CSV_IMPORT_STAGING_FAILED';
@@ -259,6 +259,27 @@ BEGIN
   WHERE id = COALESCE(NEW.entry_id, OLD.entry_id);
   RETURN NULL;
 END;
+$$;
+
+
+--
+-- Name: cancel_csv_import_job(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.cancel_csv_import_job(p_company_id uuid, p_job_id uuid) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+declare v_job public.csv_import_jobs%rowtype;
+begin
+  update public.csv_import_jobs set status = 'CANCELLED', finished_at = clock_timestamp()
+    where company_id = p_company_id and id = p_job_id and status = 'QUEUED' returning * into v_job;
+  if not found then
+    select * into v_job from public.csv_import_jobs where company_id = p_company_id and id = p_job_id;
+  end if;
+  if not found then return null; end if;
+  return public.csv_import_job_result(v_job);
+end;
 $$;
 
 
@@ -1097,6 +1118,9 @@ begin
   perform validate_journal_lines(p_lines);
 
   -- 最初に会計期ごとの採番ロックを取る（以降の最大値取得・重複確認・INSERT はロック保持中）
+  if exists (select from public.fiscal_periods where id = p_period_id) then
+    perform public.csv_import_assert_write_allowed(p_period_id, null);
+  end if;
   perform lock_period_for_numbering(p_period_id);
 
   if p_reference_number is null then
@@ -1120,6 +1144,369 @@ $$;
 
 
 --
+-- Name: csv_import_assert_write_allowed(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.csv_import_assert_write_allowed(p_period_id uuid, p_batch_id uuid) RETURNS void
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+declare
+  v_period_locked boolean := true;
+  v_batch_locked boolean := true;
+begin
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_ISOLATION_REQUIRED';
+  end if;
+  if p_period_id is not null then
+    v_period_locked := pg_try_advisory_xact_lock_shared(hashtext('stoic.csv_import_period_gate'), hashtext(p_period_id::text));
+  end if;
+  if v_period_locked and p_batch_id is not null then
+    v_batch_locked := pg_try_advisory_xact_lock_shared(hashtext('stoic.csv_import_batch_gate'), hashtext(p_batch_id::text));
+  end if;
+
+  -- ロック取得とは別の文で、直前にコミットした受付も確認する。
+  if exists (select from public.csv_import_jobs where period_id = p_period_id and status in ('QUEUED', 'RUNNING'))
+     or exists (select from public.csv_import_jobs where batch_id = p_batch_id and status in ('QUEUED', 'RUNNING')) then
+    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_IN_PROGRESS';
+  end if;
+  if not (v_period_locked and v_batch_locked) then
+    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_OPERATION_BUSY';
+  end if;
+end;
+$$;
+
+
+--
+-- Name: csv_import_cleanup_uploads(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.csv_import_cleanup_uploads() RETURNS integer
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+declare v_deleted integer;
+begin
+  -- 旧画面への互換期間は自動削除を行わない。更新中の送信は次回に回す。
+  if not public.read_csv_import_background_enabled() then return 0; end if;
+  with expired as (
+    select id from public.csv_import_uploads where updated_at < statement_timestamp() - interval '7 days'
+    order by updated_at, id limit 100 for update skip locked
+  )
+  delete from public.csv_import_uploads u using expired e where u.id = e.id;
+  get diagnostics v_deleted = row_count;
+  return v_deleted;
+end;
+$$;
+
+
+--
+-- Name: csv_import_enqueue_internal(uuid, uuid, uuid, uuid[], uuid, bigint, uuid, boolean); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.csv_import_enqueue_internal(p_company_id uuid, p_period_id uuid, p_batch_id uuid, p_staging_ids uuid[], p_confirmed_batch_id uuid, p_staging_revision bigint, p_request_id uuid, p_require_enabled boolean) RETURNS jsonb
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+declare
+  v_batch public.csv_import_batches%rowtype;
+  v_job public.csv_import_jobs%rowtype;
+  v_result jsonb;
+  v_locked boolean;
+  v_enabled boolean;
+  v_total integer;
+  v_pending integer;
+  v_matching integer;
+begin
+  if p_company_id is null or p_period_id is null or p_batch_id is null or p_request_id is null
+     or p_staging_revision is null or p_staging_revision < 0 then
+    raise exception using errcode = 'P0001', message = 'INVALID_CSV_IMPORT_BATCH';
+  end if;
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_ISOLATION_REQUIRED';
+  end if;
+
+  v_result := public.csv_import_existing_request(p_company_id, p_period_id, p_batch_id, p_staging_ids,
+    p_confirmed_batch_id, p_staging_revision, p_request_id);
+  if v_result is not null then return v_result; end if;
+
+  if p_require_enabled then
+    -- 受付無効化が確定した後に新規受付が残らないよう、設定行をコミットまで共有する。
+    select csv_import_background_enabled into v_enabled from public.csv_import_background_settings
+      where singleton for share;
+    if v_enabled is not true then
+      raise exception using errcode = 'P0001', message = 'CSV_IMPORT_BACKGROUND_DISABLED';
+    end if;
+  end if;
+  select * into v_batch from public.csv_import_batches where id = p_batch_id and company_id = p_company_id;
+  if not found then raise exception using errcode = 'P0001', message = 'CSV_IMPORT_BATCH_NOT_FOUND'; end if;
+  if v_batch.period_id <> p_period_id then
+    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_PERIOD_MISMATCH';
+  end if;
+
+  v_locked := pg_try_advisory_xact_lock(hashtext('stoic.csv_import_period_gate'), hashtext(p_period_id::text));
+  if v_locked then
+    v_locked := pg_try_advisory_xact_lock(hashtext('stoic.csv_import_batch_gate'), hashtext(p_batch_id::text));
+  end if;
+  v_result := public.csv_import_existing_request(p_company_id, p_period_id, p_batch_id, p_staging_ids,
+    p_confirmed_batch_id, p_staging_revision, p_request_id);
+  if v_result is not null then return v_result; end if;
+
+  if exists (select from public.csv_import_jobs where batch_id = p_batch_id and status in ('QUEUED', 'RUNNING')) then
+    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_IN_PROGRESS';
+  end if;
+  if not v_locked then raise exception using errcode = 'P0001', message = 'CSV_IMPORT_OPERATION_BUSY'; end if;
+
+  select * into v_batch from public.csv_import_batches where id = p_batch_id and company_id = p_company_id for no key update;
+  if not found then raise exception using errcode = 'P0001', message = 'CSV_IMPORT_BATCH_NOT_FOUND'; end if;
+  if v_batch.period_id <> p_period_id then
+    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_PERIOD_MISMATCH';
+  end if;
+  if v_batch.committed_at is not null then
+    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_BATCH_NOT_PENDING';
+  end if;
+  if v_batch.staging_revision <> p_staging_revision then
+    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_STAGING_CHANGED';
+  end if;
+
+  if p_staging_ids is null or coalesce(array_ndims(p_staging_ids), 1) <> 1
+     or coalesce(array_lower(p_staging_ids, 1), 1) <> 1
+     or cardinality(p_staging_ids) <> (select count(distinct id) from unnest(p_staging_ids) as ids(id)) then
+    raise exception using errcode = 'P0001', message = 'INVALID_STAGING_ROWS';
+  end if;
+  select count(*), count(*) filter (where is_processed is not true),
+    count(*) filter (where is_processed is not true and id = any(p_staging_ids))
+    into v_total, v_pending, v_matching
+  from public.import_staging where company_id = p_company_id and csv_import_batch_id = p_batch_id;
+  if v_total <> v_batch.staging_row_count or v_matching <> v_pending or v_matching <> cardinality(p_staging_ids) then
+    raise exception using errcode = 'P0001', message = 'INVALID_STAGING_ROWS';
+  end if;
+
+  perform public.period_assert_open(p_period_id);
+  insert into public.csv_import_jobs (request_id, company_id, period_id, batch_id, live_batch_id,
+    staging_ids, confirmed_batch_id, staging_revision)
+  values (p_request_id, p_company_id, p_period_id, p_batch_id, p_batch_id,
+    p_staging_ids, p_confirmed_batch_id, p_staging_revision)
+  on conflict (company_id, request_id) do nothing returning * into v_job;
+  if found then return public.csv_import_job_result(v_job); end if;
+  return public.csv_import_existing_request(p_company_id, p_period_id, p_batch_id, p_staging_ids,
+    p_confirmed_batch_id, p_staging_revision, p_request_id);
+end;
+$$;
+
+
+--
+-- Name: csv_import_existing_request(uuid, uuid, uuid, uuid[], uuid, bigint, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.csv_import_existing_request(p_company_id uuid, p_period_id uuid, p_batch_id uuid, p_staging_ids uuid[], p_confirmed_batch_id uuid, p_staging_revision bigint, p_request_id uuid) RETURNS jsonb
+    LANGUAGE plpgsql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+declare v_job public.csv_import_jobs%rowtype;
+begin
+  select * into v_job from public.csv_import_jobs where company_id = p_company_id and request_id = p_request_id;
+  if not found then return null; end if;
+  if (v_job.period_id, v_job.batch_id, v_job.staging_ids, v_job.confirmed_batch_id, v_job.staging_revision)
+      is distinct from (p_period_id, p_batch_id, p_staging_ids, p_confirmed_batch_id, p_staging_revision) then
+    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_REQUEST_CONFLICT';
+  end if;
+  return public.csv_import_job_result(v_job);
+end;
+$$;
+
+
+SET default_tablespace = '';
+
+SET default_table_access_method = heap;
+
+--
+-- Name: csv_import_jobs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.csv_import_jobs (
+    id uuid DEFAULT gen_random_uuid() NOT NULL,
+    request_id uuid NOT NULL,
+    company_id uuid NOT NULL,
+    period_id uuid NOT NULL,
+    batch_id uuid NOT NULL,
+    live_batch_id uuid,
+    staging_ids uuid[] NOT NULL,
+    staging_revision bigint NOT NULL,
+    confirmed_batch_id uuid,
+    status text DEFAULT 'QUEUED'::text NOT NULL,
+    queued_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    started_at timestamp with time zone,
+    finished_at timestamp with time zone,
+    attempt_count integer DEFAULT 0 NOT NULL,
+    error_code text,
+    error_sqlstate text,
+    error_source_row integer,
+    CONSTRAINT csv_import_jobs_check CHECK (((live_batch_id IS NULL) OR (live_batch_id = batch_id))),
+    CONSTRAINT csv_import_jobs_check1 CHECK (((status <> ALL (ARRAY['QUEUED'::text, 'RUNNING'::text])) OR (live_batch_id IS NOT NULL))),
+    CONSTRAINT csv_import_jobs_check2 CHECK (
+CASE status
+    WHEN 'QUEUED'::text THEN ((started_at IS NULL) AND (finished_at IS NULL) AND (attempt_count = 0))
+    WHEN 'RUNNING'::text THEN ((started_at IS NOT NULL) AND (finished_at IS NULL) AND (attempt_count = 1))
+    WHEN 'CANCELLED'::text THEN ((started_at IS NULL) AND (finished_at IS NOT NULL) AND (attempt_count = 0))
+    WHEN 'SUCCEEDED'::text THEN ((started_at IS NOT NULL) AND (finished_at IS NOT NULL) AND (attempt_count = 1))
+    WHEN 'FAILED'::text THEN ((started_at IS NOT NULL) AND (finished_at IS NOT NULL) AND (attempt_count = 1) AND (error_code IS NOT NULL))
+    ELSE false
+END),
+    CONSTRAINT csv_import_jobs_check3 CHECK (((status = 'FAILED'::text) OR ((error_code IS NULL) AND (error_sqlstate IS NULL) AND (error_source_row IS NULL)))),
+    CONSTRAINT csv_import_jobs_error_source_row_check CHECK ((error_source_row > 0)),
+    CONSTRAINT csv_import_jobs_staging_revision_check CHECK ((staging_revision >= 0))
+);
+
+
+--
+-- Name: csv_import_job_result(public.csv_import_jobs); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.csv_import_job_result(p_job public.csv_import_jobs) RETURNS jsonb
+    LANGUAGE sql STABLE
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  select jsonb_build_object('id', p_job.id, 'request_id', p_job.request_id,
+    'company_id', p_job.company_id, 'period_id', p_job.period_id, 'batch_id', p_job.batch_id,
+    'status', p_job.status, 'queued_at', p_job.queued_at, 'started_at', p_job.started_at,
+    'finished_at', p_job.finished_at, 'attempt_count', p_job.attempt_count,
+    'error_code', p_job.error_code, 'error_source_row', p_job.error_source_row);
+$$;
+
+
+--
+-- Name: csv_import_worker_claim(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.csv_import_worker_claim() RETURNS uuid
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+declare v_job_id uuid;
+begin
+  if not public.csv_import_worker_holds_lock() then return null; end if;
+  with next_job as (
+    select id from public.csv_import_jobs where status = 'QUEUED'
+    order by queued_at, id limit 1 for update skip locked
+  )
+  update public.csv_import_jobs j set status = 'RUNNING', started_at = clock_timestamp(), attempt_count = attempt_count + 1
+    from next_job n where j.id = n.id returning j.id into v_job_id;
+  return v_job_id;
+end;
+$$;
+
+
+--
+-- Name: csv_import_worker_holds_lock(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.csv_import_worker_holds_lock() RETURNS boolean
+    LANGUAGE sql
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  select exists (select from pg_locks where locktype = 'advisory' and pid = pg_backend_pid()
+    and classid = hashtext('stoic.csv_import_worker')::oid and objid = 0 and objsubid = 2
+    and mode = 'ExclusiveLock' and granted);
+$$;
+
+
+--
+-- Name: csv_import_worker_recover(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.csv_import_worker_recover() RETURNS integer
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+declare v_recovered integer;
+begin
+  if not public.csv_import_worker_holds_lock() then return 0; end if;
+  update public.csv_import_jobs set status = 'FAILED', finished_at = clock_timestamp(), error_code = 'CSV_IMPORT_WORKER_ABORTED'
+    where status = 'RUNNING';
+  get diagnostics v_recovered = row_count;
+  return v_recovered;
+end;
+$$;
+
+
+--
+-- Name: csv_import_worker_run(uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.csv_import_worker_run(p_job_id uuid) RETURNS void
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $_$
+declare
+  v_job public.csv_import_jobs%rowtype;
+  v_state text;
+  v_message text;
+  v_detail text;
+  v_code text;
+  v_source_row integer;
+begin
+  if not public.csv_import_worker_holds_lock() then return; end if;
+  select * into v_job from public.csv_import_jobs where id = p_job_id and status = 'RUNNING';
+  if not found then return; end if;
+
+  begin
+    perform public.import_staging_entries_internal(v_job.company_id, v_job.period_id, v_job.batch_id,
+      v_job.staging_ids, v_job.confirmed_batch_id);
+    set constraints all immediate;
+    update public.csv_import_jobs set status = 'SUCCEEDED', finished_at = clock_timestamp() where id = p_job_id;
+    return;
+  exception when query_canceled then
+    get stacked diagnostics v_state = returned_sqlstate, v_message = message_text;
+    v_code := case when v_message collate "C" = 'canceling statement due to statement timeout' then 'CSV_IMPORT_WORKER_TIMEOUT'
+      else 'CSV_IMPORT_WORKER_QUERY_CANCELLED' end;
+  when others then
+    get stacked diagnostics v_state = returned_sqlstate, v_message = message_text, v_detail = pg_exception_detail;
+    v_code := case when v_state = 'P0001' and v_message in (
+      'CSV_IMPORT_BATCH_NOT_FOUND', 'CSV_IMPORT_PERIOD_MISMATCH', 'CSV_IMPORT_CONFIRM_DUPLICATE',
+      'CSV_IMPORT_RESULTS_INCOMPLETE', 'CSV_IMPORT_REGISTRATION_FAILED', 'CSV_IMPORT_ISOLATION_REQUIRED',
+      'INVALID_STAGING_ROWS', 'INVALID_DATE', 'INVALID_JOURNAL_LINES', 'DEBIT_CREDIT_MISMATCH',
+      'INVALID_REFERENCE_NUMBER', 'PERIOD_CLOSED', 'PERIOD_NOT_FOUND', 'OUT_OF_PERIOD', 'COMPANY_MISMATCH')
+      then v_message else 'CSV_IMPORT_REGISTRATION_FAILED' end;
+    if v_state = 'P0001' then
+      v_source_row := substring(v_detail from '^元CSVの行番号 ([1-9][0-9]{0,9})$')::int;
+    end if;
+  end;
+
+  update public.csv_import_jobs set status = 'FAILED', finished_at = clock_timestamp(),
+    error_code = v_code, error_sqlstate = v_state, error_source_row = v_source_row where id = p_job_id;
+end;
+$_$;
+
+
+--
+-- Name: csv_import_worker_tick(); Type: PROCEDURE; Schema: public; Owner: -
+--
+
+CREATE PROCEDURE public.csv_import_worker_tick()
+    LANGUAGE plpgsql
+    AS $$
+declare v_job_id uuid;
+begin
+  -- 前回の CALL が同じ接続で中断され、既にロックを持っている場合は重ねて取得しない。
+  if not public.csv_import_worker_holds_lock()
+     and not pg_catalog.pg_try_advisory_lock(pg_catalog.hashtext('stoic.csv_import_worker'), 0) then
+    return;
+  end if;
+  perform public.csv_import_worker_recover();
+  v_job_id := public.csv_import_worker_claim();
+  commit;
+
+  if v_job_id is not null then
+    perform public.csv_import_worker_run(v_job_id);
+    commit;
+  end if;
+  perform pg_catalog.pg_advisory_unlock(pg_catalog.hashtext('stoic.csv_import_worker'), 0);
+end;
+$$;
+
+
+--
 -- Name: discard_csv_import_batch(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1129,6 +1516,9 @@ CREATE FUNCTION public.discard_csv_import_batch(p_company_id uuid, p_batch_id uu
     AS $$
 declare v_batch public.csv_import_batches%rowtype;
 begin
+  if exists (select from public.csv_import_batches where id = p_batch_id and company_id = p_company_id) then
+    perform public.csv_import_assert_write_allowed(null, p_batch_id);
+  end if;
   select * into v_batch from public.csv_import_batches
     where id = p_batch_id and company_id = p_company_id for no key update;
   if not found then
@@ -1168,6 +1558,71 @@ $$;
 
 
 --
+-- Name: edit_csv_import_staging_row(uuid, uuid, uuid, jsonb); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.edit_csv_import_staging_row(p_company_id uuid, p_batch_id uuid, p_staging_id uuid, p_changes jsonb) RETURNS bigint
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $_$
+declare
+  v_period_id uuid;
+  v_revision bigint;
+begin
+  if jsonb_typeof(p_changes) is distinct from 'object' or p_changes = '{}'::jsonb then
+    raise exception using errcode = 'P0001', message = 'INVALID_STAGING_ROWS';
+  end if;
+  if exists (select from jsonb_object_keys(p_changes) as keys(key) where key not in (
+    'raw_debit_amount', 'raw_credit_amount', 'predicted_account_id', 'counter_account_id',
+    'debit_sub_account_id', 'credit_sub_account_id', 'debit_tax_code_id', 'credit_tax_code_id')) then
+    raise exception using errcode = 'P0001', message = 'INVALID_STAGING_ROWS';
+  end if;
+  if exists (select from public.csv_import_batches where id = p_batch_id and company_id = p_company_id) then
+    perform public.csv_import_assert_write_allowed(null, p_batch_id);
+  end if;
+  select period_id into v_period_id from public.csv_import_batches
+    where id = p_batch_id and company_id = p_company_id and committed_at is null for no key update;
+  if not found then raise exception using errcode = 'P0001', message = 'CSV_IMPORT_BATCH_NOT_PENDING'; end if;
+
+  -- numeric(15,2) に変換する前に、画面と同じ形式で検査する。
+  if exists (
+    select from jsonb_each_text(p_changes) as changes(key, value)
+    where key in ('raw_debit_amount', 'raw_credit_amount')
+      and (value is null or value !~ '^[0-9]{1,13}([.][0-9]{1,2})?$')
+  ) then
+    raise exception using errcode = 'P0001', message = 'INVALID_STAGING_ROWS';
+  end if;
+
+  update public.import_staging s set (
+    raw_debit_amount, raw_credit_amount, predicted_account_id, counter_account_id,
+    debit_sub_account_id, credit_sub_account_id, debit_tax_code_id, credit_tax_code_id
+  ) = (select v.raw_debit_amount, v.raw_credit_amount, v.predicted_account_id, v.counter_account_id,
+    v.debit_sub_account_id, v.credit_sub_account_id, v.debit_tax_code_id, v.credit_tax_code_id
+    from jsonb_populate_record(s, p_changes) v)
+  where s.company_id = p_company_id and s.csv_import_batch_id = p_batch_id and s.id = p_staging_id and s.is_processed is not true;
+  if not found then raise exception using errcode = 'P0001', message = 'INVALID_STAGING_ROWS'; end if;
+  perform public.period_assert_open(v_period_id);
+  update public.csv_import_batches set staging_revision = staging_revision + 1 where id = p_batch_id
+    returning staging_revision into v_revision;
+  return v_revision;
+end;
+$_$;
+
+
+--
+-- Name: enqueue_csv_import_job(uuid, uuid, uuid, uuid[], uuid, bigint, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.enqueue_csv_import_job(p_company_id uuid, p_period_id uuid, p_batch_id uuid, p_staging_ids uuid[], p_confirmed_batch_id uuid, p_staging_revision bigint, p_request_id uuid) RETURNS jsonb
+    LANGUAGE sql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  select public.csv_import_enqueue_internal(p_company_id, p_period_id, p_batch_id, p_staging_ids,
+    p_confirmed_batch_id, p_staging_revision, p_request_id, true);
+$$;
+
+
+--
 -- Name: exclude_csv_import_entry(uuid, uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -1180,6 +1635,9 @@ declare
   v_group_id uuid;
   v_now timestamptz := clock_timestamp();
 begin
+  if exists (select from public.csv_import_batches where id = p_batch_id and company_id = p_company_id) then
+    perform public.csv_import_assert_write_allowed(null, p_batch_id);
+  end if;
   select * into v_batch from public.csv_import_batches
     where id = p_batch_id and company_id = p_company_id for no key update;
   if not found or v_batch.committed_at is not null then
@@ -1197,8 +1655,9 @@ begin
   update public.import_staging set csv_import_excluded_at = v_now, is_processed = true
     where company_id = p_company_id and csv_import_batch_id = p_batch_id and is_processed is not true
       and (id = p_staging_id or entry_group_id = v_group_id);
+  update public.csv_import_batches set staging_revision = staging_revision + 1 where id = p_batch_id;
 exception when others then
-  if sqlerrm in ('CSV_IMPORT_BATCH_NOT_PENDING', 'INVALID_STAGING_ROWS', 'PERIOD_CLOSED') then
+  if sqlerrm in ('CSV_IMPORT_IN_PROGRESS', 'CSV_IMPORT_OPERATION_BUSY', 'CSV_IMPORT_BATCH_NOT_PENDING', 'INVALID_STAGING_ROWS', 'PERIOD_CLOSED', 'CSV_IMPORT_ISOLATION_REQUIRED') then
     raise exception using errcode = 'P0001', message = sqlerrm;
   end if;
   raise exception using errcode = 'P0001', message = 'CSV_IMPORT_STAGING_FAILED';
@@ -1947,115 +2406,19 @@ CREATE FUNCTION public.import_staging_entries(p_company_id uuid, p_period_id uui
     LANGUAGE plpgsql SECURITY DEFINER
     SET search_path TO 'pg_catalog', 'pg_temp'
     AS $$
-declare
-  v_batch public.csv_import_batches%rowtype;
-  v_duplicate_id uuid;
-  v_total integer;
-  v_pending integer;
-  v_matching integer;
-  v_written jsonb;
-  v_entries integer;
-  v_result_rows integer;
-  v_success_records integer;
-  v_success_source integer;
-  v_skipped_source integer;
-  v_after_debit numeric;
-  v_after_credit numeric;
-  v_result_debit numeric;
-  v_result_credit numeric;
+declare v_batch public.csv_import_batches%rowtype;
 begin
-  -- NO KEY UPDATE は同じバッチの確定を直列化し、参照外部キーの KEY SHARE と両立する。
-  select * into v_batch from public.csv_import_batches
-    where id = p_batch_id and company_id = p_company_id for no key update;
-  if not found then
-    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_BATCH_NOT_FOUND';
-  end if;
+  select * into v_batch from public.csv_import_batches where id = p_batch_id and company_id = p_company_id;
+  if not found then raise exception using errcode = 'P0001', message = 'CSV_IMPORT_BATCH_NOT_FOUND'; end if;
   if v_batch.period_id is distinct from p_period_id then
     raise exception using errcode = 'P0001', message = 'CSV_IMPORT_PERIOD_MISMATCH';
   end if;
+  -- 確定済みバッチへの再送は書き込みを行わず、従来の結果を返す。
   if v_batch.committed_at is not null then
     return (select to_jsonb(b) from public.read_csv_import_batches(p_company_id, p_batch_id) b);
   end if;
-
-  if p_staging_ids is null or coalesce(array_ndims(p_staging_ids), 1) <> 1
-    or cardinality(p_staging_ids) <> (select count(distinct n) from unnest(p_staging_ids) as n) then
-    raise exception using errcode = 'P0001', message = 'INVALID_STAGING_ROWS';
-  end if;
-
-  select count(*), count(*) filter (where is_processed is not true),
-    count(*) filter (where is_processed is not true and id = any(p_staging_ids))
-  into v_total, v_pending, v_matching from (
-    select s.id, s.is_processed from public.import_staging s
-    where s.company_id = p_company_id and s.csv_import_batch_id = p_batch_id order by s.id for update
-  ) locked;
-  if v_total <> v_batch.staging_row_count or v_matching <> v_pending or v_matching <> cardinality(p_staging_ids) then
-    raise exception using errcode = 'P0001', message = 'INVALID_STAGING_ROWS';
-  end if;
-
-  perform public.lock_period_for_numbering(p_period_id);
-  if v_batch.file_hash is not null then
-    perform public.lock_csv_import_hash(p_company_id, v_batch.file_hash);
-    select b.id into v_duplicate_id from public.csv_import_batches b
-    where b.company_id = p_company_id and b.file_hash = v_batch.file_hash and b.id <> p_batch_id
-      and b.committed_at is not null order by b.committed_at, b.sequence_no limit 1;
-    if v_duplicate_id is not null and v_duplicate_id is distinct from p_confirmed_batch_id
-      and v_duplicate_id is distinct from v_batch.confirmed_batch_id then
-      raise exception using errcode = 'P0001', message = 'CSV_IMPORT_CONFIRM_DUPLICATE';
-    end if;
-  end if;
-
-  begin
-    perform public.period_assert_open(p_period_id);
-  exception when raise_exception then
-    if sqlerrm = 'PERIOD_CLOSED' then
-      raise exception using errcode = 'P0001', message = 'PERIOD_CLOSED';
-    end if;
-    raise;
-  end;
-
-  v_written := public.register_csv_import_entries(p_company_id, p_period_id, p_batch_id, p_staging_ids);
-  v_entries := (v_written->>'entry_count')::integer;
-
-  insert into public.csv_import_result_rows (batch_id, company_id, source_row, result, reason_code)
-    select p_batch_id, p_company_id, n, 'SKIPPED', 'UNSUPPORTED_FLAG' from unnest(v_batch.parser_skipped_rows) as n;
-  insert into public.csv_import_result_rows (batch_id, company_id, source_row, staging_id, result, reason_code)
-    select p_batch_id, p_company_id, case when s.source_row > 0 then s.source_row end,
-      s.id, 'SKIPPED', 'EXCLUDED_BY_USER' from public.import_staging s
-    where s.company_id = p_company_id and s.csv_import_batch_id = p_batch_id and s.csv_import_excluded_at is not null;
-
-  select count(*), count(*) filter (where result = 'SUCCESS'),
-    count(distinct source_row) filter (where result = 'SUCCESS'),
-    count(distinct source_row) filter (where result = 'SKIPPED'),
-    coalesce(sum(debit_amount), 0), coalesce(sum(credit_amount), 0)
-  into v_result_rows, v_success_records, v_success_source, v_skipped_source, v_result_debit, v_result_credit
-  from public.csv_import_result_rows where company_id = p_company_id and batch_id = p_batch_id;
-  if v_success_records <> v_pending or v_result_rows <> v_total + cardinality(v_batch.parser_skipped_rows)
-    or (v_batch.source_row_count is not null and v_batch.source_row_count <> v_success_source + v_skipped_source) then
-    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_RESULTS_INCOMPLETE';
-  end if;
-
-  select coalesce(sum(l.amount) filter (where l.side = 'DEBIT'), 0),
-    coalesce(sum(l.amount) filter (where l.side = 'CREDIT'), 0)
-  into v_after_debit, v_after_credit from public.journal_entries e join public.journal_lines l
-    on l.entry_id = e.id and l.company_id = e.company_id
-  where e.company_id = p_company_id and e.csv_import_batch_id = p_batch_id;
-  if v_result_debit <> v_after_debit or v_result_credit <> v_after_credit then
-    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_RESULTS_INCOMPLETE';
-  end if;
-
-  update public.import_staging set is_processed = true
-    where company_id = p_company_id and csv_import_batch_id = p_batch_id and is_processed is not true;
-
-  update public.csv_import_batches set
-    committed_at = clock_timestamp(), reimport_of_batch_id = v_duplicate_id,
-    registered_entry_count = v_entries, result_row_count = v_result_rows,
-    success_row_count = case when source_row_count is not null then v_success_source end,
-    skipped_row_count = case when source_row_count is not null then v_skipped_source end,
-    before_debit = (v_written->>'before_debit')::numeric, before_credit = (v_written->>'before_credit')::numeric,
-    after_debit = v_after_debit, after_credit = v_after_credit
-  where id = p_batch_id and company_id = p_company_id;
-
-  return (select to_jsonb(b) from public.read_csv_import_batches(p_company_id, p_batch_id) b);
+  perform public.csv_import_assert_write_allowed(p_period_id, p_batch_id);
+  return public.import_staging_entries_internal(p_company_id, p_period_id, p_batch_id, p_staging_ids, p_confirmed_batch_id);
 end;
 $$;
 
@@ -2308,6 +2671,127 @@ $_$;
 
 
 --
+-- Name: import_staging_entries_internal(uuid, uuid, uuid, uuid[], uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.import_staging_entries_internal(p_company_id uuid, p_period_id uuid, p_batch_id uuid, p_staging_ids uuid[], p_confirmed_batch_id uuid) RETURNS jsonb
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+declare
+  v_batch public.csv_import_batches%rowtype;
+  v_duplicate_id uuid;
+  v_total integer;
+  v_pending integer;
+  v_matching integer;
+  v_written jsonb;
+  v_entries integer;
+  v_result_rows integer;
+  v_success_records integer;
+  v_success_source integer;
+  v_skipped_source integer;
+  v_after_debit numeric;
+  v_after_credit numeric;
+  v_result_debit numeric;
+  v_result_credit numeric;
+begin
+  -- NO KEY UPDATE は同じバッチの確定を直列化し、参照外部キーの KEY SHARE と両立する。
+  select * into v_batch from public.csv_import_batches
+    where id = p_batch_id and company_id = p_company_id for no key update;
+  if not found then
+    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_BATCH_NOT_FOUND';
+  end if;
+  if v_batch.period_id is distinct from p_period_id then
+    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_PERIOD_MISMATCH';
+  end if;
+  if v_batch.committed_at is not null then
+    return (select to_jsonb(b) from public.read_csv_import_batches(p_company_id, p_batch_id) b);
+  end if;
+
+  if p_staging_ids is null or coalesce(array_ndims(p_staging_ids), 1) <> 1
+    or cardinality(p_staging_ids) <> (select count(distinct n) from unnest(p_staging_ids) as n) then
+    raise exception using errcode = 'P0001', message = 'INVALID_STAGING_ROWS';
+  end if;
+
+  select count(*), count(*) filter (where is_processed is not true),
+    count(*) filter (where is_processed is not true and id = any(p_staging_ids))
+  into v_total, v_pending, v_matching from (
+    select s.id, s.is_processed from public.import_staging s
+    where s.company_id = p_company_id and s.csv_import_batch_id = p_batch_id order by s.id for update
+  ) locked;
+  if v_total <> v_batch.staging_row_count or v_matching <> v_pending or v_matching <> cardinality(p_staging_ids) then
+    raise exception using errcode = 'P0001', message = 'INVALID_STAGING_ROWS';
+  end if;
+
+  perform public.lock_period_for_numbering(p_period_id);
+  if v_batch.file_hash is not null then
+    perform public.lock_csv_import_hash(p_company_id, v_batch.file_hash);
+    select b.id into v_duplicate_id from public.csv_import_batches b
+    where b.company_id = p_company_id and b.file_hash = v_batch.file_hash and b.id <> p_batch_id
+      and b.committed_at is not null order by b.committed_at, b.sequence_no limit 1;
+    if v_duplicate_id is not null and v_duplicate_id is distinct from p_confirmed_batch_id
+      and v_duplicate_id is distinct from v_batch.confirmed_batch_id then
+      raise exception using errcode = 'P0001', message = 'CSV_IMPORT_CONFIRM_DUPLICATE';
+    end if;
+  end if;
+
+  begin
+    perform public.period_assert_open(p_period_id);
+  exception when raise_exception then
+    if sqlerrm = 'PERIOD_CLOSED' then
+      raise exception using errcode = 'P0001', message = 'PERIOD_CLOSED';
+    end if;
+    raise;
+  end;
+
+  v_written := public.register_csv_import_entries(p_company_id, p_period_id, p_batch_id, p_staging_ids);
+  v_entries := (v_written->>'entry_count')::integer;
+
+  insert into public.csv_import_result_rows (batch_id, company_id, source_row, result, reason_code)
+    select p_batch_id, p_company_id, n, 'SKIPPED', 'UNSUPPORTED_FLAG' from unnest(v_batch.parser_skipped_rows) as n;
+  insert into public.csv_import_result_rows (batch_id, company_id, source_row, staging_id, result, reason_code)
+    select p_batch_id, p_company_id, case when s.source_row > 0 then s.source_row end,
+      s.id, 'SKIPPED', 'EXCLUDED_BY_USER' from public.import_staging s
+    where s.company_id = p_company_id and s.csv_import_batch_id = p_batch_id and s.csv_import_excluded_at is not null;
+
+  select count(*), count(*) filter (where result = 'SUCCESS'),
+    count(distinct source_row) filter (where result = 'SUCCESS'),
+    count(distinct source_row) filter (where result = 'SKIPPED'),
+    coalesce(sum(debit_amount), 0), coalesce(sum(credit_amount), 0)
+  into v_result_rows, v_success_records, v_success_source, v_skipped_source, v_result_debit, v_result_credit
+  from public.csv_import_result_rows where company_id = p_company_id and batch_id = p_batch_id;
+  if v_success_records <> v_pending or v_result_rows <> v_total + cardinality(v_batch.parser_skipped_rows)
+    or (v_batch.source_row_count is not null and v_batch.source_row_count <> v_success_source + v_skipped_source) then
+    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_RESULTS_INCOMPLETE';
+  end if;
+
+  select coalesce(sum(l.amount) filter (where l.side = 'DEBIT'), 0),
+    coalesce(sum(l.amount) filter (where l.side = 'CREDIT'), 0)
+  into v_after_debit, v_after_credit from public.journal_entries e join public.journal_lines l
+    on l.entry_id = e.id and l.company_id = e.company_id
+  where e.company_id = p_company_id and e.csv_import_batch_id = p_batch_id;
+  if v_result_debit <> v_after_debit or v_result_credit <> v_after_credit then
+    raise exception using errcode = 'P0001', message = 'CSV_IMPORT_RESULTS_INCOMPLETE';
+  end if;
+
+  update public.import_staging set is_processed = true
+    where company_id = p_company_id and csv_import_batch_id = p_batch_id and is_processed is not true;
+
+  update public.csv_import_batches set
+    committed_at = clock_timestamp(), reimport_of_batch_id = v_duplicate_id,
+    registered_entry_count = v_entries, result_row_count = v_result_rows,
+    success_row_count = case when source_row_count is not null then v_success_source end,
+    skipped_row_count = case when source_row_count is not null then v_skipped_source end,
+    before_debit = (v_written->>'before_debit')::numeric, before_credit = (v_written->>'before_credit')::numeric,
+    after_debit = v_after_debit, after_credit = v_after_credit
+  where id = p_batch_id and company_id = p_company_id;
+
+  return (select to_jsonb(b) from public.read_csv_import_batches(p_company_id, p_batch_id) b);
+end;
+$$;
+
+
+--
 -- Name: inherit_parent_account_attrs(); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -2404,6 +2888,9 @@ CREATE FUNCTION public.lock_csv_import_upload_target(p_company_id uuid, p_period
 declare
   v_company_id uuid;
 begin
+  if exists (select from public.fiscal_periods where id = p_period_id and company_id = p_company_id) then
+    perform public.csv_import_assert_write_allowed(p_period_id, null);
+  end if;
   perform public.lock_period_for_numbering(p_period_id);
   perform public.lock_csv_import_hash(p_company_id, p_hash);
   select company_id into v_company_id from public.fiscal_periods where id = p_period_id for share;
@@ -2791,6 +3278,18 @@ $$;
 
 
 --
+-- Name: read_csv_import_background_enabled(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.read_csv_import_background_enabled() RETURNS boolean
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  select coalesce((select csv_import_background_enabled from public.csv_import_background_settings where singleton), false);
+$$;
+
+
+--
 -- Name: read_csv_import_batches(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -2813,6 +3312,24 @@ $$;
 
 
 --
+-- Name: read_csv_import_jobs(uuid, uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.read_csv_import_jobs(p_company_id uuid, p_batch_id uuid DEFAULT NULL::uuid, p_request_id uuid DEFAULT NULL::uuid) RETURNS SETOF jsonb
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  select public.csv_import_job_result(j) from public.csv_import_jobs j
+  where j.company_id = p_company_id and (p_batch_id is null or j.batch_id = p_batch_id)
+    and (case when p_request_id is not null then j.request_id = p_request_id else
+      j.status in ('QUEUED', 'RUNNING') or (p_batch_id is not null and j.id = (
+        select t.id from public.csv_import_jobs t where t.company_id = p_company_id and t.batch_id = p_batch_id
+          and t.status in ('SUCCEEDED', 'FAILED', 'CANCELLED') order by t.finished_at desc, t.id desc limit 1)) end)
+  order by j.queued_at desc, j.id desc;
+$$;
+
+
+--
 -- Name: read_csv_import_result_rows(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -2825,6 +3342,18 @@ CREATE FUNCTION public.read_csv_import_result_rows(p_company_id uuid, p_batch_id
   from public.csv_import_result_rows r join public.csv_import_batches b
     on b.id = r.batch_id and b.company_id = r.company_id
   where r.company_id = p_company_id and r.batch_id = p_batch_id and b.committed_at is not null;
+$$;
+
+
+--
+-- Name: read_csv_import_staging_revision(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.read_csv_import_staging_revision(p_company_id uuid, p_batch_id uuid) RETURNS bigint
+    LANGUAGE sql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+  select staging_revision from public.csv_import_batches where company_id = p_company_id and id = p_batch_id;
 $$;
 
 
@@ -3396,6 +3925,7 @@ begin
   if not exists (select 1 from public.fiscal_periods where id = p_period_id and company_id = p_company_id) then
     raise exception using errcode = 'P0001', message = 'COMPANY_MISMATCH';
   end if;
+  perform public.csv_import_assert_write_allowed(p_period_id, null);
   perform public.lock_period_for_numbering(p_period_id);
   perform public.lock_csv_import_hash(p_company_id, p_hash);
   perform public.period_assert_open(p_period_id);
@@ -3449,7 +3979,7 @@ begin
   end if;
   return p_batch_id;
 exception when others then
-  if sqlerrm in ('INVALID_CSV_IMPORT_BATCH', 'COMPANY_MISMATCH', 'CSV_IMPORT_CONFIRM_DUPLICATE',
+  if sqlerrm in ('CSV_IMPORT_IN_PROGRESS', 'CSV_IMPORT_OPERATION_BUSY', 'INVALID_CSV_IMPORT_BATCH', 'COMPANY_MISMATCH', 'CSV_IMPORT_CONFIRM_DUPLICATE',
     'CSV_IMPORT_ISOLATION_REQUIRED', 'PERIOD_CLOSED') then
     raise exception using errcode = 'P0001', message = sqlerrm;
   end if;
@@ -3497,6 +4027,7 @@ begin
       detail = format('entry_id = %s', p_entry_id);
   end if;
 
+  perform public.csv_import_assert_write_allowed(v_period_id, null);
   perform lock_period_for_numbering(v_period_id);
 
   -- 存在確認と同時に行ロックを取り、確認後に他の処理で削除・変更される余地をなくす
@@ -3633,10 +4164,6 @@ end;
 $_$;
 
 
-SET default_tablespace = '';
-
-SET default_table_access_method = heap;
-
 --
 -- Name: account_aliases; Type: TABLE; Schema: public; Owner: -
 --
@@ -3696,6 +4223,19 @@ CREATE TABLE public.companies (
 
 
 --
+-- Name: csv_import_background_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.csv_import_background_settings (
+    singleton boolean DEFAULT true NOT NULL,
+    csv_import_background_enabled boolean DEFAULT false NOT NULL,
+    direct_staging_updates_revoked boolean DEFAULT false NOT NULL,
+    CONSTRAINT csv_import_background_cutover_check CHECK (((NOT csv_import_background_enabled) OR direct_staging_updates_revoked)),
+    CONSTRAINT csv_import_background_settings_singleton_check CHECK (singleton)
+);
+
+
+--
 -- Name: csv_import_batches; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3720,6 +4260,7 @@ CREATE TABLE public.csv_import_batches (
     before_credit numeric,
     after_debit numeric,
     after_credit numeric,
+    staging_revision bigint DEFAULT 0 NOT NULL,
     CONSTRAINT csv_import_batches_after_credit_check CHECK ((after_credit >= (0)::numeric)),
     CONSTRAINT csv_import_batches_after_debit_check CHECK ((after_debit >= (0)::numeric)),
     CONSTRAINT csv_import_batches_before_credit_check CHECK ((before_credit >= (0)::numeric)),
@@ -3729,6 +4270,7 @@ CREATE TABLE public.csv_import_batches (
     CONSTRAINT csv_import_batches_result_row_count_check CHECK ((result_row_count >= 0)),
     CONSTRAINT csv_import_batches_skipped_row_count_check CHECK ((skipped_row_count >= 0)),
     CONSTRAINT csv_import_batches_source_check CHECK ((((file_hash IS NULL) AND (source_row_count IS NULL) AND (cardinality(parser_skipped_rows) = 0) AND (confirmed_batch_id IS NULL) AND (reimport_of_batch_id IS NULL)) OR ((file_hash IS NOT NULL) AND (file_hash ~ '^[0-9a-f]{64}$'::text) AND (source_row_count IS NOT NULL) AND (source_row_count > 0)))),
+    CONSTRAINT csv_import_batches_staging_revision_check CHECK ((staging_revision >= 0)),
     CONSTRAINT csv_import_batches_staging_row_count_check CHECK ((staging_row_count > 0)),
     CONSTRAINT csv_import_batches_state_check CHECK ((((committed_at IS NULL) AND (registered_entry_count IS NULL) AND (success_row_count IS NULL) AND (skipped_row_count IS NULL) AND (result_row_count IS NULL) AND (before_debit IS NULL) AND (before_credit IS NULL) AND (after_debit IS NULL) AND (after_credit IS NULL) AND (reimport_of_batch_id IS NULL)) OR ((committed_at IS NOT NULL) AND (registered_entry_count IS NOT NULL) AND (result_row_count IS NOT NULL) AND (before_debit IS NOT NULL) AND (before_credit IS NOT NULL) AND (after_debit IS NOT NULL) AND (after_credit IS NOT NULL) AND (((source_row_count IS NULL) AND (success_row_count IS NULL) AND (skipped_row_count IS NULL)) OR ((source_row_count IS NOT NULL) AND (success_row_count IS NOT NULL) AND (skipped_row_count IS NOT NULL) AND (source_row_count = (success_row_count + skipped_row_count))))))),
     CONSTRAINT csv_import_batches_success_row_count_check CHECK ((success_row_count >= 0))
@@ -4209,6 +4751,14 @@ ALTER TABLE ONLY public.companies
 
 
 --
+-- Name: csv_import_background_settings csv_import_background_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.csv_import_background_settings
+    ADD CONSTRAINT csv_import_background_settings_pkey PRIMARY KEY (singleton);
+
+
+--
 -- Name: csv_import_batches csv_import_batches_company_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4238,6 +4788,22 @@ ALTER TABLE ONLY public.csv_import_batches
 
 ALTER TABLE ONLY public.csv_import_batches
     ADD CONSTRAINT csv_import_batches_sequence_no_key UNIQUE (sequence_no);
+
+
+--
+-- Name: csv_import_jobs csv_import_jobs_company_id_request_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.csv_import_jobs
+    ADD CONSTRAINT csv_import_jobs_company_id_request_id_key UNIQUE (company_id, request_id);
+
+
+--
+-- Name: csv_import_jobs csv_import_jobs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.csv_import_jobs
+    ADD CONSTRAINT csv_import_jobs_pkey PRIMARY KEY (id);
 
 
 --
@@ -4487,10 +5053,52 @@ CREATE INDEX csv_import_batches_list_idx ON public.csv_import_batches USING btre
 
 
 --
+-- Name: csv_import_jobs_active_batch_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX csv_import_jobs_active_batch_idx ON public.csv_import_jobs USING btree (batch_id) WHERE (status = ANY (ARRAY['QUEUED'::text, 'RUNNING'::text]));
+
+
+--
+-- Name: csv_import_jobs_active_period_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX csv_import_jobs_active_period_idx ON public.csv_import_jobs USING btree (period_id) WHERE (status = ANY (ARRAY['QUEUED'::text, 'RUNNING'::text]));
+
+
+--
+-- Name: csv_import_jobs_company_batch_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX csv_import_jobs_company_batch_idx ON public.csv_import_jobs USING btree (company_id, batch_id, finished_at DESC, id DESC);
+
+
+--
+-- Name: csv_import_jobs_live_batch_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX csv_import_jobs_live_batch_idx ON public.csv_import_jobs USING btree (live_batch_id);
+
+
+--
+-- Name: csv_import_jobs_queue_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX csv_import_jobs_queue_idx ON public.csv_import_jobs USING btree (queued_at, id) WHERE (status = 'QUEUED'::text);
+
+
+--
 -- Name: csv_import_result_rows_page_idx; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX csv_import_result_rows_page_idx ON public.csv_import_result_rows USING btree (company_id, batch_id, id);
+
+
+--
+-- Name: csv_import_uploads_cleanup_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX csv_import_uploads_cleanup_idx ON public.csv_import_uploads USING btree (updated_at, id);
 
 
 --
@@ -5005,6 +5613,14 @@ ALTER TABLE ONLY public.csv_import_batches
 
 
 --
+-- Name: csv_import_jobs csv_import_jobs_live_batch_id_company_id_period_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.csv_import_jobs
+    ADD CONSTRAINT csv_import_jobs_live_batch_id_company_id_period_id_fkey FOREIGN KEY (live_batch_id, company_id, period_id) REFERENCES public.csv_import_batches(id, company_id, period_id) ON DELETE SET NULL (live_batch_id);
+
+
+--
 -- Name: csv_import_result_rows csv_import_result_rows_batch_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5332,6 +5948,12 @@ CREATE POLICY allow_select_period_opening_balance_logs ON public.period_opening_
 ALTER TABLE public.companies ENABLE ROW LEVEL SECURITY;
 
 --
+-- Name: csv_import_background_settings; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.csv_import_background_settings ENABLE ROW LEVEL SECURITY;
+
+--
 -- Name: csv_import_batches; Type: ROW SECURITY; Schema: public; Owner: -
 --
 
@@ -5343,6 +5965,12 @@ ALTER TABLE public.csv_import_batches ENABLE ROW LEVEL SECURITY;
 
 CREATE POLICY csv_import_batches_rpc_access ON public.csv_import_batches TO authenticated, anon USING (false) WITH CHECK (false);
 
+
+--
+-- Name: csv_import_jobs; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.csv_import_jobs ENABLE ROW LEVEL SECURITY;
 
 --
 -- Name: csv_import_result_rows; Type: ROW SECURITY; Schema: public; Owner: -
@@ -5463,6 +6091,7 @@ GRANT USAGE ON SCHEMA public TO postgres;
 GRANT USAGE ON SCHEMA public TO anon;
 GRANT USAGE ON SCHEMA public TO authenticated;
 GRANT USAGE ON SCHEMA public TO service_role;
+GRANT USAGE ON SCHEMA public TO csv_import_worker;
 
 
 --
@@ -5508,6 +6137,15 @@ GRANT ALL ON FUNCTION public.bulk_delete_journal_entries(p_company_id uuid, p_en
 REVOKE ALL ON FUNCTION public.bulk_update_journal_entries(p_company_id uuid, p_entry_ids uuid[], p_date date, p_description text) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.bulk_update_journal_entries(p_company_id uuid, p_entry_ids uuid[], p_date date, p_description text) TO anon;
 GRANT ALL ON FUNCTION public.bulk_update_journal_entries(p_company_id uuid, p_entry_ids uuid[], p_date date, p_description text) TO authenticated;
+
+
+--
+-- Name: FUNCTION cancel_csv_import_job(p_company_id uuid, p_job_id uuid); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.cancel_csv_import_job(p_company_id uuid, p_job_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.cancel_csv_import_job(p_company_id uuid, p_job_id uuid) TO anon;
+GRANT ALL ON FUNCTION public.cancel_csv_import_job(p_company_id uuid, p_job_id uuid) TO authenticated;
 
 
 --
@@ -5614,6 +6252,81 @@ GRANT ALL ON FUNCTION public.create_journal_entry(p_period_id uuid, p_date date,
 
 
 --
+-- Name: FUNCTION csv_import_assert_write_allowed(p_period_id uuid, p_batch_id uuid); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.csv_import_assert_write_allowed(p_period_id uuid, p_batch_id uuid) FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION csv_import_cleanup_uploads(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.csv_import_cleanup_uploads() FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION csv_import_enqueue_internal(p_company_id uuid, p_period_id uuid, p_batch_id uuid, p_staging_ids uuid[], p_confirmed_batch_id uuid, p_staging_revision bigint, p_request_id uuid, p_require_enabled boolean); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.csv_import_enqueue_internal(p_company_id uuid, p_period_id uuid, p_batch_id uuid, p_staging_ids uuid[], p_confirmed_batch_id uuid, p_staging_revision bigint, p_request_id uuid, p_require_enabled boolean) FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION csv_import_existing_request(p_company_id uuid, p_period_id uuid, p_batch_id uuid, p_staging_ids uuid[], p_confirmed_batch_id uuid, p_staging_revision bigint, p_request_id uuid); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.csv_import_existing_request(p_company_id uuid, p_period_id uuid, p_batch_id uuid, p_staging_ids uuid[], p_confirmed_batch_id uuid, p_staging_revision bigint, p_request_id uuid) FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION csv_import_job_result(p_job public.csv_import_jobs); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.csv_import_job_result(p_job public.csv_import_jobs) FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION csv_import_worker_claim(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.csv_import_worker_claim() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.csv_import_worker_claim() TO csv_import_worker;
+
+
+--
+-- Name: FUNCTION csv_import_worker_holds_lock(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.csv_import_worker_holds_lock() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.csv_import_worker_holds_lock() TO csv_import_worker;
+
+
+--
+-- Name: FUNCTION csv_import_worker_recover(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.csv_import_worker_recover() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.csv_import_worker_recover() TO csv_import_worker;
+
+
+--
+-- Name: FUNCTION csv_import_worker_run(p_job_id uuid); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.csv_import_worker_run(p_job_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.csv_import_worker_run(p_job_id uuid) TO csv_import_worker;
+
+
+--
+-- Name: PROCEDURE csv_import_worker_tick(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON PROCEDURE public.csv_import_worker_tick() FROM PUBLIC;
+GRANT ALL ON PROCEDURE public.csv_import_worker_tick() TO csv_import_worker;
+
+
+--
 -- Name: FUNCTION discard_csv_import_batch(p_company_id uuid, p_batch_id uuid); Type: ACL; Schema: public; Owner: -
 --
 
@@ -5629,6 +6342,24 @@ GRANT ALL ON FUNCTION public.discard_csv_import_batch(p_company_id uuid, p_batch
 REVOKE ALL ON FUNCTION public.discard_csv_import_upload(p_company_id uuid, p_upload_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.discard_csv_import_upload(p_company_id uuid, p_upload_id uuid) TO anon;
 GRANT ALL ON FUNCTION public.discard_csv_import_upload(p_company_id uuid, p_upload_id uuid) TO authenticated;
+
+
+--
+-- Name: FUNCTION edit_csv_import_staging_row(p_company_id uuid, p_batch_id uuid, p_staging_id uuid, p_changes jsonb); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.edit_csv_import_staging_row(p_company_id uuid, p_batch_id uuid, p_staging_id uuid, p_changes jsonb) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.edit_csv_import_staging_row(p_company_id uuid, p_batch_id uuid, p_staging_id uuid, p_changes jsonb) TO anon;
+GRANT ALL ON FUNCTION public.edit_csv_import_staging_row(p_company_id uuid, p_batch_id uuid, p_staging_id uuid, p_changes jsonb) TO authenticated;
+
+
+--
+-- Name: FUNCTION enqueue_csv_import_job(p_company_id uuid, p_period_id uuid, p_batch_id uuid, p_staging_ids uuid[], p_confirmed_batch_id uuid, p_staging_revision bigint, p_request_id uuid); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.enqueue_csv_import_job(p_company_id uuid, p_period_id uuid, p_batch_id uuid, p_staging_ids uuid[], p_confirmed_batch_id uuid, p_staging_revision bigint, p_request_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.enqueue_csv_import_job(p_company_id uuid, p_period_id uuid, p_batch_id uuid, p_staging_ids uuid[], p_confirmed_batch_id uuid, p_staging_revision bigint, p_request_id uuid) TO anon;
+GRANT ALL ON FUNCTION public.enqueue_csv_import_job(p_company_id uuid, p_period_id uuid, p_batch_id uuid, p_staging_ids uuid[], p_confirmed_batch_id uuid, p_staging_revision bigint, p_request_id uuid) TO authenticated;
 
 
 --
@@ -5866,6 +6597,13 @@ REVOKE ALL ON FUNCTION public.import_staging_entries_before_phase_e(p_period_id 
 
 
 --
+-- Name: FUNCTION import_staging_entries_internal(p_company_id uuid, p_period_id uuid, p_batch_id uuid, p_staging_ids uuid[], p_confirmed_batch_id uuid); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.import_staging_entries_internal(p_company_id uuid, p_period_id uuid, p_batch_id uuid, p_staging_ids uuid[], p_confirmed_batch_id uuid) FROM PUBLIC;
+
+
+--
 -- Name: FUNCTION inherit_parent_account_attrs(); Type: ACL; Schema: public; Owner: -
 --
 
@@ -5985,6 +6723,15 @@ REVOKE ALL ON FUNCTION public.propagate_parent_account_attrs() FROM PUBLIC;
 
 
 --
+-- Name: FUNCTION read_csv_import_background_enabled(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.read_csv_import_background_enabled() FROM PUBLIC;
+GRANT ALL ON FUNCTION public.read_csv_import_background_enabled() TO anon;
+GRANT ALL ON FUNCTION public.read_csv_import_background_enabled() TO authenticated;
+
+
+--
 -- Name: FUNCTION read_csv_import_batches(p_company_id uuid, p_batch_id uuid); Type: ACL; Schema: public; Owner: -
 --
 
@@ -5994,12 +6741,30 @@ GRANT ALL ON FUNCTION public.read_csv_import_batches(p_company_id uuid, p_batch_
 
 
 --
+-- Name: FUNCTION read_csv_import_jobs(p_company_id uuid, p_batch_id uuid, p_request_id uuid); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.read_csv_import_jobs(p_company_id uuid, p_batch_id uuid, p_request_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.read_csv_import_jobs(p_company_id uuid, p_batch_id uuid, p_request_id uuid) TO anon;
+GRANT ALL ON FUNCTION public.read_csv_import_jobs(p_company_id uuid, p_batch_id uuid, p_request_id uuid) TO authenticated;
+
+
+--
 -- Name: FUNCTION read_csv_import_result_rows(p_company_id uuid, p_batch_id uuid); Type: ACL; Schema: public; Owner: -
 --
 
 REVOKE ALL ON FUNCTION public.read_csv_import_result_rows(p_company_id uuid, p_batch_id uuid) FROM PUBLIC;
 GRANT ALL ON FUNCTION public.read_csv_import_result_rows(p_company_id uuid, p_batch_id uuid) TO anon;
 GRANT ALL ON FUNCTION public.read_csv_import_result_rows(p_company_id uuid, p_batch_id uuid) TO authenticated;
+
+
+--
+-- Name: FUNCTION read_csv_import_staging_revision(p_company_id uuid, p_batch_id uuid); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.read_csv_import_staging_revision(p_company_id uuid, p_batch_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.read_csv_import_staging_revision(p_company_id uuid, p_batch_id uuid) TO anon;
+GRANT ALL ON FUNCTION public.read_csv_import_staging_revision(p_company_id uuid, p_batch_id uuid) TO authenticated;
 
 
 --
@@ -6163,70 +6928,6 @@ GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.fiscal_periods TO ser
 GRANT SELECT,MAINTAIN ON TABLE public.import_staging TO anon;
 GRANT SELECT,MAINTAIN ON TABLE public.import_staging TO authenticated;
 GRANT REFERENCES,TRIGGER,TRUNCATE,MAINTAIN ON TABLE public.import_staging TO service_role;
-
-
---
--- Name: COLUMN import_staging.raw_debit_amount; Type: ACL; Schema: public; Owner: -
---
-
-GRANT UPDATE(raw_debit_amount) ON TABLE public.import_staging TO anon;
-GRANT UPDATE(raw_debit_amount) ON TABLE public.import_staging TO authenticated;
-
-
---
--- Name: COLUMN import_staging.raw_credit_amount; Type: ACL; Schema: public; Owner: -
---
-
-GRANT UPDATE(raw_credit_amount) ON TABLE public.import_staging TO anon;
-GRANT UPDATE(raw_credit_amount) ON TABLE public.import_staging TO authenticated;
-
-
---
--- Name: COLUMN import_staging.predicted_account_id; Type: ACL; Schema: public; Owner: -
---
-
-GRANT UPDATE(predicted_account_id) ON TABLE public.import_staging TO anon;
-GRANT UPDATE(predicted_account_id) ON TABLE public.import_staging TO authenticated;
-
-
---
--- Name: COLUMN import_staging.counter_account_id; Type: ACL; Schema: public; Owner: -
---
-
-GRANT UPDATE(counter_account_id) ON TABLE public.import_staging TO anon;
-GRANT UPDATE(counter_account_id) ON TABLE public.import_staging TO authenticated;
-
-
---
--- Name: COLUMN import_staging.debit_sub_account_id; Type: ACL; Schema: public; Owner: -
---
-
-GRANT UPDATE(debit_sub_account_id) ON TABLE public.import_staging TO anon;
-GRANT UPDATE(debit_sub_account_id) ON TABLE public.import_staging TO authenticated;
-
-
---
--- Name: COLUMN import_staging.credit_sub_account_id; Type: ACL; Schema: public; Owner: -
---
-
-GRANT UPDATE(credit_sub_account_id) ON TABLE public.import_staging TO anon;
-GRANT UPDATE(credit_sub_account_id) ON TABLE public.import_staging TO authenticated;
-
-
---
--- Name: COLUMN import_staging.debit_tax_code_id; Type: ACL; Schema: public; Owner: -
---
-
-GRANT UPDATE(debit_tax_code_id) ON TABLE public.import_staging TO anon;
-GRANT UPDATE(debit_tax_code_id) ON TABLE public.import_staging TO authenticated;
-
-
---
--- Name: COLUMN import_staging.credit_tax_code_id; Type: ACL; Schema: public; Owner: -
---
-
-GRANT UPDATE(credit_tax_code_id) ON TABLE public.import_staging TO anon;
-GRANT UPDATE(credit_tax_code_id) ON TABLE public.import_staging TO authenticated;
 
 
 --
