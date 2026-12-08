@@ -13,7 +13,7 @@ import StagingTable from '@/components/csv-import/StagingTable'
 import CsvImportResult from '@/components/csv-import/CsvImportResult'
 import CsvDuplicateNotice from '@/components/csv-import/CsvDuplicateNotice'
 import { fetchStagingRows, type StagingRow } from '@/lib/csv-import'
-import { getStagingRegistrationIssue, groupStagingRows } from '@/lib/csv-import-groups'
+import { getStagingRegistrationIssue, groupStagingRows, selectStagingRange } from '@/lib/csv-import-groups'
 import { startCsvImportMeasure } from '@/lib/csv-import-performance'
 import { discardCsvImportUpload, readCsvImportUploads, type CsvImportUpload } from '@/lib/csv-import-upload'
 import { useCurrentPeriod } from '@/contexts/FiscalPeriodContext'
@@ -79,6 +79,7 @@ export default function CsvImportPage() {
   const [selectedBatchId, setSelectedBatchId] = useState<string | null | undefined>(undefined)
   const [legacySelection, setLegacySelection] = useState(() => new Set<string>())
   const [legacyPeriodId, setLegacyPeriodId] = useState('')
+  const legacyAnchor = useRef<number | null>(null)
   const [result, setResult] = useState<CsvImportBatch | null>(null)
   const [resultError, setResultError] = useState('')
   const [recovery, setRecovery] = useState<(CsvImportTarget & { timedOut?: true }) | null>(null)
@@ -237,6 +238,8 @@ export default function CsvImportPage() {
   const legacyBlocked = useCsvImportPeriodInProgress(legacyPeriod?.id)
   const entries = useMemo(() => groupStagingRows(review?.batchId === batchId ? review?.rows ?? [] : []), [review, batchId])
   const legacyEntries = useMemo(() => groupStagingRows(stagingRows), [stagingRows])
+  const legacyIds = useMemo(() => legacyEntries.map(entry => entry.rows[0].id), [legacyEntries])
+  const legacySelectedCount = legacyIds.filter(id => legacySelection.has(id)).length
   const registrationIssue = useMemo(() => getStagingRegistrationIssue(entries), [entries])
   const writesDisabled = uploading || stagingWrite !== null || stagingStatus !== 'ready'
   const reviewReady = Boolean(review?.batchId === batchId && review && !reviewError && !reviewLoading)
@@ -515,6 +518,28 @@ export default function CsvImportPage() {
       setLegacySelection(new Set())
       setRegisterError('')
       setRegistrationWarning(null)
+    })
+  }
+
+  const handleDeleteLegacy = () => {
+    if (!legacyPeriod || legacyBlocked) return
+    const picked = legacyEntries.filter(entry => legacySelection.has(entry.rows[0].id))
+    const ids = picked.flatMap(entry => entry.rows.map(row => row.id))
+    if (ids.length === 0 || !window.confirm(`選択した既存取込 ${picked.length}件を削除しますか？削除すると元に戻せません。`)) return
+    // 中間行を直接削除する権限はないため、いったんバッチにまとめてから既存の破棄を使う。
+    const target = { companyId: company.id, periodId: legacyPeriod.id, batchId: crypto.randomUUID() }
+    void runStagingWrite('edit', async () => {
+      await adoptLegacyCsvImport(target, ids)
+      setLegacySelection(new Set())
+      try {
+        await discardCsvImportBatch(company.id, target.batchId)
+      } catch {
+        setTrackedBatchId(target.batchId)
+        setSelectedBatchId(target.batchId)
+        notifyError('既存取込を削除できませんでした。取込バッチにまとめた状態で残っています。「未登録バッチを破棄」で削除してください。')
+        return
+      }
+      toast.success(`既存取込 ${picked.length}件を削除しました。`)
     })
   }
 
@@ -815,27 +840,36 @@ export default function CsvImportPage() {
               {openPeriods.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             </select>
           </div>
+          <div className="flex flex-wrap items-center gap-2 text-sm">
+            <Button type="button" variant="outline" size="sm" disabled={legacySelectedCount === legacyIds.length}
+              onClick={() => { legacyAnchor.current = null; setLegacySelection(new Set(legacyIds)) }}>すべて選択</Button>
+            <Button type="button" variant="outline" size="sm" disabled={legacySelectedCount === 0}
+              onClick={() => { legacyAnchor.current = null; setLegacySelection(new Set()) }}>選択を解除</Button>
+            <span role="status">{legacySelectedCount}件選択中 ／ 全{legacyIds.length}件（Shiftを押しながら選ぶと範囲選択）</span>
+          </div>
           <ul className="max-h-56 space-y-1 overflow-auto text-sm">
-            {legacyEntries.map(entry => {
+            {legacyEntries.map((entry, index) => {
               const row = entry.rows[0]
               return <li key={row.id}><label className="flex gap-2">
                 <input type="checkbox" checked={legacySelection.has(row.id)} onChange={event => {
                   const checked = event.target.checked
-                  setLegacySelection(previous => {
-                    const selected = new Set(previous)
-                    if (checked) selected.add(row.id)
-                    else selected.delete(row.id)
-                    return selected
-                  })
+                  const anchor = (event.nativeEvent as MouseEvent | undefined)?.shiftKey ? legacyAnchor.current : null
+                  legacyAnchor.current = index
+                  setLegacySelection(previous => selectStagingRange(previous, legacyIds, index, checked, anchor))
                 }} />
                 <span>{row.raw_date ?? '日付不明'} ／ {entry.rows.length}行 ／ {row.raw_description || '摘要なし'}</span>
               </label></li>
             })}
           </ul>
           {legacyBlocked && <p role="status" className="text-sm">{ERROR_CODES.CSV_IMPORT_IN_PROGRESS.message}</p>}
-          <Button type="button" variant="outline" onClick={handleAdoptLegacy} disabled={!legacyPeriod || legacyBlocked || legacySelection.size === 0}>
-            選んだ期の取込バッチにまとめる
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" onClick={handleAdoptLegacy} disabled={!legacyPeriod || legacyBlocked || legacySelectedCount === 0}>
+              選んだ期の取込バッチにまとめる
+            </Button>
+            <Button type="button" variant="destructive" onClick={handleDeleteLegacy} disabled={!legacyPeriod || legacyBlocked || legacySelectedCount === 0}>
+              選択した既存取込を削除
+            </Button>
+          </div>
         </fieldset>}
       </section>
 

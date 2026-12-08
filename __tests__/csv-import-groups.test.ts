@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { fetchStagingRows, type StagingRow } from '@/lib/csv-import'
-import { countStagingEntries, getStagingEntryIssue, getStagingPage, getStagingRegistrationIssue, groupStagingRows } from '@/lib/csv-import-groups'
+import { countStagingEntries, getStagingEntryIssue, getStagingPage, getStagingRegistrationIssue, groupStagingRows, selectStagingRange } from '@/lib/csv-import-groups'
 
 const from = vi.hoisted(() => vi.fn())
 vi.mock('@/lib/supabase', () => ({ supabase: { from } }))
@@ -123,5 +123,26 @@ describe('未処理一覧のページ取得', () => {
     query.range.mockResolvedValueOnce({ data: Array.from({ length: 1000 }, (_, i) => row(String(i))), count: 1001, error: null })
       .mockResolvedValueOnce({ data: null, error })
     await expect(fetchStagingRows('company-a')).rejects.toBe(error)
+  })
+})
+
+describe('既存取込の範囲選択', () => {
+  const ids = ['a', 'b', 'c', 'd', 'e']
+
+  it('基準がなければ1件だけ切り替える', () => {
+    expect([...selectStagingRange(new Set(['a']), ids, 2, true, null)]).toEqual(['a', 'c'])
+    expect([...selectStagingRange(new Set(['a', 'c']), ids, 2, false, null)]).toEqual(['a'])
+  })
+
+  it('基準から今回の行までを同じ状態にそろえる', () => {
+    expect([...selectStagingRange(new Set(), ids, 3, true, 1)].sort()).toEqual(['b', 'c', 'd'])
+    expect([...selectStagingRange(new Set(), ids, 1, true, 3)].sort()).toEqual(['b', 'c', 'd'])
+    expect([...selectStagingRange(new Set(ids), ids, 3, false, 1)].sort()).toEqual(['a', 'e'])
+  })
+
+  it('一覧の範囲外になった基準は使わず、元の選択も変更しない', () => {
+    const selected = new Set(['a'])
+    expect([...selectStagingRange(selected, ids, 4, true, 9)].sort()).toEqual(['a', 'e'])
+    expect([...selected]).toEqual(['a'])
   })
 })

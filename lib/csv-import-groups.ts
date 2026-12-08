@@ -80,3 +80,15 @@ export function getStagingPage(entries: readonly StagingEntry[], requestedPage: 
   const end = Math.min(start + STAGING_PAGE_SIZE, total)
   return { entries: visible.slice(start, end), total, page, pageCount, start, end }
 }
+
+// Shiftを押しながらの選択は、直前に操作した行から今回の行までを同じ状態にそろえる。
+export function selectStagingRange(selected: ReadonlySet<string>, ids: readonly string[],
+  index: number, checked: boolean, anchor: number | null): Set<string> {
+  const next = new Set(selected)
+  const from = anchor === null || anchor < 0 || anchor >= ids.length ? index : anchor
+  for (let i = Math.min(from, index); i <= Math.max(from, index); i++) {
+    if (checked) next.add(ids[i])
+    else next.delete(ids[i])
+  }
+  return next
+}
