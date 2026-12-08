@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-08 @ b18d46d # 受付の定期取得とタブ表示時の動作を確認
+verified: 2026-12-08 @ 1c8f9ea # 既存取込のまとめて選択と削除を追加し、利用者が画面で確認
 code: [app/csv-import/page.tsx, components/csv-import, lib/csv-upload.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-output.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-import-performance.ts, lib/report-pagination.ts, lib/csv-amount.ts, lib/csv-export.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, lib/reports/tax-summary.ts, lib/mapping-rules.ts, lib/journal-save.ts, components/OpeningBalanceImpactNotice.tsx, supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql, lib/csv-import-jobs.ts, contexts/CsvImportJobsContext.tsx]
 related: [README.md, settings.md, journals.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/tables.md, ../60-testing/manual-verification.md, ADR-0016, ADR-0017, ADR-0021]
 ---
@@ -66,7 +66,7 @@ related: [README.md, settings.md, journals.md, opening-balances.md, ../20-databa
 
 ## 未処理データの確認と本登録
 
-1. 初回表示では、未登録バッチが1つなら自動選択し、2つ以上なら「確認する取込バッチ」で選ぶ。本登録の成功後、未登録バッチの破棄後、再取得で選択中のバッチが消えたときは未選択に戻る。未登録バッチが残っていれば選択欄を表示し、選ぶと確認一覧・本登録ボタン・破棄ボタンを表示する。本登録結果は結果欄で確認できる。アップロード直後と、会計期が未指定の既存取込を未確定の期にまとめた直後は、作成したバッチを選ぶ。
+1. 初回表示では、未登録バッチが1つなら自動選択し、2つ以上なら「確認する取込バッチ」で選ぶ。本登録の成功後、未登録バッチの破棄後、再取得で選択中のバッチが消えたときは未選択に戻る。未登録バッチが残っていれば選択欄を表示し、選ぶと確認一覧・本登録ボタン・破棄ボタンを表示する。本登録結果は結果欄で確認できる。アップロード直後と、会計期が未指定の既存取込を未確定の期にまとめた直後は、作成したバッチを選ぶ。会計期が未指定の既存取込は、「すべて選択」「選択を解除」と、Shiftを押しながらのチェックによる範囲選択でまとめて選べる。「選択した既存取込を削除」は確認の後、選んだ行を登録先の期のバッチにまとめてから既存の破棄で削除する（中間行を直接削除する権限はアプリのロールにない）。2つのRPCに分かれるため、破棄だけ失敗したときはまとめたバッチが未登録バッチとして残り、「未登録バッチを破棄」で削除できる。未確定の期がない場合と、登録先の期でCSV本登録の受付が処理中の場合は削除できない。2026-12-08に利用者が試用環境のブラウザーで、まとめて選択と削除の動作を確認した（OS・ブラウザーは報告になし。行数が多い場合の上限と、破棄だけ失敗した場合の表示は未確認）。
 2. 確認一覧は1ページ50仕訳で、複合仕訳は同じページにまとめる。「要確認のみ」を選ぶと、明細不足・科目不足・保存済みの警告がある仕訳を表示する。未対応フラグでスキップした元CSV行はアップロード時の警告で確認できる。バッチを切り替えると絞り込みを解除して1ページ目に戻る。編集後も現在のページを保ち、そのページがなくなった場合は最後のページに移動する。
 3. 科目、補助科目、税区分、金額を編集できる。複合仕訳の明細は金額のある側を編集でき、親科目を変更するとその側の補助科目を解除する。「仕訳ごと除外」は複合仕訳の全行を除外し、確定した結果にスキップとして記録する。
 4. 単純仕訳は両側の科目、複合仕訳は金額のある側の科目と予定明細数を満たす必要がある。税区分は空欄でもよい。確定済みの期へのアップロード・中間行の編集・本登録は無効になる。ページ送りと絞り込みは、会計期が確定済みのときや書き込み中も使える。未登録バッチの破棄は確定済みの期でもできる。
