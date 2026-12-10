@@ -253,9 +253,11 @@ APIの書き込みは `READ COMMITTED` とし、`VOLATILE` のRPC内でロック
 ## 未確認の点
 
 - 確認済み（2026-12-06）：試用環境（無料枠）で、`postgres` が `SET ROLE` で登録した確認用ジョブの実行とロールの `statement_timeout` を確認した。Linuxの隔離環境では試作品で途中コミット、異常終了後の回収、重複実行の防止、実行記録の削除を確認した。
-- 未確認：試用環境の設定と実際に登録するワーカーのa〜c、段階2のブラウザー動作、試用環境での段階1の2接続競合、プロジェクト停止・再開時の挙動。 [段階2の有効化手順](#段階2の適用と有効化)
-- 未確認：試用環境の `postgres` が専用ロールのバックエンドを終了できるか。段階0で確認した `SET ROLE` によるジョブ登録とは別に、`INHERIT FALSE` の付与、専用ロールへの実効的な権限継承、`pg_signal_backend` の実効権限と対象PIDの可視性を確認する。 [手順cの権限確認SQL](#登録したcallの確認手順)
-- 未確認：試用環境の実際のワーカーの `lc_messages` と、時間切れ・明示的な取消それぞれの診断。 [登録したCALLの確認手順](#登録したcallの確認手順)
+- 確認済み（2026-12-08）：試用環境で実際に登録したワーカーのa〜c。段階2のブラウザー動作は2026-12-08と2026-12-10に確認した（会社切替時の表示を除く）。 [試用DBへの適用と実ジョブの確認](#試用dbへの適用と実ジョブの確認2026-12-08)・[試用DBでの追加確認](#試用dbでの追加確認2026-12-10)
+- 未確認：試用環境での段階1の2接続競合、プロジェクト停止・再開時の挙動。
+- 確認済み（2026-12-08）：試用環境の `postgres` から、専用ロールで動くCron実行のバックエンドを `pg_terminate_backend` で終了できた（手順c）。`postgres` は `pg_signal_backend` を継承し、専用ロールは継承しない。
+- 確認済み（2026-12-08）：時間切れの診断。手順bで `57014` が `CSV_IMPORT_WORKER_TIMEOUT` に分類され、ワーカーの診断の文言が判定に使う英語の文言と一致した。`lc_messages` の値そのものは照会していない。
+- 未確認：時間切れ前の明示的なクエリ取消の診断（`CSV_IMPORT_WORKER_QUERY_CANCELLED`）。 [登録したCALLの確認手順](#登録したcallの確認手順)
 - 確認済み（2026-12-06）：試用DBでの5,000・10,000仕訳の本登録・中間表RPCの時間（「段階0の結果」の「試用DBでの5,000仕訳以上の計測結果」）。20,000仕訳と繰り返しの計測は未実施。
 - 試用環境でのPostgRESTの要求本文の上限。段階1の500中間行かつ1,000,000バイトの分割設定と、段階2の受付本文をブラウザー経由で確認する。
 - ブラウザーで10,000仕訳・16,000中間行を解析・表示したときのメモリと時間。現行の解析は1,200仕訳で190 ms。
@@ -510,8 +512,34 @@ Windowsの隔離したPostgreSQL 17.11に、架空の受付・仕訳・遅延制
 - aの処理中（コミット前）の観測。4件を続けて投入したため、処理中に各0件であることはbとcで観測した。同一スナップショットでの再読込も行っていない。
 - 時間切れ前の明示的なクエリ取消（`CSV_IMPORT_WORKER_QUERY_CANCELLED`）と、遅延制約の検査中の時間切れ。どちらも隔離DBでは確認済み。この2点を残したまま有効化した。
 - cの終了直後に `RUNNING` のまま残る状態。観測した時点で次の実行が回収を終えていた。
-- 受付の取消、同期の時間切れからの切替、受付中の保存・年度確定の制限、会社切替の画面操作。
+- 受付の取消、同期の時間切れからの切替、受付中の保存・年度確定の制限、会社切替の画面操作。このうち会社切替以外は2026-12-10に確認した（下記）。
 - 空のDBへ定義ダンプ全体を適用できるかは確認していない。
+
+### 試用DBでの追加確認（2026-12-10）
+
+受付を「受付済み・実行待ち」に保つため、`csv-import-worker` のジョブを一時停止した。試用DBの `postgres` はスーパーユーザーではない。ジョブを変更できるのは所有者の専用ロールだけで、専用ロールには `cron.alter_job` の実行権とcronスキーマの使用権がない（12/10に確認）。そこで、ロールバックSQLと同じ形で、付与・`SET LOCAL ROLE`・変更・`RESET ROLE`・付与の取消を1つの `DO` ブロックで行った。ブロックの前に、`QUEUED`・`RUNNING` の受付がないことを確認した。実行後のジョブは `active = false`、専用ロールの `cron.alter_job` の実行権とcronスキーマの使用権はいずれも `false` だった。再開は同じブロックの `active := true` で行い、実行後の値も同じだった。
+
+```sql
+-- ブロック全体を1回で実行する。再開するときは active := true にする。
+begin;
+do $pause$
+begin
+  if exists (select from public.csv_import_jobs where status in ('QUEUED', 'RUNNING')) then
+    raise exception 'Active CSV import jobs exist. Wait until they finish.';
+  end if;
+  execute 'grant usage on schema cron to csv_import_worker';
+  execute 'grant execute on function cron.alter_job(bigint,text,text,text,text,boolean) to csv_import_worker';
+  execute 'set local role csv_import_worker';
+  perform cron.alter_job(job_id := (select jobid from cron.job where jobname = 'csv-import-worker' and username = current_user), active := false);
+  execute 'reset role';
+  execute 'revoke execute on function cron.alter_job(bigint,text,text,text,text,boolean) from csv_import_worker';
+  execute 'revoke usage on schema cron from csv_import_worker';
+end;
+$pause$;
+commit;
+```
+
+停止中に、受付中の操作制限、実行待ちの受付の取消、同期の時間切れから同じバッチの受付への切替を画面で確認した。再開後、切り替えた1,531仕訳の受付は「本登録完了」になり、登録仕訳1,531件、スキップ・拒否0件だった。同じ1,531仕訳の同期本登録は `anon` の時間制限で時間切れになった。 [画面確認の記録](../60-testing/manual-verification.md#試用dbでの残項目の確認2026-12-10)
 
 ## 実装の段階
 
