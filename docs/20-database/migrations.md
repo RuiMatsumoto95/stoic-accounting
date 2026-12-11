@@ -57,4 +57,4 @@ related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md,
 
 - 通常の `.test.sql` はDOブロックで検証し、最後に意図的に例外を発生させてロールバックする。成功の判定は例外メッセージ内の `ALL PASSED`。遅延制約の対象テストは `SET CONSTRAINTS … IMMEDIATE` で判定を前倒しする。
 - 年度確定の `.test_local.sql` はローカル検証用。`session_replication_role = replica` を使うため、本番では通常の `.test.sql` を使う。
-- 同時実行の手順は、通常のテストSQLと別に複数接続で確認する。年度確定の同時実行手順はローカル検証の記録があり、本番では未実施と記録されている。
+- 同時実行の手順は、通常のテストSQLと別に複数接続で確認する。年度確定の同時実行手順は、ローカルで検証したうえで、2026-12-11に試用DBでC6以外を実施した。 [実施結果](../../supabase/manual-migrations/20261115120000_period_close_concurrency.md#試用dbでの実施結果2026-12-11)
