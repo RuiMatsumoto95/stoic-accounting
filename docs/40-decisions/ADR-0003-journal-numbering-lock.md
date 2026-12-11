@@ -31,4 +31,4 @@ related: [README.md, ADR-0001, ADR-0002, ../20-database/triggers-constraints.md,
 
 ## 根拠
 
-適用記録には、期の行ロックから方式を変更した経緯、変更前後の並行実行結果がある。 [適用・検証記録](../../supabase/manual-migrations/20261110170000_auto_reference_number_apply.md) [SQLテスト](../../supabase/manual-migrations/20261110170000_auto_reference_number.test.sql)
+適用記録には、期の行ロックから方式を変更した経緯、変更前後の並行実行結果、2026-12-11に試用DBの2接続で実施した同時実行テストT1〜T5の結果がある。 [適用・検証記録](../../supabase/manual-migrations/20261110170000_auto_reference_number_apply.md) [SQLテスト](../../supabase/manual-migrations/20261110170000_auto_reference_number.test.sql)

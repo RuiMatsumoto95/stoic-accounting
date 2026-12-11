@@ -29,4 +29,4 @@ related: [README.md, ADR-0001, ADR-0002, ../20-database/tables.md, ../20-databas
 
 ## 根拠（報告書・テスト・コミット）
 
-2026-11-29に試用環境へDB変更を適用した。機能コミットは `30cc44b`、マージコミットは `d2017b5`。貸借が一致したまま明細が欠けた場合の拒否や、補助科目を持つ既存の未処理行の本登録をSQLテストで確認した。削除と本登録の同時実行テストは未実施。 [適用記録](../20-database/migrations.md#変更sqlの順序と本番適用履歴) [複合仕訳のテストSQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.test.sql)
+2026-11-29に試用環境へDB変更を適用した。機能コミットは `30cc44b`、マージコミットは `d2017b5`。貸借が一致したまま明細が欠けた場合の拒否や、補助科目を持つ既存の未処理行の本登録をSQLテストで確認した。削除と本登録の同時実行は、現行のバッチ破棄のRPCで2026-12-11に確認した（[手順と結果](../../supabase/manual-migrations/20261129120000_import_staging_compound_concurrency.md)）。 [適用記録](../20-database/migrations.md#変更sqlの順序と本番適用履歴) [複合仕訳のテストSQL](../../supabase/manual-migrations/20261129120000_import_staging_compound.test.sql)
