@@ -2,6 +2,7 @@
 
 SQL Editor は1回の実行を自動コミットするため使えない。psql を2つ開く（接続文字列は環境変数 `$SUPABASE_DB_URL` で渡し、貼らない）。
 **本番では、テスト用の会社を `create_company` で作ってから行い、終わったら会社ごとアーカイブする**（会社は削除できない）。既存の本番データの期は確定しない。
+試用DBで実施するときは、下の「[試用DBでの実施結果（2026-12-11）](#試用dbでの実施結果2026-12-11)」の試験データ・変更点・片付けに従う。以降の手順は11/15時点のもので、C2b〜dは現行ではRPCに置き換える。
 
 ## 準備（接続A・Bの両方で最初に実行）
 
@@ -38,7 +39,118 @@ select id as p3 from fiscal_periods where name='P3' and company_id=(select id fr
 | C9d | 直接 UPDATE で確定 | P1 の終了日の UPDATE | Bは待ち → `PERIOD_CLOSED_FIELDS` |
 | C9e | P1 の終了日の UPDATE（ROLLBACK） | `close_fiscal_period(p1)` | Bは待ち、成功 |
 
-各シナリオは、毎回DBを作り直して実行した。未実施: 本番での実行。PostgreSQL 17.12 では C1〜C5・C7〜C9 と C10 を実行済み。C6（pgbench）は PG16 のみ。 [SQLテストの記録](../../docs/60-testing/sql-tests.md#記録にある検証範囲)
+各シナリオは、毎回DBを作り直して実行した。PostgreSQL 17.12 では C1〜C5・C7〜C9 と C10 を実行済み。C6（pgbench）は PG16 のみ。試用DB（PostgreSQL 17.6）では、2026-12-11にC6以外を実施した（下記）。 [SQLテストの記録](../../docs/60-testing/sql-tests.md#記録にある検証範囲)
+
+## 試用DBでの実施結果（2026-12-11）
+
+利用者が試用DB（Supabase・PostgreSQL 17.6）に、psql 17.11の2接続でつないで実施した。2接続とも `postgres` ロールで、`read committed`。`idle_in_transaction_session_timeout` は0、`statement_timeout` は2分、`deadlock_timeout` は1秒で、バックエンドのプロセスIDは別だった。各シナリオでは、Aの未コミットの操作がある間にBを実行した。Bが待つのを確かめてから、30秒以内にAをcommitまたはrollbackした。C1〜C5・C7〜C9の17シナリオとC10は、すべて期待どおりの結果になった。C6（pgbench）は、試用DBに大量の仕訳・履歴・確定ログが残るため、利用者の判断で実施していない。
+
+### 現行定義に合わせた変更点
+
+11/15時点の手順を、現行の `supabase/schema.sql` と照合して次のように変えた。確定・解除のロック順は11/15時点と同じで、変わっていない。確定・解除は、UPDATEで期の行をロックしてから、`guard_period_close_state` で会社のadvisoryロックを排他モードで取る。期の追加・期間の変更・科目区分の変更は、ガードで同じadvisoryロックを共有モードで取る。仕訳側のガードは `period_assert_open` で期の行を `FOR SHARE` でロックする。
+
+- **接続と試験データ**：接続はローカルのサービス名で行い、`create_company` による会社 `CC` は使わない。代わりに、SQL Editorで固定IDと英字の名前を使い、会社・科目・期を作る（下記）。日本語を含むSQLはWindowsのコンソールで化けるため、psqlではUUIDと英字だけを使う。終わったらアーカイブせずに削除する。
+- **日付**：P1=2097年、P2=2098年、P3=2099年とし、手順の日付も同じだけずらした。
+- **繰越先**：P1の売上の仕訳があると、繰越先が未設定ではE3で確定できない。そのため、純資産の科目を繰越先に設定した。
+- **C2b〜d**：2026-12-03から、通常ロールは仕訳の直接UPDATE・DELETEができない。アプリと同じ専用RPCで確かめた。C2bは `update_journal_entry`、C2cは `bulk_delete_journal_entries`、C2dは `bulk_update_journal_entries` を使った。どのRPCも仕訳の行を `FOR UPDATE` でロックしてから、ガードで期の `FOR SHARE` を待つ。
+- **INS1**：`create_journal_entry` はSECURITY DEFINERになり、CSV取込ゲートの確認・採番ロック・仕訳履歴の記録が加わった。期の行の `FOR SHARE` で待つ点は変わらない。
+- **片付け**：確定済みの期は削除も仕訳の削除もできない。そのため、新しい期から解除し、繰越先を外してから削除する。削除の対象に `journal_entry_versions` と `fiscal_period_close_logs` を加えた。
+
+### 試験データ（SQL Editorで1回実行）
+
+```sql
+do $fixture$
+declare
+  v_c    uuid := '5e690000-0000-4000-8000-0000000000b1';
+  v_p1   uuid := '5e690000-0000-4000-8000-0000000000b2';
+  v_p2   uuid := '5e690000-0000-4000-8000-0000000000b3';
+  v_p3   uuid := '5e690000-0000-4000-8000-0000000000b4';
+  v_cash uuid := '5e690000-0000-4000-8000-0000000000b5';
+  v_rev  uuid := '5e690000-0000-4000-8000-0000000000b6';
+  v_eq   uuid := '5e690000-0000-4000-8000-0000000000b7';
+  v_l    jsonb;
+begin
+  if exists (select 1 from public.companies where id = v_c) then
+    raise exception 'fixture company already exists';
+  end if;
+  insert into public.companies (id, name, kind) values (v_c, 'ZZ period close concurrency', 'CORPORATION');
+  insert into public.accounts (id, company_id, code, name, type, bs_category, pl_category) values
+    (v_cash, v_c, 'ZZ100', 'ZZ cash',     'ASSET',   'CURRENT_ASSETS', null),
+    (v_rev,  v_c, 'ZZ700', 'ZZ sales',    'REVENUE', null,             'REVENUE'),
+    (v_eq,   v_c, 'ZZ300', 'ZZ retained', 'EQUITY',  'EQUITY',         null);
+  update public.companies set carry_forward_account_id = v_eq where id = v_c;
+  insert into public.fiscal_periods (id, company_id, name, start_date, end_date) values
+    (v_p1, v_c, 'ZZ P1', '2097-01-01', '2097-12-31'),
+    (v_p2, v_c, 'ZZ P2', '2098-01-01', '2098-12-31'),
+    (v_p3, v_c, 'ZZ P3', '2099-01-01', '2099-12-31');
+  v_l := jsonb_build_array(
+    jsonb_build_object('side', 'DEBIT',  'account_id', v_cash, 'amount', '100'),
+    jsonb_build_object('side', 'CREDIT', 'account_id', v_rev,  'amount', '100'));
+  perform public.create_journal_entry(v_p1, '2097-05-01', 'ZZ E1', null, v_l);
+  perform public.create_journal_entry(v_p2, '2098-05-01', 'ZZ E2', null, v_l);
+  perform public.create_journal_entry(v_p3, '2099-05-01', 'ZZ E3', null, v_l);
+end;
+$fixture$;
+```
+
+psqlでは、A・Bの両方で `\timing on` を実行し、変数を2つ用意した。1つは、P1の仕訳 `ZZ E1` のIDを `\gset` で入れた `:e1`。もう1つは、科目IDを埋め込んだ明細の `:L`（`\set L '[{"side":"DEBIT","account_id":"…b5","amount":"1"},{"side":"CREDIT","account_id":"…b6","amount":"1"}]'`）。シナリオの合間には、確定した期を新しい期から `reopen_fiscal_period` で解除し、追加した期の削除と期間の変更の戻しも行った。
+
+### 結果
+
+「Bの待ち」は、Bの文にpsqlが表示した `時間:` の値。
+
+| # | 接続A（先） | 接続B（後） | Bの待ち | 結果 |
+|---|---|---|---:|---|
+| C1 | `create_journal_entry`（P1） | `close_fiscal_period`（P1） | 5.5秒 | 成功。P1の仕訳はAの分を含めて2件で確定した |
+| C2a | P1の確定 | `create_journal_entry`（P1） | 4.1秒 | `PERIOD_CLOSED`（INSERTのガード） |
+| C2b | 同上 | `update_journal_entry`（e1） | 3.8秒 | `PERIOD_CLOSED`。摘要・明細は変わらない |
+| C2c | 同上 | `bulk_delete_journal_entries`（e1） | 4.6秒 | `PERIOD_CLOSED`。e1は残り、DELETEの版は0件 |
+| C2d | 同上 | `bulk_update_journal_entries`（e1の日付） | 5.4秒 | `PERIOD_CLOSED`。日付は変わらず、BULK_UPDATEの版は0件 |
+| C3 | 科目の区分変更 | P1の確定 | 5.9秒 | 成功。区分は変更後の値 |
+| C4 | P1の確定 | 同じ科目の区分変更 | 4.0秒 | `ACCOUNT_IN_CLOSED_PERIOD`。区分は変わらない |
+| C5a | P1の確定 | P2の確定 | 3.4秒 | 成功。P1・P2とも確定 |
+| C5b | P1の確定（rollback） | P2の確定 | 3.4秒 | `PERIOD_CLOSE_PREVIOUS_OPEN`。3期とも未確定 |
+| C7a | P1の確定 | P1の末日と重なる期のINSERT | 3.9秒 | `PERIOD_OVERLAPS_CLOSED`（期の追加のガード） |
+| C7b | 同上 | P2の開始日を2097-12-01へUPDATE | 3.2秒 | `PERIOD_OVERLAPS_CLOSED`（期間の変更のガード）。開始日は変わらない |
+| C8 | P1の内側に重なる期のINSERT | P1の確定 | 3.4秒 | `PERIOD_CLOSE_CHECK_FAILED`（`E5: … ZZ OV`） |
+| C9a | P1の終了日のUPDATE | `close_fiscal_period`（P1） | 3.1秒 | デッドロックなしで成功。終了日2097-12-30のまま確定 |
+| C9b | 同上 | `closed_at` の直接UPDATE | 3.9秒 | デッドロックなしで成功。メモなしの確定ログを記録 |
+| C9c | P1の確定 | P1の終了日のUPDATE | 3.8秒 | `PERIOD_CLOSED_FIELDS`。終了日は変わらない |
+| C9d | `closed_at` の直接UPDATE | 同上 | 6.2秒 | `PERIOD_CLOSED_FIELDS`。終了日は変わらない |
+| C9e | P1の終了日のUPDATE（rollback） | P1の確定 | 4.5秒 | 成功。終了日は元のまま |
+| C10 | P1の確定 → 続けてP2の確定 | P2の終了日のUPDATE | 5.3秒 | Aの2期目の確定が約1.1秒後に `deadlock detected`（40P01）で中断され、BのUPDATEが通った。両方をrollbackし、3期とも未確定・日付は元のまま |
+
+操作の取り違えが2回あったため、そのシナリオはやり直した。上表はやり直した後の結果。
+
+- **C4の1回目**：AがP1を確定したトランザクションのまま、Bと同じ科目の区分変更も実行した。Bは科目の行をロックしたまま会社のadvisoryロックを待ち、Aはその科目の行を待った。そのため約1秒で `deadlock detected` になり、Aが中断された。続けてBの区分変更が通った。これは、確定と科目の変更を1つのトランザクションで続けて行った場合に起こる。C10と同じく、複数の操作を同じトランザクションで扱う場合の制限で、確定・解除をRPC 1回で行う通常の操作では起きない。
+- **C9bの1回目**：Aで実行するはずの終了日の変更を、Bが自動コミットで実行した。競合が起きず、確認にならなかった。
+
+片付けはSQL Editorで次の `DO` ブロックを1回実行し、会社・科目・期・確定ログ・仕訳・明細・旧ログ・仕訳履歴の件数がすべて0であることを確認した。
+
+```sql
+do $cleanup$
+declare
+  v_c uuid := '5e690000-0000-4000-8000-0000000000b1';
+  r record;
+begin
+  if not exists (select 1 from public.companies where id = v_c and name = 'ZZ period close concurrency') then
+    raise exception 'fixture company not found';
+  end if;
+  for r in select id from public.fiscal_periods
+           where company_id = v_c and closed_at is not null order by start_date desc loop
+    update public.fiscal_periods set closed_at = null where id = r.id;
+  end loop;
+  update public.companies set carry_forward_account_id = null where id = v_c;
+  delete from public.journal_entries where company_id = v_c;
+  delete from public.journal_entry_logs where before_data->'entry'->>'company_id' = v_c::text;
+  delete from public.journal_entry_versions where company_id = v_c;
+  delete from public.fiscal_period_close_logs where company_id = v_c;
+  delete from public.fiscal_periods where company_id = v_c;
+  delete from public.accounts where company_id = v_c;
+  delete from public.companies where id = v_c;
+end;
+$cleanup$;
+```
 
 ## 手順（C1〜C9 すべて）
 
