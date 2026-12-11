@@ -110,7 +110,7 @@ from public.import_staging;
 | [会社スコープ](20261112120000_company_support.test.sql) | `TEST RESULT: ALL PASSED` |
 | [年度確定](20261115120000_period_close.test.sql) | `TEST RESULT: ALL PASSED`（165項目） |
 
-検証結果を記録した後、適用済みDBの定義ダンプで `supabase/schema.sql` を更新します（実施済み）。同時実行テストは未実施です。実施する場合は独立した2接続を用意してください。 [定義ダンプの更新手順](../../docs/50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する) [同時実行の手順](20261129120000_import_staging_compound_concurrency.md)
+検証結果を記録した後、適用済みDBの定義ダンプで `supabase/schema.sql` を更新します（実施済み）。同時実行テストは、現行の破棄・本登録のRPCに合わせて手順を書き直し、2026-12-11に試用DBの2接続で実施しました。 [定義ダンプの更新手順](../../docs/50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する) [同時実行の手順](20261129120000_import_staging_compound_concurrency.md)
 
 ### 6. 不具合があった場合の復旧
 

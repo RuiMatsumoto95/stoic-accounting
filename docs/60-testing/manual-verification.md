@@ -1,11 +1,37 @@
 ---
 status: 現行
-verified: 2026-12-08 @ 7554ff7 # 試用DBで受付無効・切替後・受付有効の画面を利用者が確認
+verified: 2026-12-11 @ 6e72077 # 試用DBで仕訳履歴・固定ID・元帳出力の残項目を利用者が確認
 code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/journal-query.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql, app/journal-history/page.tsx, lib/journal-history.ts, lib/journal-unchanged.ts, __tests__/journal-history.test.ts, __tests__/journal-fixed-id-pdf.test.ts, __tests__/journal-full-output.test.ts, __tests__/journal-output-ui.test.ts, supabase/manual-migrations/20261204120000_journal_history_read.test.sql, lib/ledger-search.ts, lib/ledger-output.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, lib/pdf/ledger-route.ts, lib/ledger-counterparts.ts, lib/account-master.ts, lib/balance-calculator.ts, lib/toast.tsx, __tests__/ledger-output-ui.test.ts, __tests__/ledger-search-output.test.ts, __tests__/ledger-source-pagination.test.ts, lib/csv-import-jobs.ts, contexts/CsvImportJobsContext.tsx, __tests__/csv-import-jobs.test.ts, __tests__/csv-import-jobs-context.test.ts]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/ledger.md, ../30-features/subsidiary-ledger.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
 
 # ブラウザーでの確認
+
+## 試用DBでの残項目の確認（2026-12-11）
+
+利用者が試用DBにつないだローカル起動のアプリで確認した。架空の会社と仕訳を使用した。ブラウザーは12/10と同じChromeとみられるが、この日の報告には記載がない。
+
+| 確認 | 結果 |
+| --- | --- |
+| 固定IDのコピー | 新規保存した単純仕訳で、保存中は仮の表示になり、保存後に8桁が表示された。固定IDのボタンでコピーした文字列は36文字で、先頭8桁が一覧と一致した。 |
+| 削除前の履歴 | コピーした固定IDで検索すると1件で、状態「新規」、版数1だった。全版は1版・明細2行で、生成元は「手入力」。入力日時・記録日時・明細は保存した内容と一致した。 |
+| 削除済みの仕訳 | 仕訳日記帳で削除した後、同じ固定IDで検索すると状態「削除済み」、版数2だった。全版は2版・明細4行で、第2版「削除」は削除直前の内容。記録日時は削除の時刻で、当初の入力日時は第1版と同じだった。 |
+| 履歴CSV | 削除済み仕訳の履歴CSVは見出し17列と4行（新規2行・削除2行）で、固定IDは全桁、版・操作・日時・科目・金額は画面と一致した。税区分は画面でも空欄で、CSVも空欄だった。 |
+| 会社の不一致 | 別の会社に切り替えて同じ固定IDで検索すると「仕訳履歴が見つかりません。」になった。元の会社に戻すと、再び削除済みの行が表示された。 |
+| 年度確定済みの期 | 確定済みの期の取引日の範囲で検索して仕訳を開き、全版を表示できた。 |
+| 仕訳日記帳の印刷 | 全件のCtrl+Pの印刷プレビューで、全件・列見出しの繰り返し・摘要の下の固定ID全桁・入力日時を表示し、改ページで摘要と固定IDが分かれなかった。紙への出力はしていない。 |
+| 仕訳日記帳のPDF | 全件のPDFで、各ページの見出し、固定ID全桁、複合仕訳の継続明細行の固定ID、入力日時を確認し、改ページで摘要と固定IDが分かれなかった。 |
+| 仕訳日記帳のCSV | 全件のCSVは見出し12列で、税区分列はない。補足は摘要の右、補助科目の明細は親科目名と補助科目名に分かれ、複合仕訳と13明細の仕訳は表示行ごとに日付・摘要・固定IDが繰り返された。削除した仕訳は含まれなかった。 |
+| 総勘定元帳の印刷 | 明細の多い科目を条件なしで表示し、Ctrl+Pの印刷プレビューで、条件・件数・繰越と通し残高の説明、摘要の下の固定ID全桁を表示した。改ページで摘要と固定IDが分かれず、ボタンや編集欄は出なかった。 |
+| 総勘定元帳のPDF | 同じ条件のPDFで、各ページの見出し、前期繰越行（固定IDなし）、摘要の下の固定ID全桁を確認し、明細・残高・合計が印刷プレビューと一致した。再検索の案内は出なかった。 |
+| 補助元帳の印刷とPDF | 明細のある補助科目で、印刷プレビューとPDFの両方に条件・件数・固定ID全桁を表示し、PDFの改ページで摘要と固定IDが分かれなかった。件数・最終残高・合計は両者で一致した。 |
+| 弥生CSVの税区分の警告 | 免税の会社で、税区分が通常の課税仕入・旧税率5%・未知の表記・外税の売上・対象外の5仕訳を含む架空の弥生CSVを取り込んだ。中間表に登録され、警告は想定どおり4件（対象外の行以外）だった。バッチは本登録せずに破棄した。簡易課税・本則の会社では試していない。 |
+| 1,000件を超えるCSVの確認画面 | 架空の1,050仕訳の弥生CSV（1仕訳だけ旧税率5%の税区分）を約3秒で取り込んだ。確認一覧は1ページ50仕訳で21ページあり、最後のページまで欠けや重複なく表示された。「要確認のみ」では税区分の警告がある1件だけが表示された。本登録はしていない。 |
+| 取込バッチの破棄と本登録の同時実行 | psqlの2接続で、破棄が先の場合は本登録が待機後に `CSV_IMPORT_BATCH_NOT_FOUND`、本登録が先の場合は破棄が待機後に `CSV_IMPORT_BATCH_NOT_PENDING` で拒否された。照合SQLで、破棄したバッチの中間行・仕訳が0件、本登録したバッチは確定済みで仕訳1件・明細2行を確認した。 [手順と結果](../../supabase/manual-migrations/20261129120000_import_staging_compound_concurrency.md) |
+| 伝票番号の同時実行（T1〜T5） | 2099年度の架空の会社を固定IDで作り、psqlの2接続で自動採番どうし、手入力と自動採番、同じ番号の手入力、編集と新規（両方の順序）、期末日の登録と期間短縮を試した。後の操作はいずれも待機し、番号の重複・デッドロック・範囲外の仕訳は生じなかった。試験用の会社は確認後に削除した。 [実施結果](../../supabase/manual-migrations/20261110170000_auto_reference_number_apply.md#試用dbでの実施結果2026-12-11) |
+| 1,001行以上の総勘定元帳 | SQL Editorで、明細が1,000行を超える科目を7つ確認した。架空の1,531仕訳を本登録した会社（2027年3月期）の短期借入金を条件なしで表示すると、約5秒で1,531件が表示され、末尾までスクロールでき、合計と最終残高が出た。同じ条件のPDFは約70秒で生成され、件数・合計・最終残高が画面と一致した。「表示中の科目」のCSVも1,531明細で、件数・固定ID全桁・最終残高が画面と一致した。「年度全体」のCSVは約50秒で出力され、「件数（明細）」13,738がSQL Editorで数えた同じ会社・期の全明細数と一致した。同じ会社・期の仕訳日記帳の表示は約15秒だった（時間はいずれも利用者の体感）。 [バックログ](../70-ideas/backlog.md#運用と検証) |
+
+**未確認**：仕訳日記帳・両元帳の印刷の紙への出力、日本語IMEの変換確定・取消（日本語入力の確認は利用者の判断で後回し）。
 
 ## 試用DBでの残項目の確認（2026-12-10）
 
@@ -104,9 +130,9 @@ OS、ブラウザー、日本語入力の状態、使った架空データの詳
 
 未確認の項目は次のとおり。
 
-- Ctrl+Pのプレビューと紙への出力
+- 紙への出力（Ctrl+Pのプレビューと両元帳のPDFの目視は2026-12-11に確認済み。[試用DBでの残項目の確認](#試用dbでの残項目の確認2026-12-11)）
 - 両元帳の検索・編集欄でのEdge・Google日本語入力（仕訳日記帳・履歴画面の入力欄は2026-12-06に確認済み。[日本語入力の実機確認](#日本語入力の実機確認2026-12-06)。両元帳の検索・編集欄のChrome・Microsoft IMEでの変換確定・キャンセルは2026-12-10に確認済み。[試用DBでの残項目の確認](#試用dbでの残項目の確認2026-12-10)）
-- 1,001行以上の試用DBデータでの元帳出力と、試用DBでの科目一覧・期首残高の取得上限超過
+- 試用DBでの科目一覧・期首残高の取得上限超過（1,001科目以上の会社が試用DBにないため。模擬APIの自動テストで確認済み）。1,001行以上の元帳出力は2026-12-11に確認済み（[試用DBでの残項目の確認](#試用dbでの残項目の確認2026-12-11)）
 
 利用者は、フェーズD全体の実装後に検索結果を弥生会計の表示と比較し、表示をまとめて修正する予定。
 
@@ -158,7 +184,7 @@ Windows、Node.js 24.14.1の模擬データで、270継続行のある複合仕�
 **未確認**
 
 - 行内編集で実際に内容を訂正したとき、履歴の「訂正」版が1つだけ増えること（2026-12-10に確認済み。[試用DBでの残項目の確認](#試用dbでの残項目の確認2026-12-10)）。
-- ブラウザーでの会社不一致、削除済み・年度確定済みの仕訳の個別確認、固定IDのコピーと印刷・PDFの目視、仕訳日記帳CSVの個別確認、日本語IMEの変換確定・取消。指定会社の外の版を返さないことと削除済み仕訳の取得は、適用後のSQLテストで確認済み。
+- 日本語IMEの変換確定・取消。ブラウザーでの会社不一致、削除済み・年度確定済みの仕訳、固定IDのコピーと印刷・PDFの目視、仕訳日記帳CSVは2026-12-11に確認済み（[残項目の確認](#試用dbでの残項目の確認2026-12-11)）。
 - 検索の所要時間と2接続の同時実行。フェーズBでは独立した検証DBを用意しないと決めた。
 
 ### 適用前の自動確認とビルド
@@ -205,7 +231,7 @@ Windows、Node.js 24.14.1の模擬データで、270継続行のある複合仕�
 | 5. 日本語入力 | 一部実施。ブラウザーの合成イベントで、変換中のEnter・Esc・Tabが編集の保存・取消・移動を起こさないことを確認した。OSの実際の日本語IMEによる入力、候補表示と変換の確定・取消は未実施。 |
 | 6. 別タブとの競合 | 実施。同じ仕訳を別タブで保存した後、古い版での保存が拒否され、編集中の値が破棄されて先行更新の摘要が再表示された。 |
 | 7. 編集できない行 | 実施。前期繰越行、期首残高仕訳、確定済みの期、版がNULLの仕訳、明細摘要のある仕訳で理由が出た。 |
-| 8. 印刷とPDF | 一部実施。印刷メディアで保存済み行を表示し、編集行と科目候補が隠れることを確認した。両PDFルートでPDFを生成した。印刷プレビューと生成したPDFの目視確認は未実施。 |
+| 8. 印刷とPDF | 一部実施。印刷メディアで保存済み行を表示し、編集行と科目候補が隠れることを確認した。両PDFルートでPDFを生成した。印刷プレビューと生成したPDFの目視は2026-12-11に試用DBで確認した（[残項目の確認](#試用dbでの残項目の確認2026-12-11)）。 |
 
 変更のない編集では書き込みが発生しなかった。模擬APIで通常の保存エラーを返したときは、行の近くに理由を表示し、編集と入力が保持された。
 
@@ -245,7 +271,7 @@ SQLテストと実効権限の結果は適用記録を参照。 [適用・検証
 
 **登録導線の追加前に確認した挙動**。補助科目を持つ会社で、登録のない補助科目を含む弥生CSVを取り込むと、行番号と「補助科目が見つかりません」のエラーが表示された。当時のエラー行には「置換ルールを登録」が表示された。 [現在の登録導線](../30-features/csv-import.md#科目照合エラーの解消)
 
-**未実施**。税区分の警告が出るケースの画面確認、1,000件を超えるデータでの画面確認、削除と本登録の同時実行テスト。現行は1人利用の試用環境で、本登録RPCの明細数の検査もあるため、共同利用・認証の導入、公開デモ、取込まわりのRPCやロック順序の変更のいずれかの前に実施する。1,000件を超える取得は模擬データを使った自動テストで確認しています。 [VitestとCI](vitest-and-ci.md#確認している範囲) [同時実行の手順](../../supabase/manual-migrations/20261129120000_import_staging_compound_concurrency.md)
+税区分の警告が出るケースと1,000件を超えるデータの確認画面、取込バッチの破棄と本登録の同時実行は、2026-12-11に確認した（[残項目の確認](#試用dbでの残項目の確認2026-12-11)）。現行は1人利用の試用環境で、本登録RPCの明細数の検査もあるため、共同利用・認証の導入、公開デモ、取込まわりのRPCやロック順序の変更のいずれかの前に実施する。1,000件を超える取得は模擬データを使った自動テストで確認しています。 [VitestとCI](vitest-and-ci.md#確認している範囲) [同時実行の手順](../../supabase/manual-migrations/20261129120000_import_staging_compound_concurrency.md)
 
 ## CSVの補助科目エラーからの登録
 

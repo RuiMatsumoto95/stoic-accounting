@@ -1,104 +1,89 @@
-# 複合仕訳の削除と本登録の同時実行テスト
+# 取込バッチの破棄と本登録の同時実行テスト
 
-**未実施。** 段階1を適用した検証専用DBで、トランザクションを開いたまま操作できる独立した2接続 A・B を使います。通常のテストと違い、競合後の状態を確認するためコミットします。架空データだけを入れた検証DBで実施してください。
+**2026-12-11に試用DBで実施済み（結果は末尾）。** 当初（2026-11-29）は、中間表を直接DELETEする手順と、引数2つの `import_staging_entries` で書いていた。その後のフェーズE（バッチ単位の取込）とADR-0021で、アプリの破棄は `discard_csv_import_batch`、本登録は引数5つの `import_staging_entries` に変わったため、現行の定義に合わせて書き直した。
+
+独立した2接続 A・B を使う。通常のテストと違い、競合後の状態を確認するためコミットする。架空データだけを使う。
+
+## 前提
+
+- psql など、トランザクションを開いたまま操作できる接続を2つ用意する。SQL Editorは実行ごとに接続が保たれる保証がないため使わない。
+- 両接続とも `read committed` であること（`csv_import_assert_write_allowed` がそれ以外を拒否する）。`postgres` の `statement_timeout` は試用DBで2分なので、Bが待つ時間は2分未満にする。
+- WindowsのコンソールではSQLに日本語を含めると文字コードの問題が起きることがあるため、SQLにはUUIDだけを書く。
+- 対象の会計期で、CSV本登録の受付（`csv_import_jobs`）が `QUEUED`・`RUNNING` になっていないこと。
 
 ## 1. 準備
 
-接続Aで次を1回実行します。すでに同名の検証会社があれば、別の検証DBを使ってください。
-
-```sql
-do $setup$
-declare
-  v_company uuid;
-  v_debit uuid;
-  v_credit uuid;
-  v_group uuid;
-  v_label text;
-begin
-  insert into public.companies (name, kind) values ('複合仕訳競合テスト専用', 'CORPORATION')
-  returning id into v_company;
-  insert into public.fiscal_periods (company_id, name, start_date, end_date, is_current)
-  values (v_company, '競合テスト期', '2099-01-01', '2099-12-31', false);
-  insert into public.accounts (company_id, code, name, type)
-  values (v_company, 'T1', '競合テスト借方', 'ASSET') returning id into v_debit;
-  insert into public.accounts (company_id, code, name, type)
-  values (v_company, 'T2', '競合テスト貸方', 'REVENUE') returning id into v_credit;
-
-  foreach v_label in array array['削除が先', '本登録が先'] loop
-    v_group := gen_random_uuid();
-    insert into public.import_staging
-      (company_id, raw_date, raw_description, raw_debit_amount, raw_credit_amount,
-       predicted_account_id, counter_account_id, entry_group_id, group_seq, group_line_count)
-    values
-      (v_company, '2099-04-01', v_label, 37, 0, v_debit, null, v_group, 1, 2),
-      (v_company, '2099-04-01', v_label, 0, 37, null, v_credit, v_group, 2, 2);
-  end loop;
-end;
-$setup$;
-
-select s.raw_description, s.company_id, p.id as period_id, s.entry_group_id,
-       array_agg(s.id order by s.group_seq) as staging_ids
-from public.import_staging s
-join public.companies c on c.id = s.company_id
-join public.fiscal_periods p on p.company_id = c.id and p.name = '競合テスト期'
-where c.name = '複合仕訳競合テスト専用'
-group by s.raw_description, s.company_id, p.id, s.entry_group_id
-order by s.raw_description;
-```
-
-出力された会社ID・期ID・グループID・中間行IDの配列（`{...}` の形式）を以下のSQLに代入します。
-
-## 2. 削除が先
-
-1. 接続Aで `begin;` を実行します。次の削除が2行に作用したことを確認し、トランザクションを開いたままにします。
+1. アプリで、架空データ用の会社と未確定の当期を選び、1仕訳だけの架空CSVを2本、本登録せずに取り込む。摘要は英字（例：`RACE-DISCARD-FIRST`・`RACE-REGISTER-FIRST`）にしておく。
+2. SQL Editorで、2つのバッチのIDと中間行IDを確認する。
 
    ```sql
-   delete from public.import_staging
-   where company_id = '<会社ID>'::uuid and entry_group_id = '<削除が先のグループID>'::uuid
-     and is_processed is false;
+   select b.id as batch_id, b.company_id, b.period_id,
+          array_agg(s.id order by s.source_row, s.id) as staging_ids,
+          min(s.raw_description) as description
+   from public.csv_import_batches b
+   join public.import_staging s on s.csv_import_batch_id = b.id and s.company_id = b.company_id
+   where b.committed_at is null and s.raw_description like 'RACE-%'
+   group by b.id, b.company_id, b.period_id
+   order by description;
    ```
 
-2. 接続Bで本登録を実行します。Aが保持する行ロックで待つことを確認します。
+3. 両接続で `select pg_backend_pid(), current_setting('transaction_isolation'), current_setting('statement_timeout');` を実行し、プロセスIDが異なることを確認する。
+
+## 2. 破棄が先
+
+1. 接続Aで `begin;` の後に破棄し、トランザクションを開いたままにする。
 
    ```sql
-   select public.import_staging_entries('<期ID>'::uuid, '<削除が先の中間行ID配列>'::uuid[]);
+   select public.discard_csv_import_batch('<会社ID>'::uuid, '<破棄が先のバッチID>'::uuid);
    ```
 
-3. 接続Aで `commit;` を実行します。接続Bは `P0001 / INVALID_STAGING_ROWS` を返し、中間行は0行、仕訳も0件になることが期待結果です。
+2. 接続Bで同じバッチを本登録する。Aが保持するバッチ行のロックで待つことを確認する。
+
+   ```sql
+   select public.import_staging_entries('<会社ID>'::uuid, '<期ID>'::uuid, '<破棄が先のバッチID>'::uuid, array['<中間行ID>']::uuid[], null);
+   ```
+
+3. 接続Aで `commit;` を実行する。期待結果は、Bが `P0001 / CSV_IMPORT_BATCH_NOT_FOUND` を返し、仕訳が作られないこと。
 
 ## 3. 本登録が先
 
-1. 接続Aで `begin;` を実行して次の本登録を行います。戻り値が `1` であることを確認し、トランザクションを開いたままにします。
+1. 接続Aで `begin;` の後に本登録し、`registered_entry_count` が1のJSONが返ることを確認して、トランザクションを開いたままにする。この間は同じ期の採番がロックされるため、アプリで同じ期の仕訳を保存しない。
 
    ```sql
-   select public.import_staging_entries('<期ID>'::uuid, '<本登録が先の中間行ID配列>'::uuid[]);
+   select public.import_staging_entries('<会社ID>'::uuid, '<期ID>'::uuid, '<本登録が先のバッチID>'::uuid, array['<中間行ID>']::uuid[], null);
    ```
 
-2. 接続Bで次の削除を実行します。Aが保持する行ロックで待つことを確認します。
+2. 接続Bで同じバッチを破棄する。Aが保持するバッチ行のロックで待つことを確認する。
 
    ```sql
-   delete from public.import_staging
-   where company_id = '<会社ID>'::uuid and entry_group_id = '<本登録が先のグループID>'::uuid
-     and is_processed is false;
+   select public.discard_csv_import_batch('<会社ID>'::uuid, '<本登録が先のバッチID>'::uuid);
    ```
 
-3. 接続Aで `commit;` を実行します。Bの削除は条件の再評価後に0行となり、仕訳1件、明細2行、処理済みの中間行2行が残ることが期待結果です。
+3. 接続Aで `commit;` を実行する。期待結果は、Bが `P0001 / CSV_IMPORT_BATCH_NOT_PENDING` を返し、登録した仕訳が残ること。
 
 ## 4. 結果の照合
 
 ```sql
-select raw_description, count(*) as staging_rows,
-       count(*) filter (where is_processed) as processed_rows
-from public.import_staging
-where company_id = '<会社ID>'::uuid
-  and entry_group_id in ('<削除が先のグループID>'::uuid, '<本登録が先のグループID>'::uuid)
-group by raw_description;
-
-select e.description, count(l.id) as journal_lines
-from public.journal_entries e
-left join public.journal_lines l on l.entry_id = e.id
-where e.period_id = '<期ID>'::uuid and e.description in ('削除が先', '本登録が先')
-group by e.id, e.description;
+select
+  (select count(*) from public.csv_import_batches where id = '<破棄が先のバッチID>') as discarded_batch,
+  (select count(*) from public.import_staging where id = '<破棄が先の中間行ID>') as discarded_staging,
+  (select count(*) from public.journal_entries where csv_import_batch_id = '<破棄が先のバッチID>') as discarded_entries,
+  (select committed_at is not null from public.csv_import_batches where id = '<本登録が先のバッチID>') as registered_committed,
+  (select is_processed from public.import_staging where id = '<本登録が先の中間行ID>') as registered_staging_processed,
+  (select count(*) from public.journal_entries where csv_import_batch_id = '<本登録が先のバッチID>') as registered_entries,
+  (select count(*) from public.journal_lines l join public.journal_entries e on e.id = l.entry_id
+     where e.csv_import_batch_id = '<本登録が先のバッチID>') as registered_lines;
 ```
 
-結果は両方とも「本登録が先」の1件だけを返し、中間行・明細はそれぞれ2行です。各ケースの待機の有無と、COMMIT後の結果を記録してください。
+期待結果は `0, 0, 0, true, true, 1, 2`。確認後、登録した架空の仕訳はアプリの仕訳日記帳から削除する（削除は履歴に記録される）。
+
+## 結果（2026-12-11・試用DB）
+
+利用者が、試用DB（PostgreSQL 17.6）にpsql 17.11の2接続（`postgres`・`read committed`・プロセスIDは別）でつなぎ、架空の会社の未確定の期で実施した。
+
+| ケース | 接続Bの待機 | Aのコミット後のB | 最終状態 |
+| --- | --- | --- | --- |
+| 破棄が先 | 待機した | `CSV_IMPORT_BATCH_NOT_FOUND`（`import_staging_entries_internal` のバッチ行の再読込で発生） | バッチ・中間行0件、仕訳0件 |
+| 本登録が先 | 待機した | `CSV_IMPORT_BATCH_NOT_PENDING`（`discard_csv_import_batch` の確定済み判定で発生） | バッチ確定、中間行は処理済み、仕訳1件・明細2行 |
+
+照合SQLの結果は期待どおり `0, 0, 0, true, true, 1, 2` だった。`exclude_csv_import_entry`（仕訳ごと除外）と本登録の組み合わせは実施していない。どちらもバッチ行を先にロックするため、同じ順序で直列化されると想定している。
