@@ -49,6 +49,8 @@ Windows PostgreSQL 17.12に `schema.sql` を復元し、`postgres` をオブジ�
 | 送信確定 | 同じ送信を確定 | 両方が同じ公開済みUUIDを返す |
 | 送信確定 | 同じID・同じ条件で開始を再試行 | `STAGED` を返し、送信の見出しは復活しない |
 
+試用DB（Supabase・PostgreSQL 17.6）では、2026-12-11に同じ7つの順序を2接続で確認した。 [試用DBでの2接続の競合確認](#試用dbでの2接続の競合確認2026-12-11)
+
 ## 3. 要求本文の測定と画面検証
 
 Windows PostgreSQL 17.12とUbuntu（WSL2）のPostgREST 16.6を使用した。取得したWindows版は端末のアプリケーション制御で起動できなかったため、Linux版を使用した。測定行には全角300文字の摘要、両側の補助科目・税区分と警告を含めた。同じ形の行を増やし、UTF-8のJSON本文を測定した。各値は1回分の実測で、開始・追加・送信確定はいずれもHTTP 200だった。
@@ -91,7 +93,7 @@ Chromiumのローカル画面から架空の独自形式CSVを読み込んだ。
 
 両CSVの確認画面が表示された。1,200仕訳は本登録と貸借差0の照合表示まで確認した。10,000仕訳の通常の同期本登録は `anon` の3秒で時間切れになり、ファイルを分割する案内が表示された。失敗したバッチの仕訳・照合結果は各0件だった。別の架空バッチでは、隔離DBに一時トリガーを設け、最初の仕訳挿入時の待機と100 msの制限で `57014` を発生させた。仕訳・照合結果は各0件で、版も増えなかった。ローカルのpsqlで制限を30秒にした場合、10,000仕訳の本登録は約7.03秒で成功し、仕訳・照合結果を各10,000件確認した。
 
-試用DBへの適用、試用環境での要求本文の上限・実時間は未確認。
+試用DBへの適用は2026-12-06に済み、2接続の競合は2026-12-11に試用DBで確認した。試用環境での要求本文の上限・実時間は未確認。
 
 ## 4. ロールバック
 
@@ -114,3 +116,131 @@ Chromiumのローカル画面から架空の独自形式CSVを読み込んだ。
    ```
 
 隔離DBでロールバックを実行し、送信中データと内部表・新規RPCが削除され、公開済みバッチの件数と本登録済みの件数が保持されること、`anon` が旧RPCを引き続き実行できることを確認した。
+
+## 試用DBでの2接続の競合確認（2026-12-11）
+
+利用者が、試用DB（Supabase・PostgreSQL 17.6）にpsql 17.11の2接続でつないで実施した。2接続とも `postgres` ロールで、`read committed`。`statement_timeout` は2分、`idle_in_transaction_session_timeout` は0、`deadlock_timeout` は1秒で、バックエンドのプロセスIDは別だった。各シナリオでは、接続Aで `begin` のあと先の操作を実行してコミットせずに置き、接続Bで後の操作を実行した。Bが待つのを確かめてから、30秒以内にAでcommitした。一時的なトリガーなどの追加オブジェクトは作っていない。同じ試験データで、仕訳ごと除外と本登録の同時実行も確認した。 [除外と本登録の結果](20261129120000_import_staging_compound_concurrency.md#仕訳ごと除外と本登録試用db2026-12-11)
+
+### 現行定義に合わせた変更点
+
+上の「2. ロックと2接続での検証」の7つの順序を、現行の `supabase/schema.sql` と照合した。
+
+- **受付のゲート**：段階2から、開始・送信確定は `lock_csv_import_upload_target` の最初に `csv_import_assert_write_allowed` で会計期のゲートを共有モードで取る。共有どうしは互いを妨げないため、待つ場所は段階1と同じ（採番のアドバイザリロック、または期の行の `FOR SHARE`）。追加と送信の破棄はゲートを通らない。前提として、対象期に `QUEUED`・`RUNNING` の受付がないことを確認した。
+- **期の削除**：アプリの期の削除は、最新の期であることなどを確認してから `fiscal_periods` を直接DELETEする。psqlでは最後のDELETEだけを実行した。アプリの規則に合わせ、削除する期を後ろの年度に置き、新しい期から削除した。
+- **試験データ**：SQL Editorで、固定ID（`5e690000-0000-4000-8000-0000000000c1` 〜）と英字の名前を使って作った。送信途中の状態は、現行の開始・追加・送信確定のRPCをDOブロックから呼んで作った。psqlではUUIDと英字だけを使った。
+
+### 試験データ（SQL Editorで1回実行）
+
+期はP1＝2097年、PD1＝2098年、PD2＝2099年。送信 `d1`〜`d7` はS1〜S7用で、`e1`・`e2` は仕訳ごと除外と本登録の確認用の取込バッチ（単純仕訳1行と3行の複合仕訳）。
+
+```sql
+do $fixture$
+declare
+  v_c    uuid := '5e690000-0000-4000-8000-0000000000c1';
+  v_p1   uuid := '5e690000-0000-4000-8000-0000000000c2';
+  v_pd1  uuid := '5e690000-0000-4000-8000-0000000000c3';
+  v_pd2  uuid := '5e690000-0000-4000-8000-0000000000c4';
+  v_cash uuid := '5e690000-0000-4000-8000-0000000000c5';
+  v_rev  uuid := '5e690000-0000-4000-8000-0000000000c6';
+  v_pre  text := '5e690000-0000-4000-8000-0000000000';
+  r      record;
+  v_tag  text;
+  v_id   uuid;
+  v_g    uuid;
+begin
+  if exists (select 1 from public.companies where id = v_c) then
+    raise exception 'fixture company already exists';
+  end if;
+  insert into public.companies (id, name, kind) values (v_c, 'ZZ csv import concurrency', 'CORPORATION');
+  insert into public.accounts (id, company_id, code, name, type, bs_category, pl_category) values
+    (v_cash, v_c, 'ZZ100', 'ZZ cash',  'ASSET',   'CURRENT_ASSETS', null),
+    (v_rev,  v_c, 'ZZ700', 'ZZ sales', 'REVENUE', null,             'REVENUE');
+  insert into public.fiscal_periods (id, company_id, name, start_date, end_date) values
+    (v_p1,  v_c, 'ZZ P1',  '2097-01-01', '2097-12-31'),
+    (v_pd1, v_c, 'ZZ PD1', '2098-01-01', '2098-12-31'),
+    (v_pd2, v_c, 'ZZ PD2', '2099-01-01', '2099-12-31');
+
+  for r in select * from (values
+      ('d1', v_pd2, 1, true),  ('d2', v_pd1, 1, true),
+      ('d3', v_p1, 2, true),   ('d4', v_p1, 2, true),
+      ('d5', v_p1, 1, false),  ('d6', v_p1, 1, true), ('d7', v_p1, 1, true)
+    ) as t(tag, period_id, chunks, appended) loop
+    v_id := (v_pre || r.tag)::uuid;
+    perform public.begin_csv_import_upload(v_c, r.period_id, v_id, repeat(r.tag, 32),
+      r.chunks, '{}'::integer[], r.chunks, r.chunks);
+    if r.appended then
+      perform public.append_csv_import_upload_chunk(v_c, v_id, 0, jsonb_build_array(jsonb_build_object(
+        'source_row', 1, 'raw_date', '2097-04-01', 'raw_debit_amount', 100, 'raw_credit_amount', 100,
+        'raw_description', 'RACE', 'predicted_account_id', v_cash, 'counter_account_id', v_rev)));
+    end if;
+  end loop;
+
+  foreach v_tag in array array['e1', 'e2'] loop
+    v_id := (v_pre || v_tag)::uuid;
+    v_g  := (v_pre || 'f' || right(v_tag, 1))::uuid;
+    perform public.begin_csv_import_upload(v_c, v_p1, v_id, repeat(v_tag, 32), 4, '{}'::integer[], 4, 1);
+    perform public.append_csv_import_upload_chunk(v_c, v_id, 0, jsonb_build_array(
+      jsonb_build_object('source_row', 1, 'raw_date', '2097-05-01', 'raw_debit_amount', 100, 'raw_credit_amount', 100,
+        'raw_description', 'RACE-' || upper(v_tag) || '-S', 'predicted_account_id', v_cash, 'counter_account_id', v_rev),
+      jsonb_build_object('source_row', 2, 'entry_group_id', v_g, 'group_seq', 1, 'group_line_count', 3,
+        'raw_date', '2097-05-02', 'raw_debit_amount', 300, 'raw_description', 'RACE-' || upper(v_tag) || '-G',
+        'predicted_account_id', v_cash),
+      jsonb_build_object('source_row', 3, 'entry_group_id', v_g, 'group_seq', 2, 'group_line_count', 3,
+        'raw_date', '2097-05-02', 'raw_credit_amount', 200, 'counter_account_id', v_rev),
+      jsonb_build_object('source_row', 4, 'entry_group_id', v_g, 'group_seq', 3, 'group_line_count', 3,
+        'raw_date', '2097-05-02', 'raw_credit_amount', 100, 'counter_account_id', v_rev)));
+    perform public.commit_csv_import_upload(v_c, v_p1, v_id, repeat(v_tag, 32), null);
+  end loop;
+end;
+$fixture$;
+```
+
+作成直後の件数は、期3・送信7・チャンク6・未確定バッチ2・未処理の中間行8・受付0だった。
+
+psqlでは、A・Bの両方で `\timing on` を実行し、`\set` で会社・期・送信・バッチのID（`:c`・`:p1`・`:pd1`・`:pd2`・`:d1`〜`:d7`・`:e1`・`:e2`）と、追加する1行のJSON（`:R1` は元行1、`:R2` は元行2。内容はDOブロックの追加と同じ）を入れた。仕訳ごと除外と本登録の確認に使う中間行IDは `\gset` で入れた。
+
+### 結果
+
+「Bの待ち」は、Bの文にpsqlが表示した `時間:` の値。
+
+| # | 接続A（先） | 接続B（後） | Bの待ち | 結果 |
+| --- | --- | --- | ---: | --- |
+| S1 | PD2の削除 | `commit_csv_import_upload`（`d1`・PD2） | 4.4秒 | `PERIOD_NOT_FOUND`（`lock_csv_import_upload_target` の期の行の `FOR SHARE`）。期・送信の見出し・チャンク・行・バッチは0件 |
+| S2 | `commit_csv_import_upload`（`d2`・PD1） | PD1の削除 | 4.6秒 | 外部キー `csv_import_batches_period_fk` の違反で削除を拒否。期は残り、送信の見出しは0件、未確定バッチ1件・中間行1行 |
+| S3 | `d3` の最後のチャンク（1）の追加 | `discard_csv_import_upload`（`d3`） | 3.0秒 | `true`。追加したチャンクを含め、見出し・チャンク・行は0件 |
+| S4 | `discard_csv_import_upload`（`d4`） | `d4` の最後のチャンク（1）の追加 | 3.5秒 | `CSV_IMPORT_UPLOAD_NOT_FOUND`。見出し・チャンク・行は0件 |
+| S5 | `d5` のチャンク0の追加 | 同じ内容でチャンク0の追加 | 4.4秒 | `already_received: true`。チャンク・行は各1件 |
+| S6 | `commit_csv_import_upload`（`d6`） | 同じ送信の確定 | 3.6秒 | 同じUUIDを返した。送信の見出しは0件、未確定バッチ1件・中間行1行 |
+| S7 | `commit_csv_import_upload`（`d7`） | 同じID・同じ条件で `begin_csv_import_upload` | 3.4秒 | `state: STAGED`・`received_chunks: []`。送信の見出しは復活せず、未確定バッチ1件・中間行1行 |
+
+7つの順序は、隔離DBでの結果と同じだった。デッドロックはなかった。
+
+### 片付け（SQL Editorで1回実行）
+
+仕訳ごと除外と本登録の確認を終えてから、次の `DO` ブロックを1回実行した。会社・科目・期・仕訳・明細・旧ログ・仕訳履歴・取込バッチ・中間行・本登録結果・送信の見出し・チャンク・行・受付の14項目の件数がすべて0であることを確認した。
+
+```sql
+do $cleanup$
+declare
+  v_c uuid := '5e690000-0000-4000-8000-0000000000c1';
+begin
+  if not exists (select 1 from public.companies where id = v_c and name = 'ZZ csv import concurrency') then
+    raise exception 'fixture company not found';
+  end if;
+  if exists (select 1 from public.fiscal_periods where company_id = v_c and closed_at is not null) then
+    raise exception 'closed period exists';
+  end if;
+  delete from public.journal_entries where company_id = v_c;
+  delete from public.journal_entry_logs where before_data->'entry'->>'company_id' = v_c::text;
+  delete from public.journal_entry_versions where company_id = v_c;
+  delete from public.csv_import_jobs where company_id = v_c;
+  delete from public.csv_import_result_rows where company_id = v_c;
+  delete from public.import_staging where company_id = v_c;
+  delete from public.csv_import_batches where company_id = v_c;
+  delete from public.csv_import_uploads where company_id = v_c;
+  delete from public.fiscal_periods where company_id = v_c;
+  delete from public.accounts where company_id = v_c;
+  delete from public.companies where id = v_c;
+end;
+$cleanup$;
+```
