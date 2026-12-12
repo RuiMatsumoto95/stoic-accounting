@@ -33,7 +33,7 @@
 2. 試用DBに接続した元帳の単純・複合仕訳の保存、補助元帳の固定、確定済みの期での編集不可についての個別確認。
 3. 実際の日本語IMEで、変換中のEnter／Esc／Tabが保存・取消・移動を起こさないことを確認する。
 4. 印刷プレビューとPDFを目視し、編集用の要素が出ないことを確認する。
-5. 試用DBでのPostgREST経由の個別確認（独立した接続での同時実行は2026-12-12に試用DBで確認済み）。 [適用後の確認手順](../../supabase/manual-migrations/20261130223000_journal_edit_version_apply.md#3-適用後の確認)
+5. 完了：試用DBでのPostgREST経由の個別確認と、独立した接続での同時実行確認（いずれも2026-12-12）。 [適用後の確認手順](../../supabase/manual-migrations/20261130223000_journal_edit_version_apply.md#3-適用後の確認)
 
 ## 2. schema.sql の更新手順（`pg_dump` が使える環境で）
 

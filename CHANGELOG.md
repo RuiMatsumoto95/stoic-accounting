@@ -1,5 +1,9 @@
 # 変更履歴
 
+## 2026-12-12（仕訳の版照合のPostgREST経由の確認）
+
+- 利用者が試用DBのPostgRESTに、アプリと同じanonキーで `update_journal_entry` を呼び出した（適用手順の3-1）。版を省略した6キーの保存と、再取得した版を文字列で渡した保存はHTTP 204、古い版を渡した保存はHTTP 400の `P0001 / ENTRY_MODIFIED` になり、拒否した保存は仕訳にも履歴にも残らなかった。試験データは固定IDと英字の名前で作り、確認後に削除した。コードとDBの定義は変更していない。 [実施結果](supabase/manual-migrations/20261130223000_journal_edit_version_apply.md#試用dbでのpostgrest経由の確認2026-12-12)
+
 ## 2026-12-12（仕訳の版照合の同時実行の確認）
 
 - 利用者が試用DB（PostgreSQL 17.6）にpsqlの2接続でつなぎ、仕訳の版照合の同時実行（適用手順の3-2）を確認した。一括変更（`bulk_update_journal_entries`）を未コミットのまま保つ間に、変更前の版を指定して `update_journal_entry` で保存すると、約14.5秒待機したうえで `ENTRY_MODIFIED` で拒否され、一括変更の日付・摘要と元の明細が残った。仕訳履歴にも拒否した保存は記録されなかった。最新の版を取り直した保存は成功した。試験データは固定IDと英字の名前で作り、確認後に削除した。PostgREST経由の確認（3-1）は未実施。コードとDBの定義は変更していない。 [実施結果](supabase/manual-migrations/20261130223000_journal_edit_version_apply.md#試用dbでの実施結果2026-12-12)
