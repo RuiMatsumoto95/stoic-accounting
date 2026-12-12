@@ -9,7 +9,70 @@
 | A: 期首明細を保存（未コミット）→ B: 同じ科目の `bs_category` を NULL に変更 | B が成功し、不正な明細が1行残る | B は A の COMMIT を待ち、`OPENING_BALANCE_INVALID_ACCOUNT` で拒否される。不正な明細は 0 行 |
 | B: 科目の区分を変更（未コミット）→ A: 期首明細を保存 | （未確認） | A は B の COMMIT を待ち、`OPENING_BALANCE_INVALID_ACCOUNT` で拒否される。不正な明細は 0 行 |
 
+## 試用DBでの実施結果（2026-12-12）
+
+利用者が試用DB（Supabase・PostgreSQL 17.6）に、psql 17.12の2接続（Session pooler・ポート5432）でつないで実施した。2接続とも `postgres` ロールで、`read committed`。`statement_timeout` は2分で、バックエンドのプロセスIDは別だった。どちらの順序でも、後の操作は待機したうえで `OPENING_BALANCE_INVALID_ACCOUNT` で拒否され、不正な明細は0件だった。ローカルのPostgreSQL 16の結果と同じ。
+
+| 確認 | 先（未コミット） | 後 | 結果 |
+|---|---|---|---|
+| 確認1 | A：期首明細を保存（`line_count` 2） | B：同じ科目の `bs_category` を NULL に変更 | Bは4,775 ms待機し、Aのコミット後に科目側のガード（`guard_opening_balance_line_accounts`）が拒否した。科目の区分は `CURRENT_ASSETS` のまま。不正な明細は0件 |
+| 確認2 | B：同じ科目の `bs_category` を NULL に変更 | A：期首明細を保存 | Aは5,020 ms待機し、Bのコミット後に明細側の検査（`check_opening_balance_line_account`）が拒否した。期首残高の明細・見出しはどちらも0件。不正な明細は0件 |
+
+確認2の1回目は、Bで `begin` を実行しないまま区分を変更したため、変更がその場でコミットされた。Aの保存は待機せずに約20 msで拒否されたが、同時実行の試験にはならなかった。区分を戻してから、Bで `begin` を実行してやり直した。上の表はやり直したときの結果。
+
+### 下の手順からの変更点
+
+- **試験データ**：`create_company` による日本語名の会社は使わない。代わりに、SQL Editorで固定IDと英字の名前を使い、会社・科目2件・期を作る（下記）。日本語を含むSQLはWindowsのコンソールで化けるため、psqlではUUIDと英字だけを使う。終わったらアーカイブせずに削除する。
+- **待機の確認**：psqlの `\timing on` で、後の文の所要時間を確かめた。ほかの文は10〜75 msだった。
+- **片付け**：期首残高の見出し（明細は連鎖して削除）・期首残高の記録・期・科目・会社の順に削除し、件数がすべて0であることを確認した。
+
+### 試験データ（SQL Editorで1回実行）
+
+```sql
+do $fixture$
+declare
+  v_c    uuid := '5e690000-0000-4000-8000-0000000000d1';
+  v_cash uuid := '5e690000-0000-4000-8000-0000000000d2';
+  v_eq   uuid := '5e690000-0000-4000-8000-0000000000d3';
+  v_p    uuid := '5e690000-0000-4000-8000-0000000000d4';
+begin
+  if exists (select 1 from public.companies where id = v_c) then
+    raise exception 'fixture company already exists';
+  end if;
+  insert into public.companies (id, name, kind) values (v_c, 'ZZ opening balance concurrency', 'CORPORATION');
+  insert into public.accounts (id, company_id, code, name, type, bs_category, pl_category) values
+    (v_cash, v_c, 'ZZ100', 'ZZ cash',    'ASSET',  'CURRENT_ASSETS', null),
+    (v_eq,   v_c, 'ZZ300', 'ZZ capital', 'EQUITY', 'EQUITY',         null);
+  insert into public.fiscal_periods (id, company_id, name, start_date, end_date) values
+    (v_p, v_c, 'ZZ P', '2099-01-01', '2099-12-31');
+end;
+$fixture$;
+```
+
+psqlでは、A・Bの両方で `\timing on` を実行し、期IDを `\set P '5e690000-0000-4000-8000-0000000000d4'` で、明細を `\set L '[{"account_id":"5e690000-0000-4000-8000-0000000000d2","balance":"100"},{"account_id":"5e690000-0000-4000-8000-0000000000d3","balance":"-100"}]'` で入れた。保存は `select public.save_period_opening_balances(:'P', :'L'::jsonb);`、確認1と確認2の間の解除は `select public.clear_period_opening_balances(:'P');` で行った。
+
+### 片付け（SQL Editorで1回実行）
+
+```sql
+do $cleanup$
+declare
+  v_c uuid := '5e690000-0000-4000-8000-0000000000d1';
+begin
+  if not exists (select 1 from public.companies where id = v_c and name = 'ZZ opening balance concurrency') then
+    raise exception 'fixture company not found';
+  end if;
+  delete from public.period_opening_balance_sets where company_id = v_c;
+  delete from public.period_opening_balance_logs where company_id = v_c;
+  delete from public.fiscal_periods where company_id = v_c;
+  delete from public.accounts where company_id = v_c;
+  delete from public.companies where id = v_c;
+end;
+$cleanup$;
+```
+
 ## 本番（Supabase）での確認手順
+試用DBで実施するときは、上の「[試用DBでの実施結果（2026-12-12）](#試用dbでの実施結果2026-12-12)」の試験データと片付けに従う。以降は11/14時点の手順。
+
 **架空データ（ZZOB）で行う。実データの会社では行わない。** 結果は PostgreSQL 17 で確認する。
 
 ### 接続について（重要）
