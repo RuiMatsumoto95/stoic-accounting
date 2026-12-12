@@ -8,7 +8,7 @@
 - 適用後、`anon`・`authenticated`・`service_role` の新履歴表への権限と内部の版記録関数の実行権限はいずれもなし。一括変更・削除RPCの実行は `anon`・`authenticated` のみ可能で、想定どおり。
 - 試用DBで実行した段階1の新規テストと既存の版照合テストはともに `TEST RESULT: ALL PASSED`。最後の意図的な例外でテストデータを取り消した。
 - 同日、利用者がローカル起動のアプリとSupabase試用DBで、日記帳の一括変更・単票削除・一括削除、元帳の競合通知、CSV本登録を確認した。 [画面確認の範囲](../../docs/60-testing/manual-verification.md#仕訳履歴の段階1)
-- 独立した検証DBでの再実行、残りの既存SQLテスト、2接続でのロック競合・コミット時の遅延制約の検証は今回は見送り。`schema.sql` は適用済みの2本の変更SQLから更新し、試用DBから再取得した定義ダンプとの突合は未実施。
+- 独立した検証DBでの再実行と残りの既存SQLテストは、今回は見送った。2接続でのロック競合とコミット時の遅延制約（第3節）は、2026-12-12に試用DBで確認した（[結果](#試用dbでの実施結果2026-12-12)）。`schema.sql` は適用済みの2本の変更SQLから更新し、試用DBから再取得した定義ダンプとの突合は未実施。
 
 ## 1. 検証DBの準備と適用前確認
 
@@ -130,6 +130,82 @@ from unnest(array['anon', 'authenticated', 'service_role']) as roles(role_name);
    from public.journal_entries e join public.journal_lines l on l.entry_id = e.id
    where e.id = 'ENTRY_X' group by e.id;
    ```
+
+### 試用DBでの実施結果（2026-12-12）
+
+利用者が試用DB（Supabase・PostgreSQL 17.6）に、psql 17.12の2接続（Session pooler・ポート5432）でつないで、3-1と3-2を実施した。2接続とも `postgres` ロールで、`read committed`。`statement_timeout` は2分で、バックエンドのプロセスIDは別だった。待機は、psqlの `\timing on` と、SQL Editorの `pg_stat_activity`（`wait_event_type = 'Lock'`）で確かめた。同じ試験データで、段階2の実コミットの確認も続けて行った（[段階2の5-2の結果](20261203170000_close_journal_write_paths_apply.md#試用dbでの実施結果2026-12-12)）。
+
+#### 現行定義に合わせた変更点
+
+- **一括変更**：`bulk_update_journal_entries` はSECURITY DEFINERになった。ロックは `lock_journal_entries_for_batch` が取り、渡された配列の順序によらず、仕訳IDの順に `FOR UPDATE` を取る。そのため3-1では、逆順の配列でもデッドロックせず、後の接続が待機することを確かめる。
+- **試験データ**：日記帳ではなく、SQL Editorで固定ID（`5e690000-0000-4000-8000-000000000101`〜`0104`）と英字の名前を使って作った。会社・科目2件（資産・売上）・期を作り、`create_journal_entry` で単純仕訳X・Y（どちらも金額100）を作った。psqlではUUIDと英字だけを使い、X・YのIDは摘要（`ZZ X`・`ZZ Y`）から `\gset` で変数に入れた。摘要は英字（`ZZ by A`・`ZZ by B`・`ZZ rollback`）に置き換えた。
+- **エラーの表示**：3-2のコミットの前に、接続Aで `\set VERBOSITY verbose` を実行し、SQLSTATEを表示させた。
+
+#### 結果
+
+| 手順 | 結果 |
+|---|---|
+| 3-1 A：`begin` → X・Yの順で一括変更（`ZZ by A`、未コミット） | 空の行が1つ返った |
+| 3-1 B：`begin` → Y・Xの逆順で一括変更（`ZZ by B`） | `pg_stat_activity` でBが `Lock`／`transactionid` を待っていた。18,020 ms待機し、Aのコミット後に戻った |
+| 3-1 A・Bのコミット | どちらも `COMMIT`。デッドロック・一意制約違反なし |
+| 3-1 版の確認 | X・Yとも `1 CREATE`・`2 BULK_UPDATE ZZ by A`・`3 BULK_UPDATE ZZ by B` の連番 |
+| 3-2 A：`begin` → Xを一括変更（`ZZ rollback`）→ 借方だけを1増やす（未コミット） | 空の行1つと `UPDATE 1` |
+| 3-2 B：「ZZ rollback」の版の件数 | 待機せずに0件 |
+| 3-2 A：`commit` | `P0001: DEBIT_CREDIT_MISMATCH`（`check_journal_entry_balance()`、借方101.00／貸方100.00） |
+| 3-2 B：最終状態 | 摘要は `ZZ by B` のまま、貸借一致、「ZZ rollback」の版は0件、版数は3のまま |
+
+#### 試験データ（SQL Editorで1回実行）
+
+```sql
+do $fixture$
+declare
+  v_c    uuid := '5e690000-0000-4000-8000-000000000101';
+  v_cash uuid := '5e690000-0000-4000-8000-000000000102';
+  v_rev  uuid := '5e690000-0000-4000-8000-000000000103';
+  v_p    uuid := '5e690000-0000-4000-8000-000000000104';
+  v_l    jsonb;
+begin
+  if exists (select 1 from public.companies where id = v_c) then
+    raise exception 'fixture company already exists';
+  end if;
+  insert into public.companies (id, name, kind) values (v_c, 'ZZ journal history concurrency', 'CORPORATION');
+  insert into public.accounts (id, company_id, code, name, type, bs_category, pl_category) values
+    (v_cash, v_c, 'ZZ100', 'ZZ cash',  'ASSET',   'CURRENT_ASSETS', null),
+    (v_rev,  v_c, 'ZZ700', 'ZZ sales', 'REVENUE', null,             'REVENUE');
+  insert into public.fiscal_periods (id, company_id, name, start_date, end_date) values
+    (v_p, v_c, 'ZZ P', '2099-01-01', '2099-12-31');
+  v_l := jsonb_build_array(
+    jsonb_build_object('side', 'DEBIT',  'account_id', v_cash, 'amount', '100'),
+    jsonb_build_object('side', 'CREDIT', 'account_id', v_rev,  'amount', '100'));
+  perform public.create_journal_entry(v_p, '2099-05-01', 'ZZ X', null, v_l);
+  perform public.create_journal_entry(v_p, '2099-05-02', 'ZZ Y', null, v_l);
+end;
+$fixture$;
+```
+
+psqlでは、A・Bの両方で `\timing on` を実行し、`select id as x from public.journal_entries where company_id = '5e690000-0000-4000-8000-000000000101' and description = 'ZZ X' \gset` でXのIDを `:x` に入れた。Yも同様に `:y` に入れた。
+
+#### 片付け（SQL Editorで1回実行）
+
+段階2の5-2を終えてから、仕訳・旧ログ・仕訳履歴・期・科目・会社の順に削除した（明細は仕訳の削除に連鎖する）。その後、会社・科目・期・仕訳・明細・旧ログ・仕訳履歴の件数がすべて0であることを確認した。
+
+```sql
+do $cleanup$
+declare
+  v_c uuid := '5e690000-0000-4000-8000-000000000101';
+begin
+  if not exists (select 1 from public.companies where id = v_c and name = 'ZZ journal history concurrency') then
+    raise exception 'fixture company not found';
+  end if;
+  delete from public.journal_entries where company_id = v_c;
+  delete from public.journal_entry_logs where before_data->'entry'->>'company_id' = v_c::text;
+  delete from public.journal_entry_versions where company_id = v_c;
+  delete from public.fiscal_periods where company_id = v_c;
+  delete from public.accounts where company_id = v_c;
+  delete from public.companies where id = v_c;
+end;
+$cleanup$;
+```
 
 ## 4. ロールバックと再適用
 

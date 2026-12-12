@@ -9,14 +9,15 @@
 - 次のSQLテストを試用DBで実行し、いずれも最後の意図的な例外で `TEST RESULT: ALL PASSED` を確認した。段階2のテスト、仕訳保存（88/88）、伝票番号（45項目）、年度確定（169項目）。独立した検証DBがないため、第2節の手順2は検証DBでなく試用DBで実行した。
 - `BASELINE` は仕訳4,104件のすべてに1件ずつ追加され、余分な `BASELINE` は0件だった。
 - 利用者が、日記帳の一括変更・単票削除・一括削除、元帳の編集と競合通知、CSV本登録、日記帳・元帳・帳票の読み取りを画面で確認し、問題はなかった。
-- 未実施：第3節の実際の変更SQLをまたぐ `BASELINE` 検証、第5節の2接続の検証、残りの既存SQLテスト、適用後の定義ダンプの再取得と `schema.sql` の突合、ロールバックと再適用。
+- 未実施：第3節の実際の変更SQLをまたぐ `BASELINE` 検証、第5節の5-1（切り替え時の競合と二重実行）、残りの既存SQLテスト、適用後の定義ダンプの再取得と `schema.sql` の突合、ロールバックと再適用。
+- 第5節の5-2（通常ロールでの実コミットと貸借の失敗）は、2026-12-12に試用DBで確認した（[結果](#試用dbでの実施結果2026-12-12)）。
 
 ## 1. 前提とロック
 
 - 全利用者が段階1のアプリへ切り替わっていることを確認する。旧アプリを開いたままの画面からは、切り替え後に直接の一括変更・削除が拒否されるため、画面を再読み込みする。
 - SQLとテストの内容を確認してから、利用者が試用DBへ手動適用する。適用先でバックアップを取り、利用・定期処理を止められる時間に実行する。 [バックアップと復元](../../docs/50-operations/backup-restore.md)
 - 適用トランザクションの先頭で `journal_entries` → `journal_lines` → `journal_entry_logs` を `ACCESS EXCLUSIVE` でロックする。ポリシーの置き換えも同じロックを要するので、この間に行う。コミットまでは通常の `SELECT` も待機する。ロックの取得が `lock_timeout = '3s'` を超えると全体が失敗し、権限と履歴の変更は確定しない。3秒はロックの待ち時間で、全件の版記録にかかる時間とは別。 [ロック取得順序](../../docs/20-database/triggers-constraints.md#段階2適用時のテーブルロック)・[PostgreSQLのロック](https://www.postgresql.org/docs/17/explicit-locking.html)
-- 利用者による確認では試用DBは PostgreSQL 17.6。書き込みRPCは `postgres` の権限で動く。17系の遅延トリガーは実行時のロールで動くため、アプリロールからの仕訳・明細の `SELECT` と読み取りポリシーを維持する。適用後の実コミットでの検証は未実施。 [PostgreSQLの18系への変更](https://www.postgresql.org/message-id/E1tb0y4-0037sb-1e@gemulon.postgresql.org)
+- 利用者による確認では試用DBは PostgreSQL 17.6。書き込みRPCは `postgres` の権限で動く。17系の遅延トリガーは実行時のロールで動くため、アプリロールからの仕訳・明細の `SELECT` と読み取りポリシーを維持する。適用後の実コミットでの検証は、2026-12-12に試用DBで行った（[5-2の結果](#試用dbでの実施結果2026-12-12)）。 [PostgreSQLの18系への変更](https://www.postgresql.org/message-id/E1tb0y4-0037sb-1e@gemulon.postgresql.org)
 - `insert_journal_lines`、`validate_journal_lines`、`lock_period_for_numbering`、`next_reference_number`、`check_reference_number` は専用RPCの内部でのみ使う。`period_assert_open` は期首残高のトリガーも呼ぶので維持する。`REFERENCES` は参照する外部キーの作成、`TRIGGER` はトリガーの作成に必要な権限であり、通常の仕訳操作は既設の制約とトリガーを使う。対象4表から両権限を取り消す。 [PostgreSQLの権限](https://www.postgresql.org/docs/17/ddl-priv.html)
 
 ### 1-1. PostgreSQLの版
@@ -255,6 +256,27 @@ group by r.role_name;
    from public.journal_entries e join public.journal_lines l on l.entry_id = e.id
    where e.id = 'ENTRY_ID' group by e.id;
    ```
+
+### 試用DBでの実施結果（2026-12-12）
+
+利用者が試用DB（Supabase・PostgreSQL 17.6）に、psql 17.12の2接続（Session pooler・ポート5432）でつないで、5-2を実施した。2接続とも接続時のロールは `postgres` で、`read committed`。`statement_timeout` は2分で、バックエンドのプロセスIDは別だった。試験データ・片付け・psqlの変数は、同じ日に続けて行った[段階1の第3節](20261203150000_journal_entry_versions_apply.md#試用dbでの実施結果2026-12-12)と共通。5-2には、段階1の3-1・3-2を終えた単純仕訳Y（版3件）を使った。摘要は英字（`ZZ commit`・`ZZ anon rollback`）に置き換えた。
+
+5-1は、段階1の状態から段階2へ切り替えるときの競合と二重実行の試験である。試用DBは段階2を適用済みで、この切り替えを再現できないため、実施していない。
+
+#### 現行定義との照合
+
+保存・一括変更のRPCはSECURITY DEFINERになり、内部は `postgres` の権限で動く。一方、貸借の遅延検査 `check_journal_entry_balance()` はSECURITY INVOKERのままである。PostgreSQL 17ではコミットした時点のロールで動くので、`set local role anon` のままコミットすると `anon` で検査される。`anon` から仕訳・明細が見えないと、検査は仕訳が削除済みと判断して通してしまう。`anon` から見えているのは、`TO anon, authenticated` の読み取りポリシー（`allow_select_journal_entries`・`allow_select_journal_lines`）があるからである。5-2で、この経路での検査と拒否を確かめた。`update_journal_entry` の冒頭にCSV取込ゲート（`csv_import_assert_write_allowed`）が加わったが、試験用の会社には取込ジョブがなく、影響はない。
+
+#### 結果
+
+| 手順 | 結果 |
+|---|---|
+| A：`begin` → `set local role anon` → `anon` で読んだ版を渡して `update_journal_entry`（摘要 `ZZ commit`）→ `commit` | コミットが確定した。Bから見たYの版は `4 UPDATE ZZ commit` が加わった4件 |
+| A：`begin` → `anon` で一括変更（`ZZ anon rollback`）→ `reset role` で借方だけを1増やす → `set local role anon` | `RESET`・`UPDATE 1`・`SET`。コミット直前の `current_user` は `anon` |
+| A：`commit` | `P0001: DEBIT_CREDIT_MISMATCH`（`check_journal_entry_balance()`、借方101.00／貸方100.00） |
+| B：最終状態 | 摘要は `ZZ commit`、貸借一致、「ZZ anon rollback」の版は0件、版数は4のまま |
+
+接続Aの画面の記録には、1件目のコミット（`SET`・RPCの結果・`current_user`・`COMMIT`）の部分が含まれていない。コミットが成功したことは、接続Bから見た4件目の版で確認した。
 
 ## 6. ロールバックと再適用
 
