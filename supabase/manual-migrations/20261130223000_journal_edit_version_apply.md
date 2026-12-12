@@ -1,6 +1,6 @@
 # 仕訳の版照合の適用手順
 
-試用DBへは2026-11-30に適用済みです。事前調査（1-1〜1-3）、変更SQLの適用、適用後の定義確認と検証SQL、日記帳の保存・一括変更の確認を行いました。3-2（独立した接続での同時実行）は、2026-12-12に試用DBで実施しました（[結果](#試用dbでの実施結果2026-12-12)）。3-1（PostgREST経由）は試用DBでは未実施で、ローカルの検証DBの結果のみです。以下は、ほかの環境へ適用するときの手順として残します。
+試用DBへは2026-11-30に適用済みです。事前調査（1-1〜1-3）、変更SQLの適用、適用後の定義確認と検証SQL、日記帳の保存・一括変更の確認を行いました。3-1（PostgREST経由）と3-2（独立した接続での同時実行）は、2026-12-12に試用DBで実施しました（[3-1の結果](#試用dbでのpostgrest経由の確認2026-12-12)・[3-2の結果](#試用dbでの実施結果2026-12-12)）。以下は、ほかの環境へ適用するときの手順として残します。
 
 ## 1. 適用前の確認
 
@@ -52,6 +52,20 @@ where p.pronamespace = 'public'::regnamespace
 ### 3-1. PostgREST経由での互換性
 
 検証用の会社・未確定期に架空の単純仕訳を作り、アプリと同じロールで `POST /rpc/update_journal_entry` を呼びます。現行アプリと同じ6キー（`p_entry_id`、`p_date`、`p_description`、`p_reference_number`、`p_lines`、`p_supplement`）だけを送ります。期待する結果はHTTP 204で、再取得で変更した摘要を確認できます。続けて、取得した版を `p_expected_updated_at` に文字列で渡す保存と、古い版で `P0001 / ENTRY_MODIFIED` になることを確認します。HTTPの確認は、DOブロックで行うSQLテストとは別に記録します。
+
+#### 試用DBでのPostgREST経由の確認（2026-12-12）
+
+利用者が、試用DBのPostgRESTに、アプリと同じanonキーでPowerShell 7.6の `Invoke-WebRequest` から要求を送った。anonキーは `.env.local` から変数に読み込み、画面には表示していない。試験データは、SQL Editorで固定ID（`5e690000-0000-4000-8000-0000000000f1`〜`f4`）と英字の名前を使い、会社・科目2件・期を作り、`create_journal_entry` で単純仕訳1件を作った。版は `ConvertFrom-Json -DateKind String` で文字列のまま受け取り、マイクロ秒まで保った。
+
+| 手順 | 結果 |
+|---|---|
+| `GET /rest/v1/journal_entries` で仕訳と版を取得 | `updated_at` がマイクロ秒付きの文字列で返った |
+| 版を送らない6キーで `POST /rest/v1/rpc/update_journal_entry` | HTTP 204。再取得で摘要が変わり、版が新しくなった |
+| 再取得した版を `p_expected_updated_at` に文字列で渡して保存 | HTTP 204 |
+| 同じ（古くなった）版を渡して保存 | HTTP 400、`{"code":"P0001","details":null,"hint":null,"message":"ENTRY_MODIFIED"}` |
+| 最終状態 | 摘要は2回目の保存の値で、拒否した保存の値ではない。仕訳履歴（SQL Editorで確認）は `1 CREATE`・`2 UPDATE`・`3 UPDATE` の3版 |
+
+片付けはSQL Editorの `DO` ブロックで、3-2と同じ順序で削除した。
 
 ### 3-2. 独立した接続での同時実行
 
