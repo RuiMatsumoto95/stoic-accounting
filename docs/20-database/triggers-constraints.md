@@ -56,7 +56,7 @@ CSVの受付処理（ADR-0021 段階2）は、対象の競合操作が既存ロ�
 
 通常保存の行ロックとは別に、移行では `journal_entries` → `journal_lines` → `journal_entry_logs` をテーブル単位で `ACCESS EXCLUSIVE` ロックする。`lock_timeout` は3秒。ロック保持中は通常の `SELECT` も待機する。権限の取消と `BASELINE` の追加を同じトランザクションで確定する。`BASELINE` の採番は記録関数内で親仕訳行を `FOR UPDATE` して行う。 [適用手順](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md)
 
-試用DBの PostgreSQL 17.6 では遅延トリガーの実行時にロールが戻っている場合がある。段階2のポリシーはアプリロールの仕訳・明細への `SELECT` を残し、貸借の遅延検査で必要なデータを読めるようにする。実コミットでの確認は検証DB用の手順に記載する。 [2接続の検証](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md#5-独立した2接続の検証)
+試用DBの PostgreSQL 17.6 では遅延トリガーの実行時にロールが戻っている場合がある。段階2のポリシーはアプリロールの仕訳・明細への `SELECT` を残し、貸借の遅延検査で必要なデータを読めるようにする。実コミットでの確認は、2026-12-12に試用DBで行った。`anon` のまま貸借を崩したトランザクションは、コミット時の遅延検査で `DEBIT_CREDIT_MISMATCH` により拒否された（[結果](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md#試用dbでの実施結果2026-12-12)）。 [2接続の検証](../../supabase/manual-migrations/20261203170000_close_journal_write_paths_apply.md#5-独立した2接続の検証)
 
 ## CHECK 制約（23件）
 
