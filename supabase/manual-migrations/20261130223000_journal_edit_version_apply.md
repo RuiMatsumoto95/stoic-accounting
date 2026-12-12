@@ -65,7 +65,7 @@ where p.pronamespace = 'public'::regnamespace
 | 同じ（古くなった）版を渡して保存 | HTTP 400、`{"code":"P0001","details":null,"hint":null,"message":"ENTRY_MODIFIED"}` |
 | 最終状態 | 摘要は2回目の保存の値で、拒否した保存の値ではない。仕訳履歴（SQL Editorで確認）は `1 CREATE`・`2 UPDATE`・`3 UPDATE` の3版 |
 
-片付けはSQL Editorの `DO` ブロックで、3-2と同じ順序で削除した。
+片付けはSQL Editorの `DO` ブロックで、3-2と同じ順序で削除し、会社・科目・期・仕訳・仕訳履歴・旧ログの件数がすべて0であることを確認した。
 
 ### 3-2. 独立した接続での同時実行
 
