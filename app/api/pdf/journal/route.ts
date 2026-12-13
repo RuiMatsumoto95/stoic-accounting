@@ -7,23 +7,20 @@ import { createElement } from 'react'
 import { registerFonts } from '@/lib/pdf/fonts'
 import { getJournalReport } from '@/lib/reports/journal'
 import { JournalDocument } from '@/components/pdf/documents/JournalDocument'
+import { assertJournalSearch, readJournalSearch } from '@/lib/journal-search'
 
 export async function GET(req: NextRequest) {
   const { searchParams } = req.nextUrl
   const periodId   = searchParams.get('periodId')
   const periodName = '' // レポートで対象期のDB名を取得する
-  const dateFrom   = searchParams.get('dateFrom')   ?? ''
-  const dateTo     = searchParams.get('dateTo')     ?? ''
-  const keyword    = searchParams.get('keyword')    ?? ''
-  const accountId  = searchParams.get('accountId')  ?? ''
-  const amountMin  = searchParams.get('amountMin')  ?? ''
-  const amountMax  = searchParams.get('amountMax')  ?? ''
+  const search     = readJournalSearch(searchParams)
 
   if (!periodId) {
     return NextResponse.json({ error: 'periodId is required' }, { status: 400 })
   }
 
   try {
+    assertJournalSearch(search)
     await validateComparisonPeriod(periodId, searchParams.get('prevPeriodId') || null)
     const requestedAccount = searchParams.get('accountId')
     if (requestedAccount) await validateReportAccount(periodId, requestedAccount)
@@ -38,12 +35,7 @@ export async function GET(req: NextRequest) {
     report = await getJournalReport({
       periodId,
       periodName,
-      dateFrom,
-      dateTo,
-      keyword,
-      accountId,
-      amountMin,
-      amountMax,
+      ...search,
     })
   } catch (e) {
     return NextResponse.json(

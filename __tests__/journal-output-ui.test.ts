@@ -136,6 +136,20 @@ describe('画面と出力が共有する確定検索結果', () => {
     expect(renderToStaticMarkup(JournalPrintContent(page.props(JournalPrint)))).toContain('該当する仕訳はありません')
   })
 
+  it('空欄・伝票番号なしをURL・印刷・PDFに反映し、空の条件はURLに載せない', async () => {
+    const page = mount()
+    const blank = { ...EMPTY_SEARCH, descriptionMode: 'empty', referenceNumber: 'none' }
+    await page.props(JournalSearch).onSearch(blank)
+    expect(mocks.read).toHaveBeenLastCalledWith('p', blank, 'c')
+    expect(mocks.replace).toHaveBeenLastCalledWith('/journals?descriptionMode=empty&referenceNumber=none', { scroll: false })
+    const pdf = new URL(page.props(PDFButton).href, 'http://localhost')
+    expect([...pdf.searchParams.keys()]).toEqual(['periodId', 'descriptionMode', 'referenceNumber'])
+    expect(page.props(JournalPrint).data?.conditions).toBe('摘要: 空欄　伝票番号なし')
+    page.props(JournalSearch).onClear()
+    expect(mocks.replace).toHaveBeenLastCalledWith('/journals', { scroll: false })
+    expect(mocks.read).toHaveBeenLastCalledWith('p', EMPTY_SEARCH, 'c')
+  })
+
   it('再取得の失敗で旧出力を無効化し、遅れて返った検索を反映しない', async () => {
     const page = mount()
     await page.props(JournalSearch).onSearch(params)
