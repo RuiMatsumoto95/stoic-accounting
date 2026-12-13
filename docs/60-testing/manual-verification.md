@@ -1,11 +1,28 @@
 ---
 status: 現行
-verified: 2026-12-11 @ 6e72077 # 試用DBで仕訳履歴・固定ID・元帳出力の残項目を利用者が確認
+verified: 2026-12-13 @ eef72ff # 仕訳帳の空欄検索をブラウザーで確認
 code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/journal-query.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql, app/journal-history/page.tsx, lib/journal-history.ts, lib/journal-unchanged.ts, __tests__/journal-history.test.ts, __tests__/journal-fixed-id-pdf.test.ts, __tests__/journal-full-output.test.ts, __tests__/journal-output-ui.test.ts, supabase/manual-migrations/20261204120000_journal_history_read.test.sql, lib/ledger-search.ts, lib/ledger-output.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, lib/pdf/ledger-route.ts, lib/ledger-counterparts.ts, lib/account-master.ts, lib/balance-calculator.ts, lib/toast.tsx, __tests__/ledger-output-ui.test.ts, __tests__/ledger-search-output.test.ts, __tests__/ledger-source-pagination.test.ts, lib/csv-import-jobs.ts, contexts/CsvImportJobsContext.tsx, __tests__/csv-import-jobs.test.ts, __tests__/csv-import-jobs-context.test.ts]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/ledger.md, ../30-features/subsidiary-ledger.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
 
 # ブラウザーでの確認
+
+## 仕訳帳の空欄検索（2026-12-13）
+
+摘要の「空欄を探す」と「伝票番号なし」の検索（`629e095`）を確認した。Claude Codeが、デスクトップアプリ内蔵のブラウザーから、試用DBにつないだローカル起動のアプリ（`next dev`）を操作した。対象は架空の「デフォルト会社」の2024年12月期で、データは変更していない。CIと日本語入力は利用者が確認した。
+
+| 確認 | 結果 |
+| --- | --- |
+| URLからの復元 | `?descriptionMode=empty` を開くと、検索欄が「空欄を探す」になり、「検索中」が表示された。 |
+| 伝票番号なしとの組合せ | 「伝票番号なし」を付けて検索すると、URLは `?descriptionMode=empty&referenceNumber=none` で、空の条件は載らなかった。画面の4件と印刷用の表（`beforeprint` で生成）の4件は、固定IDが一致した。印刷用の表の条件欄は「摘要: 空欄　伝票番号なし」だった。印刷ダイアログ・紙への出力は使っていない。 |
+| 同時指定の拒否 | `?descriptionMode=empty&keyword=x` を開くと、一覧に「仕訳の取得に失敗しました。摘要のキーワードと空欄は同時に指定できません。」と表示された。 |
+| 検索方法の切替とクリア | `?keyword=会議` から「空欄を探す」に切り替えて検索すると、URLは `?descriptionMode=empty` で、キーワードは残らなかった。「クリア」でURLの条件と「検索中」が外れ、全件の表示に戻った。 |
+| PDFのルート | 画面のPDFボタンの要求は `periodId` と `descriptionMode` だけで200だった。空欄と伝票番号なし、伝票番号なし、既存の `keyword` だけの要求は200。空欄とキーワードの同時指定と、`descriptionMode=contains`・`referenceNumber=1` は400で理由を返した。 |
+| PDFの目視 | 画面のボタンで出力した「摘要が空欄」のPDF（1ページ）を開き、条件欄の「摘要: 空欄」、4件、固定ID全桁と入力日時を確認した。固定IDは画面の4件と一致した。摘要の列は固定IDと入力日時だけで、列のずれや文字の重なりはなかった。 |
+| 日本語入力（利用者） | 摘要のキーワード欄で日本語を入力できた。ブラウザーとIMEは報告になかった。 |
+| CI（利用者） | GitHub Actionsの結果は成功だった。 |
+
+未確認：「摘要: 空欄　伝票番号なし」を条件欄に載せたPDFの目視（PDFの応答200と自動テストのみ）、Edge・Google日本語入力での入力、紙への出力。
 
 ## 試用DBでの残項目の確認（2026-12-11）
 
