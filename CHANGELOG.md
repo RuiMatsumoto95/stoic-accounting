@@ -1,5 +1,9 @@
 # 変更履歴
 
+## 2026-12-13（開発時の依存の脆弱性の更新）
+
+- GitHubのDependabot alertsで報告された4件（high 1・moderate 2・low 1）を解消するため、`package-lock.json` だけを更新した。対象はいずれも開発時のみの依存で、本番のバンドルに入る依存は変わっていない。`cross-spawn`（high、Windowsでの引数注入。eslint・shadcn CLI経由）を7.0.6から7.1.2へ、`@typescript-eslint/typescript-estree` 配下の `minimatch`（moderate・low）を11.0.9から11.0.13へ更新した。shadcn CLIの `ts-morph` 配下の `minimatch` 10.2.6（moderate 2件）は、10系に修正版がないため、`package.json` の範囲（`^4.6.0`）内でshadcnを4.23.0から4.24.1へ上げて11.0.13にした。これに伴い、shadcn CLIの依存（`ts-morph`・`@dotenvx/dotenvx` など）も開発時のみの範囲で更新された。アプリが読み込む `shadcn/tailwind.css` は更新前と同一。`npm audit` と `npm audit --omit=dev` はともに0件、`npm test`（1,610件／74ファイル）・`npm run typecheck`・`npm run build` は成功。画面の操作は変わらないため、ブラウザーでの確認はしていない。 [README](README.md#依存関係の脆弱性について2026-12-13-時点)
+
 ## 2026-12-12（仕訳履歴の読み取りRPCの2接続での確認と検索の所要時間）
 
 - 利用者が試用DB（PostgreSQL 17.6）にpsqlの2接続でつなぎ、仕訳履歴の読み取りRPC（`search_journal_entry_histories`・`get_journal_entry_history`）と書き込みRPCの同時実行を確認した。訂正・削除が未コミットの間も、読み取りは待機せず、未コミットの版は見えなかった。全版の続きの取得は、途中で版が追加されても抜けや重複がなかった。削除済みの仕訳は、DELETE版を含めて全版と検索に残った。検索のoffset方式のページ送りは、途中で別の仕訳を訂正すると重複と抜けが起きることを確かめ、仕様上の性質として記録した。版の最も多い会社（6,338版）で検索を計ると、会社全体で216〜454 ms、件数の多いキーワードで65〜315 ms、そのほかの条件は100 ms未満だった。手順は、試用DBの関数本体が `schema.sql` と改行コード以外一致することを確かめてから組み立てた。試験データは固定IDと英字の名前で作り、確認後に削除した。ブラウザーでの計測は未実施。コードとDBの定義は変更していない。 [実施結果](supabase/manual-migrations/20261204120000_journal_history_read_apply.md#試用dbでの実施結果2026-12-12)
