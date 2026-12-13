@@ -2,12 +2,12 @@
 status: 現行
 verified: 2026-12-07 @ 0a2a3bd # 受付中の年度確定の制限を隔離DBで確認
 code: [app/settings/page.tsx, components/settings/DisplaySettings.tsx, components/settings/CompanySettings.tsx, components/settings/CompanyCreateForm.tsx, components/settings/CompanyArchiveList.tsx, components/settings/FiscalPeriodSettings.tsx, components/settings/FiscalPeriodModal.tsx, components/layout/CompanySwitcher.tsx, contexts/CompanyContext.tsx, contexts/FiscalPeriodContext.tsx, lib/company-dirty.ts, lib/display-settings.ts, lib/tax-codes.ts, lib/period-close-state.ts, lib/fiscal-period-operations.ts, actions/company-actions.ts, actions/fiscal-period-actions.ts, lib/company-operations.ts, lib/csv-import-jobs.ts, contexts/CsvImportJobsContext.tsx]
-related: [README.md, journals.md, csv-import.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/security-rls.md]
+related: [README.md, journals.md, csv-import.md, opening-balances.md, ADR-0022, ../20-database/functions-rpc.md, ../20-database/security-rls.md]
 ---
 
 # 設定
 
-`/settings` は、作業中の会社の表示設定、事業者タイプ、会社管理、会計期間管理を扱う。
+`/settings` は、作業中の会社の表示設定、事業者タイプ、仕訳の処理サイクル、会社管理、会計期間管理を扱う。
 
 ## 表示と事業者タイプ
 
@@ -16,6 +16,12 @@ related: [README.md, journals.md, csv-import.md, opening-balances.md, ../20-data
 | 補助科目列と税区分列 | ブラウザーのローカルストレージに保存する。初期値は補助科目列を非表示、税区分列を表示。 |
 | 仕訳日記帳の文字サイズ | 標準13pxと大16pxから選ぶ。初期値は標準。ブラウザーのローカルストレージに保存する。 |
 | 事業者タイプ | この会社の `companies.tax_method` を更新する。免税、簡易課税、本則課税（個別対応方式）、本則課税（一括比例配分方式）の4択。仕訳入力の税区分候補と弥生CSVの税区分変換に使う。 |
+
+## 仕訳の処理サイクル
+
+- 初期状態は未設定。日次・週次・月次、期限方式、猶予日数、適用開始日を指定する。「月次・翌月末まで」は選択ボタンから入力できる。適用開始日は日本時間の翌日以降で、将来予約も含めた最新の適用開始日より後にする。
+- 履歴には適用開始日・サイクル・期限方式・猶予日数・登録日時を適用開始日の新しい順に表示する。事務処理規程に合わせて事前に登録する。設定は追記専用。
+- 保存後に履歴の再取得だけが失敗したときは「保存済み・履歴の再取得に失敗」を表示し、「再取得」で履歴だけを読み直す。再取得が完了するまで追加保存は無効。会社切り替え後は、旧会社の結果を画面や通知へ反映しない。 [受入手順](../../handover/late-entry-phase3-browser-check.md)
 
 ## 会社管理と切り替え
 

@@ -159,6 +159,21 @@ export default function JournalSearch({ accounts, params, onExportCsv, onSearch,
             </div>
 
             {/* ボタン */}
+            <div className="space-y-1">
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={local.lateEntry === 'only'}
+                  onChange={e => set('lateEntry', e.target.checked ? 'only' : '')}
+                />
+                処理期限後の入力
+              </label>
+              {local.lateEntry === 'only' && (
+                <p className="text-xs text-muted-foreground">
+                  日付範囲は現在の取引日で絞ります。当初の取引日で探す場合は仕訳履歴を使います。
+                </p>
+              )}
+            </div>
             <div className="flex gap-2 pt-1">
               <Button size="sm" onClick={() => onSearch(local)}>
                 検索

@@ -13,6 +13,8 @@ export type SearchParams = {
   descriptionMode: string
   /** '' = 指定なし、'none' = 伝票番号のない仕訳 */
   referenceNumber: string
+  /** '' = 指定なし、'only' = 処理期限後の入力 */
+  lateEntry?: string
 }
 
 export const EMPTY_SEARCH: SearchParams = {
@@ -24,6 +26,7 @@ export const EMPTY_SEARCH: SearchParams = {
   accountId: '',
   descriptionMode: '',
   referenceNumber: '',
+  lateEntry: '',
 }
 
 const KEYS = Object.keys(EMPTY_SEARCH) as (keyof SearchParams)[]
@@ -37,7 +40,10 @@ export function readJournalSearch(params: Pick<URLSearchParams, 'get'>): SearchP
 /** 空の条件を省く。PDFのルートが空の keyword を「指定あり」と誤読しないようにする。 */
 export function journalSearchUrlParams(search: SearchParams): URLSearchParams {
   const params = new URLSearchParams()
-  for (const key of KEYS) if (search[key]) params.set(key, search[key])
+  for (const key of KEYS) {
+    const value = search[key]
+    if (value) params.set(key, value)
+  }
   return params
 }
 
@@ -50,6 +56,9 @@ export function assertJournalSearch(search: SearchParams): void {
   }
   if (search.referenceNumber !== '' && search.referenceNumber !== 'none') {
     throw new ValidationError('INVALID_JOURNAL_SEARCH', '伝票番号の検索条件を指定し直してください。')
+  }
+  if (search.lateEntry && search.lateEntry !== 'only') {
+    throw new ValidationError('INVALID_JOURNAL_SEARCH', '処理期限後の入力の検索条件を指定し直してください。')
   }
 }
 

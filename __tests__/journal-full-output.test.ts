@@ -1,14 +1,17 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createElement } from 'react'
+import { cloneElement, createElement, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
+import { renderToBuffer, type DocumentProps } from '@react-pdf/renderer'
 import { JournalPrintContent } from '@/components/journals/JournalPrint'
 import { EMPTY_SEARCH } from '@/components/journals/JournalSearch'
 import { readJournalEntries } from '@/lib/journal-fetch'
 import { buildJournalsCsv } from '@/lib/csv-export'
 import { getJournalReport } from '@/lib/reports/journal'
 import { supabase } from '@/lib/supabase'
+import { JournalDocument } from '@/components/pdf/documents/JournalDocument'
+import { registerFonts } from '@/lib/pdf/fonts'
 
-vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn() } }))
+vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn(), rpc: vi.fn() } }))
 
 const companyId = 'company-a'
 const periodId = 'period-a'
@@ -35,8 +38,31 @@ type Table = 'journal_entries' | 'journal_lines' | 'accounts' | 'fiscal_periods'
 let tables: Record<Table, Row[]>
 let fault: (table: Table, offset: number, rows: Row[]) => { data: Row[] | null; count: number | null; error: unknown } | undefined
 const requests: { table: Table; offset: number; idChunk?: string[] }[] = []
+const monthEndRule = {
+  effective_from: '2026-01-01', cycle: 'MONTHLY', deadline_rule: 'NEXT_MONTH_END', grace_days: 0, created_at: createdAt,
+}
+
+function mockLateEntryRpc(
+  origins: (ids: string[]) => { data: unknown; error: unknown },
+  settings = [monthEndRule],
+) {
+  vi.mocked(supabase.rpc).mockImplementation((name, args) => {
+    const { data, error, count } = name === 'get_company_entry_cycles'
+      ? { data: settings, count: settings.length, error: null }
+      : { ...origins((args as { p_entry_ids: string[] }).p_entry_ids), count: null }
+    const query = {
+      order: () => query, range: () => query, overrideTypes: () => query,
+      then: (resolve: (value: unknown) => unknown) => Promise.resolve({ data, count, error }).then(resolve),
+    }
+    return query as unknown as ReturnType<typeof supabase.rpc>
+  })
+}
+
+const origin = (id: string, date = '2026-03-31', timestamp: string | null = '2026-05-01T00:00:00+09:00') =>
+  ({ entry_id: id, has_origin: true, transaction_date: date, created_at: timestamp })
 
 beforeEach(() => {
+  vi.mocked(supabase.rpc).mockReset()
   tables = {
     journal_entries: [], journal_lines: [], accounts: [parent, child, counter],
     fiscal_periods: [{ id: periodId, company_id: companyId, name: '検証期' }], tax_codes: [],
@@ -106,6 +132,12 @@ function summary(rows: { id: string; debit: number | null; credit: number | null
   return entries
 }
 
+type PdfLayoutNode = { value?: string; children?: PdfLayoutNode[] }
+
+function pdfLayoutText(node: PdfLayoutNode): string {
+  return node.value ?? (node.children ?? []).map(pdfLayoutText).join('')
+}
+
 describe('仕訳帳の全件出力', () => {
   it('500行上限で1,001仕訳と上限を超える複合仕訳をすべて照合できる', async () => {
     const headers = Array.from({ length: 1001 }, (_, index) => header(index, { is_opening_balance: index === 0 }))
@@ -140,6 +172,8 @@ describe('仕訳帳の全件出力', () => {
       return { id: fields[10], debit: fields[6] ? Number(fields[6]) : null, credit: fields[9] ? Number(fields[9]) : null }
     }))
     expect(csvHeader).toContain('固定ID,入力日時')
+    expect(csvHeader).not.toContain('処理期限')
+    expect(supabase.rpc).not.toHaveBeenCalled()
     expect(pdf).toEqual(screen)
     expect(csv).toEqual(screen)
     expect(report.rows.at(-1)?.createdAt).toBe(createdAt)
@@ -234,5 +268,121 @@ describe('仕訳帳の全件出力', () => {
     }
     const result = await readJournalEntries(periodId, { ...EMPTY_SEARCH, accountId: parent.id }, companyId)
     expect(result).toMatchObject({ ok: false, error: expect.any(Error) })
+  })
+})
+
+describe('処理期限後の検索と出力', () => {
+  const params = { ...EMPTY_SEARCH, lateEntry: 'only', dateFrom: '2026-04-01', dateTo: '2026-04-30' }
+
+  it('訂正後も当初の期限を使い、同じ母集団で集計して全出力のIDと期限を一致させる', async () => {
+    const matching = header(0)
+    const second = header(1)
+    const missing = header(2)
+    const unknown = header(3)
+    const outside = header(4)
+    const onTime = header(5)
+    const wrongLine = header(6)
+    const wrongLate = header(7)
+    tables.journal_entries = [matching, second, missing, unknown, outside, onTime, wrongLine, wrongLate]
+    for (const { id } of tables.journal_entries as { id: string }[]) {
+      const matches = id !== wrongLine.id && id !== wrongLate.id
+      tables.journal_lines.push(line(id, 1, 'DEBIT', matches ? 100 : 50, child), line(id, 2, 'DEBIT', 100),
+        line(id, 3, 'CREDIT', matches ? 200 : 150))
+    }
+    mockLateEntryRpc(ids => ({
+      data: ids.map(id => {
+        if (id === missing.id || id === wrongLine.id) return { ...origin(id, '', null), has_origin: false, transaction_date: null }
+        if (id === unknown.id) return origin(id, '2026-03-31', null)
+        if (id === outside.id) return origin(id, '2025-12-31')
+        if (id === onTime.id) return origin(id, '2026-04-01')
+        if (id === second.id) return origin(id, '2026-02-28')
+        return origin(id)
+      }),
+      error: null,
+    }))
+
+    const search = { ...params, accountId: parent.id, amountMin: '100', amountMax: '100' }
+    const screen = await readJournalEntries(periodId, search, companyId)
+    if (!screen.ok) throw screen.error
+    const { entries, accounts, lateEntrySummary } = screen
+    expect(lateEntrySummary).toEqual({ late: 2, missingOrigin: 1, missingInputTimestamp: 1, outOfScope: 1, unconfigured: false })
+    expect(entries[0]).toMatchObject({ date: '2026-04-01', deadlineEvidence: { transactionDate: '2026-03-31', deadline: '2026-04-30' } })
+    expect(entries[0].journal_lines).toHaveLength(3)
+    const expected = new Map([[matching.id, '2026-04-30'], [second.id, '2026-03-31']])
+    expect(new Map(entries.map(entry => [entry.id, entry.deadlineEvidence?.deadline]))).toEqual(expected)
+
+    const report = await getJournalReport({ periodId, periodName: '', ...search })
+    expect(new Map(report.rows.map(row => [row.entryId, row.deadlineEvidence?.deadline]))).toEqual(expected)
+    expect(report.lateEntrySummary).toEqual(lateEntrySummary)
+    registerFonts()
+    let pdf = ''
+    const document = JournalDocument({ report }) as ReactElement<DocumentProps>
+    const buffer = await renderToBuffer(cloneElement(document, {
+      onRender: result => {
+        pdf = pdfLayoutText((result as { _INTERNAL__LAYOUT__DATA_: PdfLayoutNode })._INTERNAL__LAYOUT__DATA_)
+      },
+    }))
+    expect(buffer.subarray(0, 5).toString()).toBe('%PDF-')
+    expect(pdf).toContain('判定不能（当初版なし）1件')
+    const renderedPdf = new Map([...pdf.matchAll(/固定ID ([\w-]+)(?:(?!固定ID )[\s\S])*?処理期限 ([\d-]+)/g)]
+      .map(([, id, deadline]) => [id, deadline]))
+    expect(renderedPdf).toEqual(expected)
+
+    const print = renderToStaticMarkup(createElement(JournalPrintContent, {
+      data: { entries, accounts, conditions: '' }, periodName: '検証期', taxCodes: [],
+    }))
+    const printed = new Map([...print.matchAll(/<tr>(.*?)<\/tr>/g)].flatMap(([, row]) => {
+      const id = row.match(/固定ID ([\w-]+)/)?.[1]
+      const deadline = row.match(/処理期限 ([\d-]+)/)?.[1]
+      return id && deadline ? [[id, deadline] as const] : []
+    }))
+    expect(printed).toEqual(expected)
+
+    const [csvHeader, ...csvRows] = buildJournalsCsv(entries, accounts, true).trimEnd().split('\r\n')
+    expect(csvHeader).toContain('当初の取引日,当初の入力日時,処理期限,判定結果')
+    const values = csvRows.map(row => row.split(','))
+    expect(values).toHaveLength(4)
+    expect(values.every(row => row[13] === '2026/05/01 00:00:00' && row[15] === '期限後')).toBe(true)
+    expect(new Map(values.map(row => [row[10], row[14]]))).toEqual(expected)
+
+    const oldDate = await readJournalEntries(periodId, { ...search, dateFrom: '2026-03-31', dateTo: '2026-03-31' }, companyId)
+    expect(oldDate).toMatchObject({ ok: true, entries: [], lateEntrySummary: { late: 0 } })
+  })
+
+  it('未設定なら検索条件に合う仕訳だけを対象外とし、当初版は取得しない', async () => {
+    const matched = header(0)
+    const rejected = header(1)
+    tables.journal_entries = [matched, rejected]
+    for (const { id } of [matched, rejected]) {
+      tables.journal_lines.push(line(id, 1, 'DEBIT', 100, id === matched.id ? child : counter), line(id, 2, 'CREDIT', 100))
+    }
+    mockLateEntryRpc(() => { throw new Error('当初版の取得は不要') }, [])
+    const result = await readJournalEntries(periodId, { ...params, accountId: parent.id }, companyId)
+    expect(result).toMatchObject({ ok: true, entries: [],
+      lateEntrySummary: { late: 0, missingOrigin: 0, missingInputTimestamp: 0, outOfScope: 1, unconfigured: true } })
+    expect(supabase.rpc).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['正常', '別ID', '重複', '欠落', 'RPCエラー'])('当初版を100件ずつ取得し、各要求の集合を照合する（%s）', async kind => {
+    const fixtures = Array.from({ length: 102 }, (_, index) => header(index))
+    tables.journal_entries = fixtures
+    for (const { id } of fixtures) tables.journal_lines.push(line(id, 1, 'DEBIT', 100), line(id, 2, 'CREDIT', 100))
+    const sizes: number[] = []
+    mockLateEntryRpc(ids => {
+      sizes.push(ids.length)
+      if (ids.length === 100 || kind === '正常') return { data: ids.map(id => origin(id)).reverse(), error: null }
+      if (kind === 'RPCエラー') return { data: null, error: { code: 'P0001', message: 'ENTRY_CYCLE_SCOPE_MISMATCH' } }
+      const replacement = kind === '別ID' ? 'other' : ids[0]
+      return { data: kind === '欠落' ? [origin(ids[0])] : [origin(ids[0]), origin(replacement)], error: null }
+    })
+    const result = await readJournalEntries(periodId, params, companyId)
+    expect(sizes).toEqual([100, 2])
+    if (kind === '正常') {
+      if (!result.ok) throw result.error
+      expect(result.entries.map(entry => entry.id)).toEqual(fixtures.map(entry => entry.id))
+    } else {
+      if (result.ok) throw new Error('異常な応答が採用された')
+      expect(result.error).toMatchObject({ message: expect.stringMatching(/一致しません/) })
+    }
   })
 })

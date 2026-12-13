@@ -34,6 +34,11 @@ describe('仕訳帳の検索条件のURL', () => {
     expect(params.toString()).toBe('dateFrom=2026-04-01&descriptionMode=empty&referenceNumber=none')
     expect(readJournalSearch(params)).toEqual(search)
     expect(journalSearchUrlParams(EMPTY_SEARCH).toString()).toBe('')
+    const late = readJournalSearch(new URLSearchParams('lateEntry=only'))
+    expect(late.lateEntry).toBe('only')
+    expect(journalSearchUrlParams(late).toString()).toBe('lateEntry=only')
+    expect(() => assertJournalSearch(late)).not.toThrow()
+    expect(() => assertJournalSearch({ ...late, lateEntry: 'invalid' })).toThrow('処理期限後の入力')
   })
 })
 

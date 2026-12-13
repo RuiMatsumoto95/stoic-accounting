@@ -150,6 +150,31 @@ describe('画面と出力が共有する確定検索結果', () => {
     expect(mocks.read).toHaveBeenLastCalledWith('p', EMPTY_SEARCH, 'c')
   })
 
+  it('期限後検索の確定結果と集計を出力に渡し、取得失敗後は旧一覧だけを維持する', async () => {
+    const page = mount()
+    const late = { ...EMPTY_SEARCH, lateEntry: 'only' }
+    const item = { ...matching, deadlineEvidence: {
+      transactionDate: '2026-03-31', createdAt: '2026-05-01T00:00:00+09:00', deadline: '2026-04-30',
+    } }
+    const lateEntrySummary = { late: 1, missingOrigin: 2, missingInputTimestamp: 3, outOfScope: 4, unconfigured: false }
+    mocks.read.mockResolvedValueOnce({ ...success([item]), lateEntrySummary })
+    await page.props(JournalSearch).onSearch(late)
+    expect(page.props(JournalList).entries).toEqual([item])
+    expect(page.props(JournalPrint).data?.entries).toEqual([item])
+    expect(page.props(JournalPrint).data?.conditions).toContain('判定不能（当初版なし）2件')
+    expect(page.props(PDFButton).href).toContain('lateEntry=only')
+    page.props(JournalSearch).onExportCsv?.()
+    expect(mocks.csv).toHaveBeenCalledWith([item], [], true)
+
+    mocks.read.mockResolvedValueOnce({ ok: false, error: new Error('当初版を取得できません') })
+    await page.props(JournalSearch).onSearch({ ...late, keyword: '再検索' })
+    expect(page.props(JournalList).entries).toEqual([item])
+    expect(page.props(JournalPrint).data).toBeNull()
+    expect(page.props(PrintButton).disabled).toBe(true)
+    expect(page.props(PDFButton).disabled).toBe(true)
+    expect(page.props(JournalSearch).onExportCsv).toBeUndefined()
+  })
+
   it('再取得の失敗で旧出力を無効化し、遅れて返った検索を反映しない', async () => {
     const page = mount()
     await page.props(JournalSearch).onSearch(params)

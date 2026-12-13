@@ -37,6 +37,7 @@ import PeriodClosedNotice from '@/components/PeriodClosedNotice'
 import { isPeriodClosed } from '@/lib/period-close-state'
 import { entryToInlineDraft, isSimpleEntry, type InlineDraft } from '@/lib/journal-duplicate'
 import { applyJournalFetch, applySavedJournalInputTimestamp, classifyF5, commitEntry, isLatestFetch, shouldApplyReload } from '@/lib/journal-order'
+import { journalLateEntrySummaryLabels, type JournalLateEntrySummary } from '@/lib/journal-late-entry'
 
 type JournalOutput = {
   companyId: string
@@ -45,6 +46,7 @@ type JournalOutput = {
   entries: JournalEntryWithLines[]
   accounts: JournalAccount[]
   accountName: string
+  lateEntrySummary?: JournalLateEntrySummary
 }
 
 function JournalsContent() {
@@ -168,7 +170,7 @@ function JournalsContent() {
       const result = await readJournalEntries(periodId, params, companyId)
       if (!isCurrentRequest()) return false
       if (!result.ok) {
-        console.error(result.error)
+        console.error('仕訳の取得に失敗しました', isAppError(result.error) ? result.error.code : ERROR_CODES.DB_QUERY_FAILED.code)
         const reason = result.error instanceof Error ? result.error.message : '保存済みの仕訳を読み込めませんでした。'
         setListState(current => ({ ...current, fetchError: reason }))
         return false
@@ -181,7 +183,10 @@ function JournalsContent() {
       // 取得中の移動と保存中の仮行を尊重する。確定一覧にはDBから届いた行だけを入れる。
       const viewport = reload && list ? list.captureViewport() : null
       const keepIds = new Set(pendingIdsRef.current)
-      const output = { companyId, periodId, params, entries: result.entries, accounts: result.accounts, accountName: result.accountName }
+      const output = {
+        companyId, periodId, params, entries: result.entries, accounts: result.accounts,
+        accountName: result.accountName, lateEntrySummary: result.lateEntrySummary,
+      }
       setListState(current => ({
         companyId,
         periodId,
@@ -569,7 +574,7 @@ function JournalsContent() {
     && output.params === searchParams && !fetching && !fetchError && pendingWrites === 0 && pendingIdsRef.current.size === 0
   const confirmed = outputReady ? output : null
 
-  const buildPrintConditions = ({ params, accountName }: JournalOutput): string => {
+  const buildPrintConditions = ({ params, accountName, lateEntrySummary }: JournalOutput): string => {
     const parts: string[] = []
     if (params.dateFrom || params.dateTo) {
       const from = params.dateFrom.replaceAll('-', '/')
@@ -580,6 +585,7 @@ function JournalsContent() {
     parts.push(...journalBlankConditionLabels(params))
     if (accountName) parts.push(`科目: ${accountName}`)
     if (params.amountMin || params.amountMax) parts.push(`金額: ${params.amountMin}〜${params.amountMax}`)
+    if (lateEntrySummary) parts.push('処理期限後の入力', ...journalLateEntrySummaryLabels(lateEntrySummary))
     return parts.join('　')
   }
 
@@ -632,10 +638,20 @@ function JournalsContent() {
         <JournalSearch
           accounts={accounts}
           params={searchParams}
-          onExportCsv={confirmed?.entries.length ? () => exportJournalsToCsv(confirmed.entries, confirmed.accounts) : undefined}
+          onExportCsv={confirmed && (confirmed.entries.length > 0 || confirmed.lateEntrySummary)
+            ? () => {
+              if (confirmed.lateEntrySummary) exportJournalsToCsv(confirmed.entries, confirmed.accounts, true)
+              else exportJournalsToCsv(confirmed.entries, confirmed.accounts)
+            }
+            : undefined}
           onSearch={handleSearch}
           onClear={handleClear}
         />
+        {confirmed?.lateEntrySummary && (
+          <p role="status" className="mb-3 text-sm">
+            {journalLateEntrySummaryLabels(confirmed.lateEntrySummary).join('／')}
+          </p>
+        )}
       </div>
 
       {selectedIds.size > 0 && !showForm && (

@@ -2,6 +2,7 @@ import { getAllPeriods } from '@/lib/fiscal-period'
 import DisplaySettings from '@/components/settings/DisplaySettings'
 import FiscalPeriodSettings from '@/components/settings/FiscalPeriodSettings'
 import CompanySettings from '@/components/settings/CompanySettings'
+import EntryCycleSettings from '@/components/settings/EntryCycleSettings'
 import { getCompanyCookieId } from '@/lib/company-server'
 import { supabase } from '@/lib/supabase'
 
@@ -16,6 +17,7 @@ export default async function SettingsPage() {
       <h1 className="text-2xl font-bold">設定</h1>
       <DisplaySettings />
       <CompanySettings />
+      <EntryCycleSettings />
       <FiscalPeriodSettings initialPeriods={periods} />
     </div>
   )

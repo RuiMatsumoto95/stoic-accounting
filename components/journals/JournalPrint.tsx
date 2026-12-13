@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom'
 import type { JournalEntryWithLines } from './JournalForm'
 import { expandEntry } from '@/lib/journal-paging'
 import { formatJournalTimestamp } from '@/lib/journal-metadata'
+import { journalDeadlineLabels } from '@/lib/journal-late-entry'
 import { journalAccountName, type JournalAccount } from '@/lib/journal-query'
 import type { TaxCode } from '@/lib/tax-codes'
 import styles from './journal-print.module.css'
@@ -54,6 +55,9 @@ export function JournalPrintContent({ data, periodName, taxCodes }: {
                   {isFirstRow && <div>{entry.is_opening_balance && '[期首] '}{entry.description}</div>}
                   <div className={styles.metadata}>固定ID {entry.id}</div>
                   {isFirstRow && <div className={styles.metadata}>入力日時 {formatJournalTimestamp(entry.created_at)}</div>}
+                  {isFirstRow && entry.deadlineEvidence && journalDeadlineLabels(entry.deadlineEvidence).map(label => (
+                    <div key={label} className={styles.metadata}>{label}</div>
+                  ))}
                 </td>
               </tr>
             )))}

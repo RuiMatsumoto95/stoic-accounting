@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-13 @ 629e095 # 摘要の空欄・伝票番号なしの検索を実装と照合
+verified: 2026-12-13 @ f42de59 # 処理期限後の入力の検索・出力を実装と照合
 code: [app/journals/page.tsx, app/globals.css, components/journals, lib/journal-fetch.ts, lib/journal-query.ts, lib/journal-search.ts, lib/blank-text.ts, lib/report-pagination.ts, lib/journal-order.ts, lib/journal-paging.ts, lib/journal-cell-shortcuts.ts, lib/inline-form-navigation.ts, lib/journal-duplicate.ts, lib/journal-lines.ts, lib/ime-free-input.ts, lib/date-input.ts, lib/account-search.ts, lib/amount-sync.ts, lib/reference-number.ts, lib/journal-save.ts, lib/journal-unchanged.ts, lib/csv-export.ts, lib/tax-codes.ts, lib/reports/journal.ts, app/api/pdf/journal/route.ts, components/pdf/documents/JournalDocument.tsx, components/pdf/PDFButton.tsx, components/print/PrintButton.tsx, components/OpeningBalanceImpactNotice.tsx, components/PeriodClosedNotice.tsx, supabase/schema.sql, lib/journal-metadata.ts, contexts/CsvImportJobsContext.tsx, lib/use-journal-edit-save.ts]
 related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/triggers-constraints.md]
 ---
@@ -28,6 +28,12 @@ related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.m
 - DB取得と出力は日付 → 伝票番号（数値順・空欄は最後）→ 作成日時 → IDの昇順。新規保存・編集・一括変更後は現在の条件で再取得し、画面では結果に残る行の位置を可能な範囲で保つ。検索やF5で取得順に並び直す。
 - 通常は最大12表示行を表示する。複合仕訳の明細は、借方・貸方をそれぞれ行番号順にそろえて並べる。1仕訳の明細を表示範囲の境界で分割せず、13行以上の仕訳もまとめて表示する。
 - 一覧の右端のボタンで、仕訳ごとの補足を開閉する。補足は仕訳単位で、検索条件には含まれない。
+
+### 処理期限後の入力
+
+- 「処理期限後の入力」を指定すると、仕訳を `CREATE`／`CSV_IMPORT` の当初の取引日・入力日時と、その取引日の時点で有効だった設定で判定する。現在の取引日を訂正しても判定に使う日付は維持される。日記帳の日付範囲は現在の取引日で絞り込む。当初の日付から探す場合は仕訳履歴を使う。
+- 科目・明細金額を含む他の検索条件をすべて満たす仕訳を母集団とし、固定IDごとに期限後、判定不能（当初版なし／入力日時が不明）、対象外を集計する。設定が空なら母集団を対象外に数え、「処理サイクル未設定」を表示する。取得に失敗した場合は前回の一覧を維持し、出力を無効にして再取得を案内する。
+- 期限後の行は「期限後」と表示し、補足を開くと当初の取引日・入力日時・処理期限を確認できる。通常検索では処理サイクルや当初版を取得せず、判定を行わない。 [設計](../40-decisions/ADR-0022-late-journal-entry-search.md)
 
 ## 訂正・複製・削除
 
@@ -68,6 +74,8 @@ related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.m
 印刷、PDF、CSVには固定IDの全桁と入力日時を含める。印刷とPDFの固定IDは摘要の下に表示し、同じ行の摘要と固定IDを改ページで分けない。複合仕訳のPDFでは継続明細行にも固定IDを表示する。
 
 仕訳の保存・取得が完了するまで出力ボタンは無効になる。取得失敗時は画面から再取得できる。読み込み中や失敗時にCtrl+Pを押すと、印刷には再取得の案内だけが表示される。CSV・印刷は取得済みの確定一覧を使用し、PDFは生成時点のデータを取り直す。媒体間の内容は、出力の間に仕訳や科目マスターが変更されていない状態で照合する。
+
+期限後検索では、印刷・PDFの条件欄に検索条件と判定の集計を表示し、摘要の下に当初の取引日・入力日時・処理期限を添える。CSVには判定根拠と判定結果を列として追加し、複合仕訳は明細行ごとに繰り返す。期限後検索が0件でも見出し付きのCSVを出力できる。通常検索のCSVは従来の列構成。 [受入手順](../../handover/late-entry-phase3-browser-check.md)
 
 ## 制約
 

@@ -3,6 +3,7 @@ import { getCompanyIdByPeriod } from '@/lib/company-scope'
 import { journalAccountName, queryJournalEntries } from '@/lib/journal-query'
 import { expandEntry } from '@/lib/journal-paging'
 import { getAllTaxCodes, type TaxCode } from '@/lib/tax-codes'
+import type { JournalDeadlineEvidence, JournalLateEntrySummary } from '@/lib/journal-late-entry'
 
 export function resolveTaxCodeLabel(
   taxCodes: readonly Pick<TaxCode, 'id' | 'short_name' | 'name'>[],
@@ -19,6 +20,7 @@ export type JournalDisplayRow = {
   entryId: string
   date: string
   createdAt?: string | null
+  deadlineEvidence?: JournalDeadlineEvidence
   referenceNumber: string | null
   description: string
   isOpeningBalance: boolean
@@ -41,6 +43,7 @@ export interface JournalReport {
     accountName: string
   }
   rows: JournalDisplayRow[]
+  lateEntrySummary?: JournalLateEntrySummary
 }
 
 export async function getJournalReport({
@@ -54,6 +57,7 @@ export async function getJournalReport({
   amountMax = '',
   descriptionMode = '',
   referenceNumber = '',
+  lateEntry = '',
 }: {
   periodId: string
   periodName: string
@@ -65,12 +69,13 @@ export async function getJournalReport({
   amountMax?: string
   descriptionMode?: string
   referenceNumber?: string
+  lateEntry?: string
 }): Promise<JournalReport> {
   const companyId = await getCompanyIdByPeriod(periodId)
   periodName = (await getReportPeriod(periodId)).name
-  const [taxCodes, { entries, accounts, accountName }] = await Promise.all([
+  const [taxCodes, { entries, accounts, accountName, lateEntrySummary }] = await Promise.all([
     getAllTaxCodes(),
-    queryJournalEntries(companyId, periodId, { dateFrom, dateTo, keyword, accountId, amountMin, amountMax, descriptionMode, referenceNumber }),
+    queryJournalEntries(companyId, periodId, { dateFrom, dateTo, keyword, accountId, amountMin, amountMax, descriptionMode, referenceNumber, lateEntry }),
   ])
   const accountMap = new Map(accounts.map(account => [account.id, account]))
 
@@ -81,6 +86,7 @@ export async function getJournalReport({
       entryId: entry.id,
       date: entry.date,
       createdAt: entry.created_at,
+      deadlineEvidence: entry.deadlineEvidence,
       referenceNumber: entry.reference_number === null ? null : String(entry.reference_number),
       description: entry.description,
       isOpeningBalance: entry.is_opening_balance,
@@ -92,5 +98,5 @@ export async function getJournalReport({
       creditTaxCode: resolveTaxCodeLabel(taxCodes, creditLine?.tax_code ?? null),
     })))
 
-  return { periodName, filters: { dateFrom, dateTo, keyword, descriptionMode, referenceNumber, accountName }, rows }
+  return { periodName, filters: { dateFrom, dateTo, keyword, descriptionMode, referenceNumber, accountName }, rows, lateEntrySummary }
 }
