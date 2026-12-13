@@ -1,5 +1,9 @@
 # 変更履歴
 
+## 2026-12-13（仕訳履歴の検索のブラウザーでの所要時間）
+
+- 利用者が、試用DB（PostgreSQL 17.6）につないだローカル起動のアプリで、`/journal-history` の検索RPC（`search_journal_entry_histories`）の時間をChromeのネットワークパネルで計った。対象は2026-12-12と同じ会社（6,338版）。会社全体・1か月・一致しないキーワード・件数の多いキーワード・伝票番号・固定ID・最終ページ・会社全体の終わり近く（offset 6,287）を各3回計り、件数はpsqlの計測と一致した。応答待ちは、0件のキーワード検索の1回（1.03秒）を除くと45〜652 msだった。条件を変えた最初の1回が遅いことが多く、会社全体の条件は130〜420 msの幅でばらついた。`pg_stat_statements` で、この1.03秒と2026-12-12のT3の1,392 msはどちらもDBの中での実行時間で、ディスクの読み込みは0、T3は一時ファイルも使っていないことを確かめた。原因は特定していない。2026-12-12の件数の多いキーワード（M3b）の選び方の説明を、実際の選び方（摘要の先頭2文字ごとの仕訳数が最多のもの）に直した。改善の方針は未決定で、コードとDBの定義は変更していない。 [実施結果](supabase/manual-migrations/20261204120000_journal_history_read_apply.md#ブラウザーでの検索所要時間2026-12-13)
+
 ## 2026-12-13（開発時の依存の脆弱性の更新）
 
 - GitHubのDependabot alertsで報告された4件（high 1・moderate 2・low 1）を解消するため、`package-lock.json` だけを更新した。対象はいずれも開発時のみの依存で、本番のバンドルに入る依存は変わっていない。`cross-spawn`（high、Windowsでの引数注入。eslint・shadcn CLI経由）を7.0.6から7.1.2へ、`@typescript-eslint/typescript-estree` 配下の `minimatch`（moderate・low）を11.0.9から11.0.13へ更新した。shadcn CLIの `ts-morph` 配下の `minimatch` 10.2.6（moderate 2件）は、10系に修正版がないため、`package.json` の範囲（`^4.6.0`）内でshadcnを4.23.0から4.24.1へ上げて11.0.13にした。これに伴い、shadcn CLIの依存（`ts-morph`・`@dotenvx/dotenvx` など）も開発時のみの範囲で更新された。アプリが読み込む `shadcn/tailwind.css` は更新前と同一。`npm audit` と `npm audit --omit=dev` はともに0件、`npm test`（1,610件／74ファイル）・`npm run typecheck`・`npm run build` は成功。画面の操作は変わらないため、ブラウザーでの確認はしていない。 [README](README.md#依存関係の脆弱性について2026-12-13-時点)
