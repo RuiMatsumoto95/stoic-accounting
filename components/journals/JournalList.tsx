@@ -12,6 +12,7 @@ import { getJournalWindow, resolveTopEntryIndex, slideJournalWindow, jumpJournal
 import { getJournalCellInitialInput, shouldBubbleJournalCtrlDown, type JournalInitialInput } from '@/lib/journal-cell-shortcuts'
 import { isSimpleEntry } from '@/lib/journal-duplicate'
 import { formatJournalTimestamp, journalFixedId } from '@/lib/journal-metadata'
+import { journalDeadlineLabels } from '@/lib/journal-late-entry'
 import FixedJournalId from './FixedJournalId'
 import { isJournalEntryUnchanged } from '@/lib/journal-unchanged'
 import { NAV_COLS, JOURNAL_HEADERS, JOURNAL_GRID_STYLE, journalCellStyle, journalFragmentStyle, type NavCol } from './journal-grid'
@@ -506,6 +507,11 @@ const JournalList = forwardRef<JournalListHandle, Props>(
                               <div role="cell" className={styles.metadata}>
                                 <FixedJournalId id={fixedId} inputTimestamp={inputTimestamp} />
                                 {fixedId && <span>入力日時 {inputTimestamp}</span>}
+                                {entry.deadlineEvidence && (
+                                  <span className="rounded border border-amber-400 px-1 text-amber-800 dark:text-amber-200">
+                                    期限後
+                                  </span>
+                                )}
                                 {entry.inputTimestampStatus === 'error' && <span className="no-print" role="status">
                                   保存済み・入力日時の取得に失敗{' '}
                                   <button type="button" className="underline" onDoubleClick={event => event.stopPropagation()}
@@ -515,6 +521,11 @@ const JournalList = forwardRef<JournalListHandle, Props>(
                               <div id={`journal-supplement-${entry.id}`}
                                 className={`${styles.cell} ${styles.secondary} ${styles.supplement} ${isOpen ? '' : styles.closed}`} title={entry.supplement ?? ''}>
                                 {entry.supplement}
+                                {entry.deadlineEvidence && (
+                                  <div className={styles.deadlineEvidence}>
+                                    {journalDeadlineLabels(entry.deadlineEvidence).map(label => <span key={label}>{label}</span>)}
+                                  </div>
+                                )}
                               </div>
                             </div>
                             <div role="cell" className={`${styles.actions} no-print`} style={journalCellStyle('actions')}>
@@ -524,7 +535,8 @@ const JournalList = forwardRef<JournalListHandle, Props>(
                                 </>
                               )}
                               <button type="button" className={`${styles.actionButton} ${styles.toggle}`}
-                                aria-label={entry.supplement ? '補足を開閉（補足あり）' : '補足を開閉'} aria-expanded={isOpen} aria-controls={`journal-supplement-${entry.id}`}
+                                aria-label={entry.deadlineEvidence ? '補足と処理期限の根拠を開閉'
+                                  : entry.supplement ? '補足を開閉（補足あり）' : '補足を開閉'} aria-expanded={isOpen} aria-controls={`journal-supplement-${entry.id}`}
                                 onClick={e => { e.stopPropagation(); toggleSupplement(entry.id) }}>
                                 <svg width="10" height="6" viewBox="0 0 10 6" aria-hidden="true"><path d={isOpen ? 'M1 5 L5 1 L9 5' : 'M1 1 L5 5 L9 1'} fill="none" stroke="#3f3f46" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
                                 {entry.supplement && <span aria-hidden="true" className={styles.supplementMark} />}

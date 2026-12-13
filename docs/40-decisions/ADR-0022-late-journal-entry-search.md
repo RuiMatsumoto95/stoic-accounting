@@ -2,13 +2,13 @@
 status: 提案
 decided: 2026-12-13
 verified: 2026-12-13 @ 854a2b4 # 現行定義の確認時点。フェーズ2の検証結果は適用手順に記録
-code: [supabase/schema.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261213180000_company_entry_cycles.sql, supabase/manual-migrations/20261213180000_company_entry_cycles.test.sql, app/api/pdf/journal/route.ts, app/journals/page.tsx, lib/journal-query.ts, lib/journal-search.ts, lib/journal-history.ts, lib/reports/journal.ts, lib/csv-export.ts, lib/entry-cycle.ts, __tests__/entry-cycle.test.ts]
+code: [supabase/schema.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261213180000_company_entry_cycles.sql, supabase/manual-migrations/20261213180000_company_entry_cycles.test.sql, app/api/pdf/journal/route.ts, app/journals/page.tsx, app/settings/page.tsx, components/settings/EntryCycleSettings.tsx, lib/entry-cycle-rpc.ts, lib/use-entry-cycle-settings.ts, lib/journal-query.ts, lib/journal-search.ts, lib/journal-history.ts, lib/journal-late-entry.ts, lib/reports/journal.ts, lib/csv-export.ts, lib/entry-cycle.ts, __tests__/entry-cycle.test.ts]
 related: [README.md, ADR-0004, ADR-0018, ADR-0019, ADR-0021, ../30-features/journal-history.md, ../30-features/journals.md, ../50-operations/db-change-procedure.md, ../../handover/denshi-gap-report.md]
 ---
 
 # ADR-0022 通常の処理期間を過ぎた仕訳入力を抽出する
 
-`decided` は提案の記録日。フェーズ2で初回設定の適用日を決定し、DB変更SQL・テスト、期限計算と判定の純粋関数を用意した。試用DBへは2026-12-13に適用した。検索・画面・出力はフェーズ3で行う。 [適用手順と検証記録](../../supabase/manual-migrations/20261213180000_company_entry_cycles_apply.md)
+`decided` は提案の記録日。フェーズ2で初回設定の適用日を決定し、DB変更SQL・テスト、期限計算と判定の純粋関数を用意した。試用DBへは2026-12-13に適用した。フェーズ3で設定画面、検索、一覧と各出力に接続した。ブラウザー受入は確認待ち。 [適用手順と検証記録](../../supabase/manual-migrations/20261213180000_company_entry_cycles_apply.md)・[フェーズ3の受入手順](../../handover/late-entry-phase3-browser-check.md)
 
 ## 背景
 
@@ -69,13 +69,17 @@ related: [README.md, ADR-0004, ADR-0018, ADR-0019, ADR-0021, ../30-features/jour
 - 母集団は、期限後の条件を外し、会社・期・現行日付・摘要・伝票番号・科目・明細金額など現在の他の検索条件をすべて満たす現行仕訳。科目と金額は同じ明細に適用する。母集団のうち期限後の固定IDを抽出し、同じ母集団から判定不能を「当初版なし」「入力日時が不明」に分けて集計し、対象外も別に数える。会社の設定が空なら未設定も表示する。
 - 訂正や削除の行為は既存の訂正・削除履歴で扱う。削除済みの仕訳は履歴画面の日付範囲から探す。固定IDは入力せず、候補を開いて当初の版の取引日・入力日時と、設定履歴から求めた当時の期限を照合する。削除済み用の専用フィルターは初版の範囲外とする。
 
-## 実装の見取り図
+## 実装
 
 1. `lib/entry-cycle.ts` に設定の選択・期限計算・判定を行う純粋関数を置く。日記帳とPDFから同じ関数を使う。
 2. `get_journal_entry_origins` で、現在の会社・期に属する固定IDの当初版を一括取得する。1回あたり重複・NULLのない固定IDを1〜100件受け付ける。現在の仕訳と版の会社・期・固定IDを照合し、一致する `CREATE`／`CSV_IMPORT` のうち版番号が最小のものを選ぶ。固定ID、当初版の有無、当初の取引日・入力日時に絞り、当初版が欠けるIDも含めて要求順に返す。他社・別期・存在しないIDが混ざる場合は要求全体を拒否する。取得失敗は日記帳でもエラーとして扱う。
 3. `lib/journal-search.ts` に `lateEntry=only` の読取り・検証・URL組み立てを追加する。`lib/journal-query.ts` では空欄検索と同様に、ヘッダー取得後・明細取得前に判定する。期限後指定時に科目・金額条件があれば、判定不能・対象外の候補も明細まで照合して件数に入れる。出力する仕訳の明細は既存どおり全明細とする。
 4. 日記帳の期限後行に印を付け、画面・印刷・PDF・CSVで、固定IDごとに当初の取引日・入力日時・処理期限を示す。日付訂正後も現行の取引日と判定に使った取引日は区別できる欄名にする。一覧・印刷・PDFの条件欄に処理期限後の入力と判定不能・対象外の件数を表示する。CSVは既存の明細表の形式で判定根拠を列に出す。同じ会計期に複数の設定が混在する場合も、各行から期限を確認できるようにする。
 5. 画面・印刷・PDF・CSVの照合単位は固定IDの件数。複合仕訳が複数行に展開されても1件とする。PDFは生成時に再取得するため、同一の検索条件とデータ状態で固定IDおよび処理期限を照合する。
+
+当初版取得・判定・根拠の表示とCSVの追加列は `lateEntry=only` の検索に限る。通常の一覧にも期限後の印を出す機能は将来の拡張候補とする。設定が空の会社では当初版を取得せず、他の検索条件に合う仕訳を対象外として数える。各RPCバッチの結果は要求した固定IDの集合と照合する。
+
+設定の保存は共通クライアントから書き込みRPCへのPOSTを使う。PostgRESTの既定の分離レベルは `READ COMMITTED` で、DB側でも保存時に検査する。設定保存と履歴の再取得は別の結果として扱う。現在の試用DB経由での保存はブラウザー受入で確認する。 [PostgRESTのトランザクション](https://docs.postgrest.org/en/stable/references/transactions.html)
 
 ## フェーズ2以降のテストと受入条件
 
@@ -84,9 +88,9 @@ related: [README.md, ADR-0004, ADR-0018, ADR-0019, ADR-0021, ../30-features/jour
 | 暦と期限 | 3月31日→4月30日、平年2月28日→3月31日、うるう年2月29日→3月31日。月曜と日曜の境界、年越し、猶予0、JSTの期限翌日0時の直前・直後。各固定日数上限は受理し、上限+1、負数、翌月末に日数を加える設定、非月次の翌月末は拒否する。月末やうるう年で暦の2か月の上限日を照合する。 |
 | 設定と権限 | 最新設定より前・同日、JSTの今日以前、適用開始日の重複を拒否する。会社ごとに同日の設定を持てる。同じ会社への並行保存を確認する。RLS・表の直接権限、RPCの実行権限、会社・期・対象IDの不一致をアプリロールで確認する。初回については採用案の日付制約と同時保存を確認する。 |
 | 版と検索・出力 | 固定日時で3月31日付を5月1日（JST）に登録し、4月へ訂正しても期限4月30日と期限後の判定が変わらない。新規とCSV本登録、未設定・適用前、当初版が欠ける仕訳、入力日時NULL、取得失敗を確認する。現行取引日と履歴の当初取引日それぞれの検索を確認する。科目・金額を組み合わせ、期限後・判定不能・対象外を同じ母集団で数える。画面・印刷・PDF・CSVで固定IDの件数、IDの集合、各IDの期限を照合する。URLの往復と不正な条件を確認し、PDFは400を返す。 |
-| ブラウザー・架空データ | 未設定と設定履歴、設定の保存を確認する。架空の未確定期で、実行時点ですでに期限が過ぎていて設定が適用される取引日を選ぶ。同じ期の中で、訂正後の取引日を基準にすれば期限内になる日も用意する。案Aで新規設定だけを使う場合は、事前に有効になる設定を準備するか、過去に始まった設定を持つ隔離検証用データを使う。登録→取引日を訂正→削除前に一覧・印刷・PDF・CSVを照合→削除→固定IDを入力せず履歴の日付範囲から当初版を確認する。履歴候補一覧が訂正後の日付を表示しても、当初版と設定履歴から当初の期限後入力を照合できれば合格。 |
+| ブラウザー・架空データ | 通常の設定保存と履歴の表示を確認する。過去日から適用される日次設定は試験専用の会社・期に用意し、期限後と期限内の架空の仕訳を登録する。期限後の仕訳を訂正し、削除前に一覧・印刷・PDF・CSVを照合する。削除後は固定IDを入力せず履歴の日付範囲から当初版を開き、当時の期限と照合できれば合格。試験データの直接操作は通常の保存試験と区別する。 |
 
-フェーズ3に進む前に利用者の確認を得る。
+フェーズ3のブラウザー受入は2026-12-13に利用者が実施した（Chrome・日本語入力）。日次の過去設定と当初版の欠落は専用の架空会社・期で直接INSERT・直接DELETEにより用意し、通常の保存経路で確認した結果とは区別する。固定日時の月次テストは自動テストとして記録する。結果と未確認の範囲は受入手順の記録にある。 [受入手順](../../handover/late-entry-phase3-browser-check.md)
 
 ## 試用DBの読み取り確認 SQL
 

@@ -178,6 +178,14 @@
   padding-left: 1.5em;
 }
 
+.deadlineEvidence {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 0.75em;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .closed {
   display: none;
 }

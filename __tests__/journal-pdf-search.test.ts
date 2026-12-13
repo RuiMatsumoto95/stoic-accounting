@@ -43,6 +43,7 @@ describe('仕訳日記帳PDFの検索条件', () => {
     ['descriptionMode=empty&keyword=%E5%AE%B6%E8%B3%83', '摘要のキーワードと空欄は同時に指定できません。'],
     ['descriptionMode=contains', '摘要の検索方法を指定し直してください。'],
     ['referenceNumber=1', '伝票番号の検索条件を指定し直してください。'],
+    ['lateEntry=invalid', '処理期限後の入力の検索条件を指定し直してください。'],
   ])('%s はレポートを作らず400で理由を返す', async (query, message) => {
     const response = await request(`periodId=p&${query}`)
     expect(response.status).toBe(400)

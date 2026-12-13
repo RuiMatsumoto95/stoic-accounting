@@ -18,6 +18,7 @@ import { getTaxMethod, getAllTaxCodes, filterTaxCodes, TaxMethod, TaxCode } from
 import { ERROR_CODES, isAppError } from '@/lib/errors'
 import { useToast } from '@/lib/toast'
 import { registerDirtyChecker } from '@/lib/company-dirty'
+import type { JournalDeadlineEvidence } from '@/lib/journal-late-entry'
 
 const EMPTY_LINE = (): LineState => ({
   side: 'DEBIT',
@@ -33,6 +34,7 @@ const DEFAULT_LINES = (): LineState[] => [
 ]
 
 export type JournalEntryWithLines = {
+  deadlineEvidence?: JournalDeadlineEvidence
   id: string
   date: string
   created_at?: string | null

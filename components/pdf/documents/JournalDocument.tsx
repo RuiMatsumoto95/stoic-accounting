@@ -6,6 +6,7 @@ import { PDFFooter } from '../common/PDFFooter'
 import { fmt } from '@/lib/pdf/pdf-utils'
 import { formatJournalTimestamp } from '@/lib/journal-metadata'
 import { chunkItems } from '@/lib/report-pagination'
+import { journalDeadlineLabels, journalLateEntrySummaryLabels } from '@/lib/journal-late-entry'
 
 const s = StyleSheet.create({
   page: {
@@ -77,6 +78,7 @@ export function JournalDocument({ report }: Props) {
   if (keyword) filterParts.push(`摘要: ${keyword}`)
   filterParts.push(...journalBlankConditionLabels(filters))
   if (accountName) filterParts.push(`科目: ${accountName}`)
+  if (report.lateEntrySummary) filterParts.push('処理期限後の入力', ...journalLateEntrySummaryLabels(report.lateEntrySummary))
 
   // 大きな1ページの再レイアウトを避け、各まとまりの改ページは実際の行の高さに任せる。
   const sections = rows.length ? chunkItems(rows, 250) : [[]]
@@ -160,6 +162,9 @@ export function JournalDocument({ report }: Props) {
                       <Text>{row.description}</Text>
                       <Text style={s.journalMeta}>固定ID {row.entryId}</Text>
                       <Text style={s.journalMeta}>入力日時 {formatJournalTimestamp(row.createdAt)}</Text>
+                      {row.deadlineEvidence && journalDeadlineLabels(row.deadlineEvidence).map(label => (
+                        <Text key={label} style={s.journalMeta}>{label}</Text>
+                      ))}
                     </>
                   ) : <Text style={s.journalMeta}>固定ID {row.entryId}</Text>}
                 </View>

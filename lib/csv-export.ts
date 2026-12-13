@@ -1,4 +1,5 @@
 import { formatJournalTimestamp, journalFixedId } from './journal-metadata'
+import type { JournalDeadlineEvidence } from './journal-late-entry'
 
 export function buildCsv(headers: string[], rows: string[][]): string {
   const escape = (val: string) => {
@@ -51,6 +52,7 @@ type CsvJournalLine = {
 }
 
 type CsvJournalEntry = {
+  deadlineEvidence?: JournalDeadlineEvidence
   id: string
   date: string
   created_at?: string | null
@@ -65,7 +67,8 @@ type CsvJournalEntry = {
 
 export function buildJournalsCsv(
   entries: CsvJournalEntry[],
-  accounts: CsvAccount[]
+  accounts: CsvAccount[],
+  includeDeadline = false,
 ): string {
   function resolveAccountNames(
     line: CsvJournalLine | null
@@ -116,6 +119,7 @@ export function buildJournalsCsv(
       row.creditLine ? String(row.creditLine.amount) : '',
       row.entry.id,
       row.entry.inputTimestampStatus ? '入力日時未取得' : formatJournalTimestamp(row.entry.created_at),
+      ...(includeDeadline ? deadlineColumns(row.entry.deadlineEvidence) : []),
     ]
   })
 
@@ -125,13 +129,20 @@ export function buildJournalsCsv(
     '貸方科目', '貸方補助科目', '貸方金額',
     '固定ID', '入力日時',
   ]
+  if (includeDeadline) headers.push('当初の取引日', '当初の入力日時', '処理期限', '判定結果')
 
   return buildCsv(headers, csvRows)
 }
 
+function deadlineColumns(evidence: JournalDeadlineEvidence | undefined): string[] {
+  return evidence ? [evidence.transactionDate, formatJournalTimestamp(evidence.createdAt), evidence.deadline, '期限後']
+    : ['', '', '', '']
+}
+
 export function exportJournalsToCsv(
   entries: CsvJournalEntry[],
-  accounts: CsvAccount[]
+  accounts: CsvAccount[],
+  includeDeadline = false,
 ): void {
-  downloadCsv(buildJournalsCsv(entries, accounts), `journals_${todayYYYYMMDD()}.csv`)
+  downloadCsv(buildJournalsCsv(entries, accounts, includeDeadline), `journals_${todayYYYYMMDD()}.csv`)
 }
