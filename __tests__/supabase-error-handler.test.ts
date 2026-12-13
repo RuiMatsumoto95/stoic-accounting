@@ -3,6 +3,22 @@ import { PostgrestError } from '@supabase/supabase-js'
 import { translateSupabaseError as translate } from '@/lib/supabase-error-handler'
 import { ConflictError, DatabaseError, ERROR_CODES, ValidationError } from '@/lib/errors'
 
+describe('処理サイクルRPCのエラー変換', () => {
+  it.each([
+    'INVALID_ENTRY_CYCLE_EFFECTIVE_FROM',
+    'ENTRY_CYCLE_EFFECTIVE_FROM_NOT_FUTURE',
+    'ENTRY_CYCLE_EFFECTIVE_FROM_NOT_LATEST',
+    'INVALID_ENTRY_CYCLE_DEADLINE',
+    'ENTRY_CYCLE_ISOLATION_REQUIRED',
+    'INVALID_ENTRY_CYCLE_ENTRY_IDS',
+    'ENTRY_CYCLE_SCOPE_MISMATCH',
+  ] as const)('P0001 %s を利用者向けのエラーに変換する', code => {
+    const result = translateSupabaseError({ name: 'PostgrestError', code: 'P0001', message: code, details: 'DB内部の詳細', hint: '' })
+    expect(result).toBeInstanceOf(ValidationError)
+    expect(result).toMatchObject(ERROR_CODES[code])
+  })
+})
+
 const translateSupabaseError = (error: { name: string; code: string; message: string; details: string; hint: string }) =>
   translate(new PostgrestError(error))
 
