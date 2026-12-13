@@ -1,7 +1,7 @@
 ---
 status: 提案
 decided: 2026-12-13
-verified: 2026-12-13 @ 854a2b4 # 現行定義の確認時点。フェーズ2の検証結果は適用手順に記録
+verified: 2026-12-13 @ f42de59 # フェーズ3の実装と試用DBでの受入結果を照合。ステータスは利用者の確認後に決める
 code: [supabase/schema.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261213180000_company_entry_cycles.sql, supabase/manual-migrations/20261213180000_company_entry_cycles.test.sql, app/api/pdf/journal/route.ts, app/journals/page.tsx, app/settings/page.tsx, components/settings/EntryCycleSettings.tsx, lib/entry-cycle-rpc.ts, lib/use-entry-cycle-settings.ts, lib/journal-query.ts, lib/journal-search.ts, lib/journal-history.ts, lib/journal-late-entry.ts, lib/reports/journal.ts, lib/csv-export.ts, lib/entry-cycle.ts, __tests__/entry-cycle.test.ts]
 related: [README.md, ADR-0004, ADR-0018, ADR-0019, ADR-0021, ../30-features/journal-history.md, ../30-features/journals.md, ../50-operations/db-change-procedure.md, ../../handover/denshi-gap-report.md]
 ---
