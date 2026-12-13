@@ -16,7 +16,8 @@ import { Account } from '@/components/journals/JournalLineRow'
 import { useCurrentPeriod } from '@/contexts/FiscalPeriodContext'
 import { useCompanyCsvImportJobs, useCsvImportPeriodInProgress } from '@/contexts/CsvImportJobsContext'
 import { getTaxMethod, getAllTaxCodes, TaxMethod, TaxCode } from '@/lib/tax-codes'
-import JournalSearch, { SearchParams, EMPTY_SEARCH } from '@/components/journals/JournalSearch'
+import JournalSearch from '@/components/journals/JournalSearch'
+import { EMPTY_SEARCH, journalBlankConditionLabels, journalSearchUrlParams, readJournalSearch, type SearchParams } from '@/lib/journal-search'
 import JournalPrint from '@/components/journals/JournalPrint'
 import { exportJournalsToCsv } from '@/lib/csv-export'
 import type { JournalAccount } from '@/lib/journal-query'
@@ -44,17 +45,6 @@ type JournalOutput = {
   entries: JournalEntryWithLines[]
   accounts: JournalAccount[]
   accountName: string
-}
-
-function readSearchParams(params: Pick<URLSearchParams, 'get'>): SearchParams {
-  return {
-    dateFrom: params.get('dateFrom') ?? '',
-    dateTo: params.get('dateTo') ?? '',
-    amountMin: params.get('amountMin') ?? '',
-    amountMax: params.get('amountMax') ?? '',
-    keyword: params.get('keyword') ?? '',
-    accountId: params.get('accountId') ?? '',
-  }
 }
 
 function JournalsContent() {
@@ -113,7 +103,7 @@ function JournalsContent() {
   const [duplicateRequest, setDuplicateRequest] = useState<{ seq: number; draft: InlineDraft } | null>(null)
   const duplicateSeqRef = useRef(0)
   const [loading, setLoading] = useState(true)
-  const [searchParams, setSearchParams] = useState(() => readSearchParams(searchParamsUrl))
+  const [searchParams, setSearchParams] = useState(() => readJournalSearch(searchParamsUrl))
   const requestedParamsRef = useRef(searchParams)
   const [descriptionSuggestions, setDescriptionSuggestions] = useState<string[]>([])
   const [deleteTargetId, setDeleteTargetId] = useState<string | null>(null)
@@ -236,14 +226,7 @@ function JournalsContent() {
   const handleSearch = async (params: SearchParams) => {
     requestedParamsRef.current = params
     setSearchParams(params)
-    const urlParams = new URLSearchParams()
-    if (params.dateFrom)  urlParams.set('dateFrom',  params.dateFrom)
-    if (params.dateTo)    urlParams.set('dateTo',    params.dateTo)
-    if (params.amountMin) urlParams.set('amountMin', params.amountMin)
-    if (params.amountMax) urlParams.set('amountMax', params.amountMax)
-    if (params.keyword)   urlParams.set('keyword',   params.keyword)
-    if (params.accountId) urlParams.set('accountId', params.accountId)
-    const qs = urlParams.toString()
+    const qs = journalSearchUrlParams(params).toString()
     router.replace(qs ? `/journals?${qs}` : '/journals', { scroll: false })
     const applied = await fetchEntries(params)
     if (!applied) return
@@ -594,6 +577,7 @@ function JournalsContent() {
       parts.push(`期間: ${from}〜${to}`)
     }
     if (params.keyword) parts.push(`摘要: ${params.keyword}`)
+    parts.push(...journalBlankConditionLabels(params))
     if (accountName) parts.push(`科目: ${accountName}`)
     if (params.amountMin || params.amountMax) parts.push(`金額: ${params.amountMin}〜${params.amountMax}`)
     return parts.join('　')
@@ -617,7 +601,7 @@ function JournalsContent() {
           <PrintButton disabled={!confirmed} />
           <PDFButton
             disabled={!confirmed}
-            href={confirmed ? `/api/pdf/journal?${new URLSearchParams({ periodId: confirmed.periodId, ...confirmed.params })}` : ''}
+            href={confirmed ? `/api/pdf/journal?${new URLSearchParams([['periodId', confirmed.periodId], ...journalSearchUrlParams(confirmed.params)])}` : ''}
             filename={`仕訳日記帳_${period?.name ?? ''}.pdf`}
           />
         </div>

@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-07 @ 0a2a3bd # 受付中の保存制限を隔離DBで確認
-code: [app/journals/page.tsx, app/globals.css, components/journals, lib/journal-fetch.ts, lib/journal-query.ts, lib/report-pagination.ts, lib/journal-order.ts, lib/journal-paging.ts, lib/journal-cell-shortcuts.ts, lib/inline-form-navigation.ts, lib/journal-duplicate.ts, lib/journal-lines.ts, lib/ime-free-input.ts, lib/date-input.ts, lib/account-search.ts, lib/amount-sync.ts, lib/reference-number.ts, lib/journal-save.ts, lib/journal-unchanged.ts, lib/csv-export.ts, lib/tax-codes.ts, lib/reports/journal.ts, app/api/pdf/journal/route.ts, components/pdf/documents/JournalDocument.tsx, components/pdf/PDFButton.tsx, components/print/PrintButton.tsx, components/OpeningBalanceImpactNotice.tsx, components/PeriodClosedNotice.tsx, supabase/schema.sql, lib/journal-metadata.ts, contexts/CsvImportJobsContext.tsx, lib/use-journal-edit-save.ts]
+verified: 2026-12-13 @ 629e095 # 摘要の空欄・伝票番号なしの検索を実装と照合
+code: [app/journals/page.tsx, app/globals.css, components/journals, lib/journal-fetch.ts, lib/journal-query.ts, lib/journal-search.ts, lib/blank-text.ts, lib/report-pagination.ts, lib/journal-order.ts, lib/journal-paging.ts, lib/journal-cell-shortcuts.ts, lib/inline-form-navigation.ts, lib/journal-duplicate.ts, lib/journal-lines.ts, lib/ime-free-input.ts, lib/date-input.ts, lib/account-search.ts, lib/amount-sync.ts, lib/reference-number.ts, lib/journal-save.ts, lib/journal-unchanged.ts, lib/csv-export.ts, lib/tax-codes.ts, lib/reports/journal.ts, app/api/pdf/journal/route.ts, components/pdf/documents/JournalDocument.tsx, components/pdf/PDFButton.tsx, components/print/PrintButton.tsx, components/OpeningBalanceImpactNotice.tsx, components/PeriodClosedNotice.tsx, supabase/schema.sql, lib/journal-metadata.ts, contexts/CsvImportJobsContext.tsx, lib/use-journal-edit-save.ts]
 related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/triggers-constraints.md]
 ---
 
@@ -21,7 +21,9 @@ related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.m
 
 ## 一覧の検索と並び順
 
-- 検索条件は日付の範囲、明細金額の範囲、摘要の部分一致、科目。親科目を指定するとその補助科目も含む。金額と科目を両方指定した場合、同じ明細が両方の条件を満たす仕訳を表示する。検索条件はURLに反映し、「クリア」で解除する。
+- 検索条件は日付の範囲、明細金額の範囲、摘要（部分一致または空欄）、伝票番号なし、科目。親科目を指定するとその補助科目も含む。金額と科目を両方指定した場合、同じ明細が両方の条件を満たす仕訳を表示する。複数の条件はすべてを満たす仕訳を表示する。検索条件はURLに反映し、「クリア」で解除する。
+- 摘要の「空欄を探す」は、空文字と空白（全角スペースを含む）だけの摘要を空欄とみなす。判定は元帳の空欄検索と共通の `isBlankText`。PostgRESTでは空白だけの値を判定できないため、ヘッダーを全件取得した後、明細を取得する前に絞り込む。キーワードとの同時指定は拒否する。「伝票番号なし」は `reference_number IS NULL` の仕訳をDBで絞り込む。取引日と明細金額はDBで必須のため、空欄の検索はない。
+- 画面のURL・PDFのルート・取得処理は `lib/journal-search.ts` の同じ読み取りと検証を使う。URLには空の条件を載せない。既存の `?keyword=…` だけのURLも有効。未知の値や空欄とキーワードの同時指定は、画面では取得エラーとして理由を表示し、PDFのルートは400で理由を返す。
 - 選択中の会社・期の日付と摘要に合う仕訳を全ページ取得し、対象IDを100件ずつに分けて明細も全ページ取得する。取得した一意IDの数をAPIの総件数と照合し、仕訳ごとに借方・貸方を確認したうえで金額・科目を判定する。採用された仕訳は全明細を表示する。
 - DB取得と出力は日付 → 伝票番号（数値順・空欄は最後）→ 作成日時 → IDの昇順。新規保存・編集・一括変更後は現在の条件で再取得し、画面では結果に残る行の位置を可能な範囲で保つ。検索やF5で取得順に並び直す。
 - 通常は最大12表示行を表示する。複合仕訳の明細は、借方・貸方をそれぞれ行番号順にそろえて並べる。1仕訳の明細を表示範囲の境界で分割せず、13行以上の仕訳もまとめて表示する。
@@ -59,8 +61,8 @@ related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.m
 
 | 操作 | 出力対象 |
 | --- | --- |
-| 印刷 | 印刷ボタンまたはCtrl+Pで、適用済みの検索条件に一致する全件を印刷専用の表に出力する。会計期と検索条件を掲げ、列見出しを各ページに繰り返す。0件の場合は該当なしと表示する。 |
-| PDF | 適用済みの検索条件をサーバーに送り、画面と共通の処理で仕訳を取得し直す。税区分の表示は略称、名称、IDの順に解決する。ヘッダーと列見出しを各ページに表示する。補足は出力しない。金額範囲は絞り込みに適用するが、PDFの検索条件欄には印字しない。 |
+| 印刷 | 印刷ボタンまたはCtrl+Pで、適用済みの検索条件に一致する全件を印刷専用の表に出力する。会計期と検索条件（「摘要: 空欄」「伝票番号なし」を含む）を掲げ、列見出しを各ページに繰り返す。0件の場合は該当なしと表示する。 |
+| PDF | 適用済みの検索条件をサーバーに送り、画面と共通の処理で仕訳を取得し直す。税区分の表示は略称、名称、IDの順に解決する。ヘッダーと列見出しを各ページに表示する。補足は出力しない。検索条件欄には「摘要: 空欄」「伝票番号なし」も印字する。金額範囲は絞り込みに適用するが、PDFの検索条件欄には印字しない。 |
 | CSVエクスポート | 検索条件欄のボタンから、取得が完了した検索結果の全件をUTF-8 BOM付きで出力する。補足と親・補助科目の名前を含み、税区分列は出力しない。[CSVインポート](csv-import.md) の独自形式とは列の構成が異なる。 |
 
 印刷、PDF、CSVには固定IDの全桁と入力日時を含める。印刷とPDFの固定IDは摘要の下に表示し、同じ行の摘要と固定IDを改ページで分けない。複合仕訳のPDFでは継続明細行にも固定IDを表示する。

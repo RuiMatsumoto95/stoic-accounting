@@ -1,7 +1,7 @@
 import { supabase } from '@/lib/supabase'
 import { assertActiveCompany } from '@/lib/company-guard'
 import { JOURNAL_HEADER_COLUMNS, JOURNAL_LINE_COLUMNS, queryJournalEntries } from '@/lib/journal-query'
-import type { SearchParams } from '@/components/journals/JournalSearch'
+import type { SearchParams } from '@/lib/journal-search'
 import type { JournalEntryWithLines } from '@/components/journals/JournalForm'
 import { DatabaseError, ERROR_CODES } from '@/lib/errors'
 import { translateSupabaseError } from '@/lib/supabase-error-handler'

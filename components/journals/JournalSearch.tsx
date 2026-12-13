@@ -12,23 +12,9 @@ import {
 } from '@/components/ui/collapsible'
 import { Account } from '@/components/journals/JournalLineRow'
 
-export type SearchParams = {
-  dateFrom: string
-  dateTo: string
-  amountMin: string
-  amountMax: string
-  keyword: string
-  accountId: string
-}
+import { EMPTY_SEARCH, type SearchParams } from '@/lib/journal-search'
 
-export const EMPTY_SEARCH: SearchParams = {
-  dateFrom: '',
-  dateTo: '',
-  amountMin: '',
-  amountMax: '',
-  keyword: '',
-  accountId: '',
-}
+export { EMPTY_SEARCH, type SearchParams }
 
 type Props = {
   accounts: Account[]
@@ -113,13 +99,38 @@ export default function JournalSearch({ accounts, params, onExportCsv, onSearch,
             {/* 摘要 */}
             <div className="flex items-center gap-2">
               <span className="text-sm w-12 shrink-0">摘要</span>
-              <Input
-                type="text"
-                placeholder="キーワード"
-                value={local.keyword}
-                onChange={e => set('keyword', e.target.value)}
-                className="h-8 text-sm"
-              />
+              <select
+                aria-label="摘要の検索方法"
+                value={local.descriptionMode}
+                onChange={e => setLocal(prev => ({ ...prev, descriptionMode: e.target.value, keyword: '' }))}
+                className="h-8 text-sm border rounded px-2 bg-background shrink-0"
+              >
+                <option value="">キーワードを含む</option>
+                <option value="empty">空欄を探す</option>
+              </select>
+              {local.descriptionMode !== 'empty' && (
+                <Input
+                  type="text"
+                  placeholder="キーワード"
+                  aria-label="摘要のキーワード"
+                  value={local.keyword}
+                  onChange={e => set('keyword', e.target.value)}
+                  className="h-8 text-sm"
+                />
+              )}
+            </div>
+
+            {/* 伝票番号 */}
+            <div className="flex items-center gap-2">
+              <span className="text-sm w-12 shrink-0">伝票</span>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={local.referenceNumber === 'none'}
+                  onChange={e => set('referenceNumber', e.target.checked ? 'none' : '')}
+                />
+                伝票番号なし
+              </label>
             </div>
 
             {/* 科目 */}

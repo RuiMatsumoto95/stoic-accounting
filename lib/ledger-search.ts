@@ -1,4 +1,5 @@
 import { ValidationError } from './errors'
+import { isBlankText } from './blank-text'
 
 export type LedgerSearch = {
   date?: { from: string; to: string }
@@ -91,7 +92,7 @@ export function matchesLedgerHeader(search: LedgerSearch, row: { date: string; e
   if (search.date?.from && row.date < search.date.from) return false
   if (search.date?.to && row.date > search.date.to) return false
   const description = row.entry_description ?? ''
-  if (search.description?.kind === 'empty') return !description.trim()
+  if (search.description?.kind === 'empty') return isBlankText(description)
   if (search.description?.kind === 'contains') return description.toLowerCase().includes(search.description.value.toLowerCase())
   return true
 }

@@ -57,6 +57,7 @@ beforeEach(() => {
         predicates.push(row => String(row[key]).toLowerCase().includes(value.slice(1, -1).toLowerCase()))
         return query
       },
+      is: (key: string, value: null) => { predicates.push(row => row[key] === value); return query },
       in: (key: string, values: string[]) => {
         idChunk = values
         predicates.push(row => values.includes(String(row[key])))
@@ -176,6 +177,48 @@ describe('仕訳帳の全件出力', () => {
     const pdf = await getJournalReport({ periodId, periodName: '', ...params })
     expect(pdf.rows.map(row => row.entryId)).toEqual([first.id, first.id, included.id, included.id])
     expect(pdf.rows[0].debitAccountDisplay).toBe('売上/国内')
+  })
+
+  it('摘要の空欄と伝票番号なしで、画面・PDF・CSV・印刷が同じ仕訳を出し、空欄以外の明細は取得しない', async () => {
+    const blank = header(0, { description: '', reference_number: null })
+    const spaces = header(1, { description: ' 　', reference_number: 5 })
+    const numberless = header(2, { description: '番号なし取引', reference_number: null })
+    const other = header(3)
+    tables.journal_entries = [blank, spaces, numberless, other]
+    for (const { id } of tables.journal_entries) {
+      tables.journal_lines.push(line(String(id), 1, 'DEBIT', 100), line(String(id), 2, 'CREDIT', 100))
+    }
+    const cases = [
+      [{ descriptionMode: 'empty' }, [spaces.id, blank.id]], // 同じ日付では伝票番号順で、NULLは最後
+      [{ referenceNumber: 'none' }, [blank.id, numberless.id]],
+      [{ descriptionMode: 'empty', referenceNumber: 'none' }, [blank.id]],
+    ] as const
+    for (const [conditions, expected] of cases) {
+      requests.length = 0
+      const params = { ...EMPTY_SEARCH, ...conditions }
+      const screen = await readJournalEntries(periodId, params, companyId)
+      if (!screen.ok) throw screen.error
+      expect(screen.entries.map(entry => entry.id)).toEqual(expected)
+      const lineIds = requests.filter(request => request.table === 'journal_lines').flatMap(request => request.idChunk ?? [])
+      expect(new Set(lineIds)).toEqual(new Set(expected))
+      const pdf = await getJournalReport({ periodId, periodName: '', ...params })
+      expect([...new Set(pdf.rows.map(row => row.entryId))]).toEqual(expected)
+      expect(pdf.filters).toMatchObject(conditions)
+      const csvIds = buildJournalsCsv(screen.entries, screen.accounts).trimEnd().split('\r\n').slice(1).map(row => row.split(',')[10])
+      expect([...new Set(csvIds)]).toEqual(expected)
+      const print = renderToStaticMarkup(createElement(JournalPrintContent, {
+        data: { entries: screen.entries, accounts: screen.accounts, conditions: '' }, periodName: '検証期', taxCodes: [],
+      }))
+      for (const { id } of tables.journal_entries) expect(print.includes(String(id))).toBe(expected.includes(id as never))
+    }
+  })
+
+  it('摘要の空欄とキーワードの同時指定は、取得前に画面・PDFとも拒否する', async () => {
+    const params = { ...EMPTY_SEARCH, descriptionMode: 'empty', keyword: '照合用' }
+    const screen = await readJournalEntries(periodId, params, companyId)
+    expect(screen).toMatchObject({ ok: false, error: expect.objectContaining({ message: '摘要のキーワードと空欄は同時に指定できません。' }) })
+    await expect(getJournalReport({ periodId, periodName: '', ...params })).rejects.toThrow('同時に指定できません')
+    expect(requests.filter(request => request.table === 'journal_entries')).toEqual([])
   })
 
   it.each(['途中ページの失敗', '途中の空ページ', '明細ID重複', '科目取得の失敗'] as const)('%sを取得失敗にする', async mode => {

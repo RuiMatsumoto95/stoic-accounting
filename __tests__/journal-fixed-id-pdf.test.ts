@@ -34,7 +34,7 @@ it('複数ページの各帳簿PDFで、全桁UUIDと摘要が同じページに
     periodStartDate: date, periodEndDate: '2026-12-31', search: {}, rows }
   const documents = [
     JournalDocument({ report: {
-      periodName, filters: { dateFrom: '', dateTo: '', keyword: '', accountName: '' },
+      periodName, filters: { dateFrom: '', dateTo: '', keyword: '', descriptionMode: '', referenceNumber: '', accountName: '' },
       rows: entries.map(entry => ({
         isFirstRow: true, isLastRowOfEntry: true, entryId: entry.id, date,
         createdAt: '2026-12-03T16:02:03Z', referenceNumber: String(entry.number), description: entry.description,
@@ -84,7 +84,7 @@ it('仕訳帳PDFで1,001件以上を改ページし、複合仕訳の継続明�
   }))
   const doc = JournalDocument({ report: {
     periodName: '検証期',
-    filters: { dateFrom: '', dateTo: '', keyword: '', accountName: '' },
+    filters: { dateFrom: '', dateTo: '', keyword: '', descriptionMode: '', referenceNumber: '', accountName: '' },
     rows: [{ ...compound, isLastRowOfEntry: false }, ...continuations, ...entries.slice(1)],
   } })
   let pages: string[] = []

@@ -7,7 +7,7 @@ import { readJournalEntries, readJournalEntryForEdit, readSavedJournalInputTimes
 import { applyJournalFetch, applySavedJournalInputTimestamp, commitEntry } from '@/lib/journal-order'
 import type { JournalEntryWithLines } from '@/components/journals/JournalForm'
 
-const params = { dateFrom: '', dateTo: '', amountMin: '', amountMax: '', keyword: '', accountId: '' }
+const params = { dateFrom: '', dateTo: '', amountMin: '', amountMax: '', keyword: '', accountId: '', descriptionMode: '', referenceNumber: '' }
 const from = vi.mocked(supabase.from)
 let entriesError: { message: string } | null
 let linesError: { message: string } | null

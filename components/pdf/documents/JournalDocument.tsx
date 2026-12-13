@@ -1,4 +1,5 @@
 import { Document, Page, View, Text, StyleSheet } from '@react-pdf/renderer'
+import { journalBlankConditionLabels } from '@/lib/journal-search'
 import type { JournalReport } from '@/lib/reports/journal'
 import { PDFHeader } from '../common/PDFHeader'
 import { PDFFooter } from '../common/PDFFooter'
@@ -74,6 +75,7 @@ export function JournalDocument({ report }: Props) {
     filterParts.push(`期間: ${dateFrom || ''}〜${dateTo || ''}`)
   }
   if (keyword) filterParts.push(`摘要: ${keyword}`)
+  filterParts.push(...journalBlankConditionLabels(filters))
   if (accountName) filterParts.push(`科目: ${accountName}`)
 
   // 大きな1ページの再レイアウトを避け、各まとまりの改ページは実際の行の高さに任せる。

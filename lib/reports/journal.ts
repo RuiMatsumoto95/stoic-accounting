@@ -36,6 +36,8 @@ export interface JournalReport {
     dateFrom: string
     dateTo: string
     keyword: string
+    descriptionMode: string
+    referenceNumber: string
     accountName: string
   }
   rows: JournalDisplayRow[]
@@ -50,6 +52,8 @@ export async function getJournalReport({
   accountId = '',
   amountMin = '',
   amountMax = '',
+  descriptionMode = '',
+  referenceNumber = '',
 }: {
   periodId: string
   periodName: string
@@ -59,12 +63,14 @@ export async function getJournalReport({
   accountId?: string
   amountMin?: string
   amountMax?: string
+  descriptionMode?: string
+  referenceNumber?: string
 }): Promise<JournalReport> {
   const companyId = await getCompanyIdByPeriod(periodId)
   periodName = (await getReportPeriod(periodId)).name
   const [taxCodes, { entries, accounts, accountName }] = await Promise.all([
     getAllTaxCodes(),
-    queryJournalEntries(companyId, periodId, { dateFrom, dateTo, keyword, accountId, amountMin, amountMax }),
+    queryJournalEntries(companyId, periodId, { dateFrom, dateTo, keyword, accountId, amountMin, amountMax, descriptionMode, referenceNumber }),
   ])
   const accountMap = new Map(accounts.map(account => [account.id, account]))
 
@@ -86,5 +92,5 @@ export async function getJournalReport({
       creditTaxCode: resolveTaxCodeLabel(taxCodes, creditLine?.tax_code ?? null),
     })))
 
-  return { periodName, filters: { dateFrom, dateTo, keyword, accountName }, rows }
+  return { periodName, filters: { dateFrom, dateTo, keyword, descriptionMode, referenceNumber, accountName }, rows }
 }

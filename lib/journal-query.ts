@@ -2,7 +2,7 @@ import { supabase } from '@/lib/supabase'
 import { chunkItems, readAllCountedPages } from '@/lib/report-pagination'
 import { DatabaseError, ERROR_CODES, NotFoundError, ValidationError } from '@/lib/errors'
 import type { JournalEntryWithLines } from '@/components/journals/JournalForm'
-import type { SearchParams } from '@/components/journals/JournalSearch'
+import { assertJournalSearch, matchesJournalDescription, type SearchParams } from '@/lib/journal-search'
 
 export const JOURNAL_HEADER_COLUMNS = 'id, date, created_at, description, reference_number, supplement, is_opening_balance'
 export const JOURNAL_LINE_COLUMNS = 'id, line_number, side, account_id, amount, tax_code, description, accounts(id, name, parent_id)'
@@ -18,20 +18,22 @@ export function journalAccountName(account: JournalAccount, accounts: ReadonlyMa
 }
 
 export async function queryJournalEntries(companyId: string, periodId: string, params: SearchParams) {
-  const { dateFrom, dateTo, keyword, accountId, amountMin, amountMax } = params
+  assertJournalSearch(params)
+  const { dateFrom, dateTo, keyword, accountId, amountMin, amountMax, referenceNumber } = params
   const min = amountMin ? Number(amountMin) : -Infinity
   const max = amountMax ? Number(amountMax) : Infinity
   if ((amountMin && !Number.isFinite(min)) || (amountMax && !Number.isFinite(max))) {
     throw new ValidationError('INVALID_AMOUNT_RANGE', '金額の範囲を数値で指定してください。')
   }
 
-  const [headers, accounts] = await Promise.all([
+  const [allHeaders, accounts] = await Promise.all([
     readAllCountedPages<Header>((from, to) => {
       let query = supabase.from('journal_entries').select(JOURNAL_HEADER_COLUMNS, { count: 'exact' })
         .eq('company_id', companyId).eq('period_id', periodId)
       if (dateFrom) query = query.gte('date', dateFrom)
       if (dateTo) query = query.lte('date', dateTo)
       if (keyword) query = query.ilike('description', `%${keyword}%`)
+      if (referenceNumber === 'none') query = query.is('reference_number', null)
       return query.order('date', { ascending: true })
         .order('reference_number', { ascending: true, nullsFirst: false })
         .order('created_at', { ascending: true }).order('id', { ascending: true })
@@ -42,6 +44,8 @@ export async function queryJournalEntries(companyId: string, periodId: string, p
       .order('id', { ascending: true }).range(from, to)),
   ])
 
+  // 空白だけの摘要はPostgRESTで判定できないため、明細を取りに行く前にヘッダーで絞る。
+  const headers = allHeaders.filter(header => matchesJournalDescription(params, header.description))
   const accountMap = new Map(accounts.map(account => [account.id, account]))
   const selectedAccount = accountMap.get(accountId)
   if (accountId && !selectedAccount) {
