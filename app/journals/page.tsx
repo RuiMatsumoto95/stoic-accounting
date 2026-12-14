@@ -20,7 +20,7 @@ import JournalSearch from '@/components/journals/JournalSearch'
 import { EMPTY_SEARCH, journalBlankConditionLabels, journalSearchUrlParams, readJournalSearch, type SearchParams } from '@/lib/journal-search'
 import JournalPrint from '@/components/journals/JournalPrint'
 import { exportJournalsToCsv } from '@/lib/csv-export'
-import type { JournalAccount } from '@/lib/journal-query'
+import type { PeriodAccount } from '@/lib/period-account-names'
 import PrintButton from '@/components/print/PrintButton'
 import PDFButton from '@/components/pdf/PDFButton'
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogFooter } from '@/components/ui/dialog'
@@ -44,8 +44,10 @@ type JournalOutput = {
   periodId: string
   params: SearchParams
   entries: JournalEntryWithLines[]
-  accounts: JournalAccount[]
+  accounts: PeriodAccount[]
   accountName: string
+  accountNamesNotice?: string
+  accountNamesDigest: string
   lateEntrySummary?: JournalLateEntrySummary
 }
 
@@ -186,6 +188,7 @@ function JournalsContent() {
       const output = {
         companyId, periodId, params, entries: result.entries, accounts: result.accounts,
         accountName: result.accountName, lateEntrySummary: result.lateEntrySummary,
+        accountNamesNotice: result.accountNamesNotice, accountNamesDigest: result.accountNamesDigest,
       }
       setListState(current => ({
         companyId,
@@ -221,7 +224,7 @@ function JournalsContent() {
 
   useEffect(() => {
     void fetchEntries(requestedParamsRef.current)
-  }, [company.id, period?.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [company.id, period?.id, period?.closed_at]) // eslint-disable-line react-hooks/exhaustive-deps
 
   refreshAfterWriteRef.current = (companyId, periodId) => {
     if (company.id !== companyId || period?.id !== periodId) return Promise.resolve(false)
@@ -574,7 +577,7 @@ function JournalsContent() {
     && output.params === searchParams && !fetching && !fetchError && pendingWrites === 0 && pendingIdsRef.current.size === 0
   const confirmed = outputReady ? output : null
 
-  const buildPrintConditions = ({ params, accountName, lateEntrySummary }: JournalOutput): string => {
+  const buildPrintConditions = ({ params, accountName, lateEntrySummary, accountNamesNotice }: JournalOutput): string => {
     const parts: string[] = []
     if (params.dateFrom || params.dateTo) {
       const from = params.dateFrom.replaceAll('-', '/')
@@ -586,6 +589,7 @@ function JournalsContent() {
     if (accountName) parts.push(`科目: ${accountName}`)
     if (params.amountMin || params.amountMax) parts.push(`金額: ${params.amountMin}〜${params.amountMax}`)
     if (lateEntrySummary) parts.push('処理期限後の入力', ...journalLateEntrySummaryLabels(lateEntrySummary))
+    if (accountNamesNotice) parts.push(accountNamesNotice)
     return parts.join('　')
   }
 
@@ -607,7 +611,7 @@ function JournalsContent() {
           <PrintButton disabled={!confirmed} />
           <PDFButton
             disabled={!confirmed}
-            href={confirmed ? `/api/pdf/journal?${new URLSearchParams([['periodId', confirmed.periodId], ...journalSearchUrlParams(confirmed.params)])}` : ''}
+            href={confirmed ? `/api/pdf/journal?${new URLSearchParams([['periodId', confirmed.periodId], ['accountNamesDigest', confirmed.accountNamesDigest], ...journalSearchUrlParams(confirmed.params)])}` : ''}
             filename={`仕訳日記帳_${period?.name ?? ''}.pdf`}
           />
         </div>
@@ -636,17 +640,19 @@ function JournalsContent() {
 
       <div className="no-print">
         <JournalSearch
-          accounts={accounts}
+          accounts={ownList ? output?.accounts ?? accounts : accounts}
           params={searchParams}
           onExportCsv={confirmed && (confirmed.entries.length > 0 || confirmed.lateEntrySummary)
             ? () => {
-              if (confirmed.lateEntrySummary) exportJournalsToCsv(confirmed.entries, confirmed.accounts, true)
+              if (confirmed.accountNamesNotice) exportJournalsToCsv(confirmed.entries, confirmed.accounts, Boolean(confirmed.lateEntrySummary), confirmed.accountNamesNotice)
+              else if (confirmed.lateEntrySummary) exportJournalsToCsv(confirmed.entries, confirmed.accounts, true)
               else exportJournalsToCsv(confirmed.entries, confirmed.accounts)
             }
             : undefined}
           onSearch={handleSearch}
           onClear={handleClear}
         />
+        {ownList && output?.accountNamesNotice && <p role="status" className="mb-3 text-sm">{output.accountNamesNotice}</p>}
         {confirmed?.lateEntrySummary && (
           <p role="status" className="mb-3 text-sm">
             {journalLateEntrySummaryLabels(confirmed.lateEntrySummary).join('／')}
@@ -684,6 +690,7 @@ function JournalsContent() {
           lastPageRequest={lastPageRequest}
           reloadViewportRequest={reloadViewportRequest}
           accounts={accounts}
+          displayAccounts={ownList ? output?.accounts : undefined}
           allTaxCodes={allTaxCodes}
           taxMethod={taxMethod}
           onDelete={handleDelete}

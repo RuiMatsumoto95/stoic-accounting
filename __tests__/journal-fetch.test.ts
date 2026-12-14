@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn() } }))
+vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn(), rpc: vi.fn() } }))
 
 import { supabase } from '@/lib/supabase'
 import { readJournalEntries, readJournalEntryForEdit, readSavedJournalInputTimestamp } from '@/lib/journal-fetch'
 import { applyJournalFetch, applySavedJournalInputTimestamp, commitEntry } from '@/lib/journal-order'
 import type { JournalEntryWithLines } from '@/components/journals/JournalForm'
+import { liveAccountNames } from './helpers/company-supabase'
 
 const params = { dateFrom: '', dateTo: '', amountMin: '', amountMax: '', keyword: '', accountId: '', descriptionMode: '', referenceNumber: '' }
 const from = vi.mocked(supabase.from)
@@ -15,6 +16,7 @@ let headers: { id: string }[]
 const orders: [string, unknown][] = []
 
 beforeEach(() => {
+  vi.mocked(supabase.rpc).mockResolvedValue(liveAccountNames('company', 'period', []) as never)
   entriesError = null
   linesError = null
   headers = []

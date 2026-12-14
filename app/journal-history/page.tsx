@@ -3,14 +3,16 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { useCompany } from '@/contexts/CompanyContext'
 import { Button } from '@/components/ui/button'
+import PrintButton from '@/components/print/PrintButton'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { fetchAccountMaster } from '@/lib/account-master'
 import { assertActiveCompany } from '@/lib/company-guard'
 import { downloadCsv } from '@/lib/csv-export'
 import { getAllTaxCodes } from '@/lib/tax-codes'
+import { journalAccountName } from '@/lib/journal-query'
 import {
-  buildJournalHistoryCsv, getJournalEntryHistory, historyOperationLabel, historySideLabel,
+  buildJournalHistoryCsv, getJournalEntryHistory, historyAccountDisplay, historyOperationLabel, historySideLabel,
   historyOriginLabel, historyTaxLabel, JOURNAL_HISTORY_PAGE_SIZE, searchJournalEntryHistories,
   type HistoryNames, type JournalHistoryCandidate, type JournalHistoryFilters, type JournalHistoryVersion,
 } from '@/lib/journal-history'
@@ -77,11 +79,12 @@ export default function JournalHistoryPage() {
       }
       const [accounts, taxCodes] = await Promise.all([fetchAccountMaster(companyId), getAllTaxCodes()])
       assertActiveCompany(companyId)
+      const accountMap = new Map(accounts.map(account => [account.id, account]))
       setDetail({
         entryId,
         versions,
         names: {
-          accounts: new Map(accounts.map(account => [account.id, account.name])),
+          accounts: new Map(accounts.map(account => [account.id, journalAccountName(account, accountMap)])),
           taxCodes: new Map(taxCodes.map(code => [code.id, code.short_name ?? code.name])),
         },
       })
@@ -119,7 +122,7 @@ export default function JournalHistoryPage() {
         旧ログ（journal_entry_logs）は表示しません。
       </p>
     </header>
-    <form onSubmit={submit} className="space-y-3 rounded-lg border p-4">
+    <form onSubmit={submit} className="no-print space-y-3 rounded-lg border p-4">
       <fieldset disabled={Boolean(busy)} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         <div className="space-y-2">
           <Label htmlFor="history-id">固定ID（全桁）</Label>
@@ -147,7 +150,7 @@ export default function JournalHistoryPage() {
     </form>
     {busy === 'search' && <p role="status">検索中…</p>}
     {searchError && <p role="alert" className="text-destructive">{searchError}</p>}
-    {candidates && <section aria-label="検索結果" className="space-y-3">
+    {candidates && <section aria-label="検索結果" className="no-print space-y-3">
       {candidates.length === 0 ? <p>仕訳履歴が見つかりません。</p> : <>
         <p className="text-sm">{total}件中 {offset + 1}～{offset + candidates.length}件</p>
         <div className="overflow-x-auto">
@@ -190,7 +193,10 @@ function HistoryVersions({ detail, onExport }: { detail: HistoryDetail; onExport
         <p className="break-all text-sm">固定ID <code>{entryId}</code></p>
         <p className="text-sm">{versions.length}版・明細{lineCount}行</p>
       </div>
-      <Button type="button" variant="outline" onClick={onExport}>この仕訳の履歴CSV</Button>
+      <div className="no-print flex gap-2">
+        <PrintButton />
+        <Button type="button" variant="outline" onClick={onExport}>この仕訳の履歴CSV</Button>
+      </div>
     </div>
     {versions.map(({ version_no, op, recorded_at, period_id, snapshot: { entry, lines } }) => <article key={version_no}
       className="space-y-3 rounded-lg border p-4">
@@ -212,12 +218,18 @@ function HistoryVersions({ detail, onExport }: { detail: HistoryDetail; onExport
             <th scope="col">明細行</th><th scope="col">借貸</th><th scope="col">科目</th><th scope="col" className="text-right">金額</th>
             <th scope="col">税区分</th><th scope="col">明細摘要</th>
           </tr></thead>
-          <tbody>{lines.map(line => <tr key={line.id} className="border-b">
+          <tbody>{lines.map(line => {
+            const account = historyAccountDisplay(line, names)
+            return <tr key={line.id} className="border-b">
             <td>{line.line_number}</td><td>{historySideLabel(line.side)}</td>
-            <td>{names.accounts.get(line.account_id) ?? line.account_id}</td>
+            <td>
+              {[account.code && [account.parentCode, account.code].filter(Boolean).join('/'), account.name].filter(Boolean).join(' ')}
+              {account.source === '当時の名称なし' && <span className="block text-xs text-muted-foreground">{account.source}</span>}
+            </td>
             <td className="text-right tabular-nums">{line.amount.toLocaleString('ja-JP')}</td>
             <td>{historyTaxLabel(line.tax_code, names)}</td><td className="whitespace-pre-wrap">{line.description}</td>
-          </tr>)}</tbody>
+            </tr>
+          })}</tbody>
         </table>
       </div>
     </article>)}

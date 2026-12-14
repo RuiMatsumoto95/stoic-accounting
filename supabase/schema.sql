@@ -3,7 +3,7 @@
 --
 
 -- Dumped from database version 17.6
--- Dumped by pg_dump version 17.11
+-- Dumped by pg_dump version 17.12
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -3451,6 +3451,57 @@ $$;
 
 
 --
+-- Name: record_account_display_history(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_account_display_history() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+declare
+  v_old public.accounts%rowtype;
+  v_new public.accounts%rowtype;
+begin
+  if tg_op <> 'INSERT' then
+    v_old := old;
+  end if;
+  if tg_op <> 'DELETE' then
+    v_new := new;
+  end if;
+
+  if tg_op = 'UPDATE' and (v_old.id, v_old.name, v_old.code, v_old.parent_id)
+      is not distinct from (v_new.id, v_new.name, v_new.code, v_new.parent_id) then
+    return null;
+  end if;
+
+  -- 確定側の会社排他ロックと揃える。科目行を操作した後に共有ロックを取る。
+  perform public.period_lock_company(coalesce(v_new.company_id, v_old.company_id), false);
+
+  if tg_op = 'UPDATE' and v_old.id = v_new.id then
+    insert into public.account_display_history (
+      company_id, account_id, operation, old_name, old_code, old_parent_id, new_name, new_code, new_parent_id
+    ) values (
+      v_new.company_id, v_new.id, 'UPDATE', v_old.name, v_old.code, v_old.parent_id,
+      v_new.name, v_new.code, v_new.parent_id
+    );
+  else
+    -- 未参照科目のIDだけを変更した場合も、旧IDと新IDの履歴をそれぞれ残す。
+    insert into public.account_display_history (
+      company_id, account_id, operation, old_name, old_code, old_parent_id, new_name, new_code, new_parent_id
+    )
+    select company_id, account_id, operation, old_name, old_code, old_parent_id, new_name, new_code, new_parent_id
+    from (values
+      (v_old.company_id, v_old.id, 'DELETE', v_old.name, v_old.code, v_old.parent_id, null, null, null),
+      (v_new.company_id, v_new.id, 'CREATE', null, null, null, v_new.name, v_new.code, v_new.parent_id)
+    ) as event(company_id, account_id, operation, old_name, old_code, old_parent_id, new_name, new_code, new_parent_id)
+    where account_id is not null;
+  end if;
+  return null;
+end;
+$$;
+
+
+--
 -- Name: record_journal_entry_version(uuid, text); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -4314,6 +4365,40 @@ CREATE TABLE public.account_aliases (
 
 
 --
+-- Name: account_display_history; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.account_display_history (
+    event_id bigint NOT NULL,
+    company_id uuid NOT NULL,
+    account_id uuid NOT NULL,
+    operation text NOT NULL,
+    recorded_at timestamp with time zone DEFAULT clock_timestamp() NOT NULL,
+    old_name text,
+    old_code text,
+    old_parent_id uuid,
+    new_name text,
+    new_code text,
+    new_parent_id uuid,
+    CONSTRAINT account_display_history_operation_check CHECK ((((operation = ANY (ARRAY['BASELINE'::text, 'CREATE'::text])) AND (old_name IS NULL) AND (old_code IS NULL) AND (old_parent_id IS NULL) AND (new_name IS NOT NULL) AND (new_code IS NOT NULL)) OR ((operation = 'UPDATE'::text) AND (old_name IS NOT NULL) AND (old_code IS NOT NULL) AND (new_name IS NOT NULL) AND (new_code IS NOT NULL) AND (((old_name IS DISTINCT FROM new_name) OR (old_code IS DISTINCT FROM new_code)) OR (old_parent_id IS DISTINCT FROM new_parent_id))) OR ((operation = 'DELETE'::text) AND (old_name IS NOT NULL) AND (old_code IS NOT NULL) AND (new_name IS NULL) AND (new_code IS NULL) AND (new_parent_id IS NULL))))
+);
+
+
+--
+-- Name: account_display_history_event_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.account_display_history ALTER COLUMN event_id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.account_display_history_event_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: accounts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -4859,6 +4944,14 @@ ALTER TABLE ONLY public.account_aliases
 
 
 --
+-- Name: account_display_history account_display_history_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.account_display_history
+    ADD CONSTRAINT account_display_history_pkey PRIMARY KEY (event_id);
+
+
+--
 -- Name: accounts accounts_company_code_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5203,6 +5296,20 @@ ALTER TABLE ONLY public.tax_codes
 
 
 --
+-- Name: account_display_history_account_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX account_display_history_account_idx ON public.account_display_history USING btree (company_id, account_id, event_id);
+
+
+--
+-- Name: account_display_history_baseline_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX account_display_history_baseline_key ON public.account_display_history USING btree (company_id, account_id) WHERE (operation = 'BASELINE'::text);
+
+
+--
 -- Name: csv_import_batches_hash_idx; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -5438,6 +5545,13 @@ CREATE TRIGGER trg_accounts_guard_carry_forward BEFORE UPDATE OF type, bs_catego
 --
 
 CREATE TRIGGER trg_accounts_propagate_to_children AFTER UPDATE OF type, bs_category, pl_category ON public.accounts FOR EACH ROW WHEN ((new.parent_id IS NULL)) EXECUTE FUNCTION public.propagate_parent_account_attrs();
+
+
+--
+-- Name: accounts trg_accounts_record_display_history; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_accounts_record_display_history AFTER INSERT OR DELETE OR UPDATE OF id, name, code, parent_id ON public.accounts FOR EACH ROW EXECUTE FUNCTION public.record_account_display_history();
 
 
 --
@@ -6014,6 +6128,19 @@ ALTER TABLE ONLY public.period_opening_balance_sets
 
 ALTER TABLE ONLY public.period_opening_balance_sets
     ADD CONSTRAINT period_opening_balance_sets_period_fkey FOREIGN KEY (period_id, company_id) REFERENCES public.fiscal_periods(id, company_id);
+
+
+--
+-- Name: account_display_history; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.account_display_history ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: account_display_history account_display_history_no_direct_access; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY account_display_history_no_direct_access ON public.account_display_history AS RESTRICTIVE TO authenticated, anon, service_role USING (false) WITH CHECK (false);
 
 
 --
@@ -6973,6 +7100,13 @@ GRANT ALL ON FUNCTION public.read_csv_import_uploads(p_company_id uuid) TO authe
 
 
 --
+-- Name: FUNCTION record_account_display_history(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.record_account_display_history() FROM PUBLIC;
+
+
+--
 -- Name: FUNCTION record_journal_entry_version(p_entry_id uuid, p_op text); Type: ACL; Schema: public; Owner: -
 --
 
@@ -7300,5 +7434,3 @@ ALTER DEFAULT PRIVILEGES FOR ROLE supabase_admin IN SCHEMA public GRANT ALL ON T
 --
 -- PostgreSQL database dump complete
 --
-
-

@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-12-07 @ 152b583 # Cronの登録・解除に使う権限を隔離DBで模擬確認
-code: [supabase/schema.sql, supabase/manual-migrations/20261110170000_auto_reference_number.sql, supabase/manual-migrations/20261114190000_grant_opening_balance_account_ok.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261204120000_journal_history_read.test.sql, lib/supabase.ts, lib/company-operations.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql]
+verified: 2026-12-14 @ 8bf98b1 # 基点の作業ツリーで段階2a適用後の試用DB定義と照合
+code: [supabase/schema.sql, supabase/manual-migrations/20261110170000_auto_reference_number.sql, supabase/manual-migrations/20261114190000_grant_opening_balance_account_ok.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261204120000_journal_history_read.test.sql, lib/supabase.ts, lib/company-operations.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql, supabase/manual-migrations/20261214200000_account_display_history.sql]
 related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018, ADR-0019]
 ---
 
 # RLS と権限
 
-[スキーマのダンプ](../../supabase/schema.sql) には2026-12-03に試用DBへ適用した段階2のACL・ポリシーを含む。18表のうち13表で RLS（行レベルセキュリティ）が有効、5表で無効。ダンプのポリシーは14件。ポリシーの式には会社や利用者による絞り込みがなく、行に対して使える操作は下記のポリシーとテーブル権限で決まる。
+[スキーマのダンプ](../../supabase/schema.sql) は段階2aを試用DBへ適用した後の定義を含む。27表のうち22表でRLS（行レベルセキュリティ）が有効、5表で無効。ポリシーの式による会社・利用者の所属確認はなく、行に対して使える操作はポリシーとテーブル権限で決まる。
 
 アプリの [Supabaseクライアント](../../lib/supabase.ts) は公開用の anon キーで初期化される。会社の選択やアーカイブはアプリの表示・操作対象を切り替える。複合外部キーは書き込む参照同士の所属会社を一致させる。いずれの仕組みも、DBへのアクセス時に利用者と会社の所属を照合する機能は持たない。
 
@@ -15,18 +15,19 @@ related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018, ADR-0
 
 | RLS | 対象表 |
 | --- | --- |
-| 有効（13表） | `accounts`、`companies`、`fiscal_period_close_logs`、`fiscal_periods`、`import_staging`、`journal_entries`、`journal_entry_logs`、`journal_entry_versions`、`journal_lines`、`mapping_rules`、`period_opening_balance_lines`、`period_opening_balance_logs`、`period_opening_balance_sets` |
+| 有効（22表） | `account_display_history`、`accounts`、`companies`、`company_entry_cycles`、`csv_import_background_settings`、`csv_import_batches`、`csv_import_jobs`、`csv_import_result_rows`、`csv_import_upload_chunks`、`csv_import_upload_rows`、`csv_import_uploads`、`fiscal_period_close_logs`、`fiscal_periods`、`import_staging`、`journal_entries`、`journal_entry_logs`、`journal_entry_versions`、`journal_lines`、`mapping_rules`、`period_opening_balance_lines`、`period_opening_balance_logs`、`period_opening_balance_sets` |
 | 無効（5表） | `account_aliases`、`journal_template_lines`、`journal_templates`、`system_settings`、`tax_codes` |
 
-ダンプでは仕訳・明細の2件は `anon`／`authenticated` 専用の `FOR SELECT USING (true)`。ほかは `PUBLIC` が対象で、通常表の7件は `FOR ALL`、期首残高と年度確定の履歴は読み取り・追加、旧仕訳ログは読み取りのポリシーを持つ。
+仕訳・明細は `anon`／`authenticated` 専用の読み取りポリシーを持つ。期首残高と年度確定の履歴は読み取り・追加、旧仕訳ログは読み取りのポリシーを持つ。主なポリシーは次のとおり。
 
 | 表 | ポリシー |
 | --- | --- |
+| `account_display_history` | `account_display_history_no_direct_access`。`anon`・`authenticated`・`service_role` の操作を拒否する制限ポリシー。 |
 | `accounts` | `allow_all_accounts` |
 | `companies` | `allow_all_companies` |
 | `fiscal_period_close_logs` | `allow_insert_fiscal_period_close_logs`、`allow_select_fiscal_period_close_logs` |
 | `fiscal_periods` | `allow_all_fiscal_periods` |
-| `import_staging` | `allow_all_import_staging` |
+| `import_staging` | `csv_import_staging_select`、`csv_import_staging_update`。切替後の直接更新可否は表・列の権限も併せて評価される。 |
 | `journal_entries` | `allow_select_journal_entries` |
 | `journal_entry_logs` | `allow_select_journal_entry_logs` |
 | `journal_entry_versions` | なし |
@@ -82,6 +83,14 @@ related: [README.md, tables.md, functions-rpc.md, migrations.md, ADR-0018, ADR-0
 専用ロールがCronの登録・解除を行うときだけ、`cron` スキーマの `USAGE` を付与する。対象関数の `PUBLIC` の実行権限を使えない場合は、その操作に必要な関数の `EXECUTE` も一時付与する。操作後は一時付与を取り消す。 [適用とロールバック](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
 
 初回適用では `import_staging` の既存の列別 `UPDATE` を維持する。新画面への切り替え後、2回目で通常ロールから列別 `UPDATE` と表単位の `UPDATE` を取り消す。受付は切り替え後の環境設定で有効にする。 [切り替え手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
+
+## 科目の変更履歴（ADR-0023 段階2a）
+
+`account_display_history` とID採番用シーケンスへの直接権限、内部トリガー関数への実行権限を取り消した。トリガー関数は `SECURITY DEFINER` で、検索パスは `pg_catalog, pg_temp`。試用DBでRLS、制限ポリシー、直接権限の取り消し、トリガーの有効化と専用SQLテストを確認した。 [適用結果](../../supabase/manual-migrations/20261214200000_account_display_history_apply.md#試用dbへの適用結果2026-12-14)
+
+## 期の科目名（ADR-0023 段階2b）
+
+`period_account_name_events` と `period_account_names` はRLSと制限ポリシーを有効にし、通常ロールと `service_role` の直接権限を取り消す。内部トリガー関数には実行権限を付与しない。`get_period_account_names` は `anon`・`authenticated` から呼び出せ、指定の会社・期が一致することを検査する。試用DBへの適用直後の権限確認は全項目 `true`。 [試用DBの適用結果](../../supabase/manual-migrations/20261214210000_period_account_names_apply.md#試用dbへの適用結果2026-12-14)
 
 ## `ledger_view`
 

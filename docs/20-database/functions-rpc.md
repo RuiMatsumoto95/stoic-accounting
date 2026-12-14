@@ -1,13 +1,17 @@
 ---
 status: 現行
-verified: 2026-12-07 @ 152b583 # 編集RPCの金額と業務コードを隔離DBで確認
-code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, lib/journal-history.ts, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql]
+verified: 2026-12-14 @ 8bf98b1 # 基点の作業ツリーで段階2a適用後の試用DB定義と照合
+code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, lib/journal-history.ts, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql, supabase/manual-migrations/20261214200000_account_display_history.sql]
 related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017, ADR-0018, ADR-0019, ADR-0021]
 ---
 
 # DB関数とRPC
 
-[スキーマ](../../supabase/schema.sql) の `public` には65関数がある。通常関数32本、行トリガー関数32本、イベントトリガー用関数1本。仕訳の書き込みRPC5本と履歴の読み取りRPC2本は所有者の権限で動く（`SECURITY DEFINER`）。ほかの通常関数は `SECURITY INVOKER`。 [RLSと権限](security-rls.md#関数の実行権限)
+## 会計期の科目名
+
+`get_period_account_names(p_company_id, p_period_id)` は対象の期が指定会社に属することを検査し、現行一覧 `LIVE`、確定版 `CLOSE`、または移行版 `BASELINE` を返す。応答には会社・期・版番号・確定日時・採取日時・科目件数を含む。確定版の欠落は `PERIOD_ACCOUNT_NAMES_INCOMPLETE`。段階2bで試用DBに適用し、専用SQLテストを確認した。定義ダンプは段階2a時点。 [変更SQL](../../supabase/manual-migrations/20261214210000_period_account_names.sql)・[試用DBの適用結果](../../supabase/manual-migrations/20261214210000_period_account_names_apply.md#試用dbへの適用結果2026-12-14)
+
+[スキーマ](../../supabase/schema.sql) の `public` には101関数がある。以下の一覧は主な関数を記載する。仕訳の書き込みRPC、履歴の読み取りRPC、科目変更履歴の記録トリガーなどは所有者の権限で動く（`SECURITY DEFINER`）。 [RLSと権限](security-rls.md#関数の実行権限)
 
 ## 仕訳保存と伝票番号
 
@@ -158,7 +162,7 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 | `23503` | 手動期首設定の期参照 → `OPENING_BALANCE_MANUAL_SET_EXISTS`、同明細の科目参照 → `OPENING_BALANCE_ACCOUNT_IN_USE`。仕訳の期、仕訳明細の仕訳、テンプレート明細の親への参照 → `REFERENCE_NOT_FOUND_OR_OTHER_COMPANY`。それ以外 → `ACCOUNT_NOT_FOUND`。 |
 | `42501` | `PERMISSION_DENIED`。 |
 
-## 通常関数一覧（32本）
+## 主な通常関数
 
 引数名はRPCで使う名前。`uuid`・`date` などの型はDB定義に従う。実行権限は [RLS と権限](security-rls.md#関数の実行権限) を参照。
 
@@ -214,7 +218,7 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 | `guard_period_range(p_company_id uuid, p_period_id uuid, p_start date)` | `void` | 確定済みの期の終了日以前に始まる別の期の作成・変更を拒否する。 |
 | `period_assert_open(p_period_id uuid)` | `void` | 期の行を `FOR SHARE` で読み、確定済みなら拒否する。 |
 
-## 行トリガー関数一覧（32本）
+## 主な行トリガー関数
 
 すべて引数なし、戻り値は `trigger`。同じ関数を複数の表で使う場合がある。個別の発火条件は [行トリガー一覧](triggers-constraints.md#行トリガー一覧) を参照。
 
@@ -248,6 +252,7 @@ CSVの負数は、読み込み側で反対側の正の金額に振り替えて�
 | `guard_journal_line_change` | `journal_lines` |
 | `guard_opening_balance_line_accounts` | `accounts` |
 | `guard_period_close_state` | `fiscal_periods` |
+| `record_account_display_history` | `accounts`。所有者の権限で `account_display_history` に追記する内部関数。アプリロールへの実行権限は付与しない。 |
 | `inherit_parent_account_attrs` | `accounts` |
 | `log_journal_entry_changes` | `journal_entries` |
 | `propagate_parent_account_attrs` | `accounts` |

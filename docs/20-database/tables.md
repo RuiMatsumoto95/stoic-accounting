@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-12-07 @ 8944df2 # 段階2の表定義を隔離DBで確認
-code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql]
+verified: 2026-12-14 @ 8bf98b1 # 基点の作業ツリーで段階2a適用後の試用DB定義と照合
+code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql, supabase/manual-migrations/20261214200000_account_display_history.sql]
 related: [README.md, triggers-constraints.md, security-rls.md, ADR-0016, ADR-0018, ADR-0019]
 ---
 
 # テーブルとビュー
 
-`public` には20表と `ledger_view` がある。列・キーの定義は [スキーマ](../../supabase/schema.sql) に基づく。CHECK の許容値やトリガーの検査は [トリガーと制約](triggers-constraints.md) を参照。
+`public` には27表と `ledger_view` がある。列・キーの定義は [スキーマ](../../supabase/schema.sql) に基づく。CHECK の許容値やトリガーの検査は [トリガーと制約](triggers-constraints.md) を参照。
 
 列の「可」は `NULL` を許すことを表す。既定値の「—」は明示の既定値がない列。外部キーの削除時動作は、個別に記載したもの以外は `NO ACTION`。
 
@@ -93,6 +93,16 @@ related: [README.md, triggers-constraints.md, security-rls.md, ADR-0016, ADR-001
 - 外部キー `(company_id)` → `companies(id)`
 - 外部キー `(company_id, company_kind)` → `companies(id, kind)`
 - 外部キー `(parent_id, company_id)` → `accounts(id, company_id)`
+
+### `account_display_history`
+
+科目の表示属性の追記専用履歴。`event_id` が主キーで、会社ID・科目ID、`operation`、`recorded_at`、旧値・新値の `name`、`code`、`parent_id` を保存する。`CREATE` は新値、`UPDATE` は旧値と新値、`DELETE` は旧値を保存する。移行時点の値は `BASELINE` とし、会社・科目につき1件まで。削除済みの科目の記録を保持するため、現行マスターへの外部キーは持たない。
+
+2026年12月14日に段階2aを試用DBへ適用し、既存1,941科目の基点を照合した。適用前の値は不明。 [科目履歴（ADR-0023）](../40-decisions/ADR-0023-historical-account-names.md)・[適用結果](../../supabase/manual-migrations/20261214200000_account_display_history_apply.md#試用dbへの適用結果2026-12-14)
+
+### `period_account_name_events` と `period_account_names`
+
+段階2bで追加した。イベントのキーは会社ID・期ID・版番号。`CLOSE` で同じ版に科目ID・名称・コード・親科目ID・区分を保存し、親の表示も同じ版から解決する。解除時は `REOPEN` を追記し、過去の明細を保持する。適用時点の確定済み4期は `BASELINE` として初期化した。仕訳版の新規記録は科目・親科目の名称とコード、親科目IDを明細JSONに持つ。既存の仕訳版JSONは保持する。試用DBへの変更は適用済みで、定義ダンプの取得は段階2cの画面確認後。 [段階2bの変更SQLと適用結果](migrations.md#変更sqlの順序と本番適用履歴)
 
 ### `account_aliases`
 

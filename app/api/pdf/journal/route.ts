@@ -1,4 +1,5 @@
-import { validateComparisonPeriod, validateReportAccount, reportErrorStatus } from '@/lib/reports/scope'
+import { validateComparisonPeriod, reportErrorStatus } from '@/lib/reports/scope'
+import { accountNamesChanged } from '@/lib/period-account-names'
 export const runtime = 'nodejs'
 
 import { NextRequest, NextResponse } from 'next/server'
@@ -14,16 +15,18 @@ export async function GET(req: NextRequest) {
   const periodId   = searchParams.get('periodId')
   const periodName = '' // レポートで対象期のDB名を取得する
   const search     = readJournalSearch(searchParams)
+  const digest     = searchParams.get('accountNamesDigest')
 
   if (!periodId) {
     return NextResponse.json({ error: 'periodId is required' }, { status: 400 })
+  }
+  if (digest !== null && !/^[0-9a-f]{64}$/.test(digest)) {
+    return NextResponse.json({ error: accountNamesChanged }, { status: 400 })
   }
 
   try {
     assertJournalSearch(search)
     await validateComparisonPeriod(periodId, searchParams.get('prevPeriodId') || null)
-    const requestedAccount = searchParams.get('accountId')
-    if (requestedAccount) await validateReportAccount(periodId, requestedAccount)
   } catch (error) {
     return NextResponse.json({ error: error instanceof Error ? error.message : 'データ取得に失敗しました' }, { status: reportErrorStatus(error) })
   }
@@ -42,6 +45,10 @@ export async function GET(req: NextRequest) {
       { error: e instanceof Error ? e.message : 'データ取得に失敗しました' },
       { status: reportErrorStatus(e) }
     )
+  }
+
+  if (digest !== null && report.accountNamesDigest !== digest) {
+    return NextResponse.json({ error: accountNamesChanged }, { status: 409 })
   }
 
   let buffer

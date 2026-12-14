@@ -7,7 +7,7 @@ import { companyDb } from './helpers/company-supabase'
 
 let fixture: ReturnType<typeof companyDb>
 vi.mock('@/lib/supabase', () => ({ supabase: {
-  from: (table: string) => fixture.client.from(table), rpc: (fn: string) => fixture.client.rpc(fn),
+  from: (table: string) => fixture.client.from(table), rpc: (fn: string, args: Record<string, unknown>) => fixture.client.rpc(fn, args),
 } }))
 
 const periodId = 'period'

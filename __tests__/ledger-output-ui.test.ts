@@ -6,6 +6,7 @@ import LedgerSearchFields from '@/components/ledger/LedgerSearchFields'
 import PDFButton from '@/components/pdf/PDFButton'
 import PrintButton from '@/components/print/PrintButton'
 import type { LedgerReport } from '@/lib/reports/ledger'
+import { liveAccountNames } from './helpers/company-supabase'
 
 const mocks = vi.hoisted(() => {
   let slots: unknown[] = []
@@ -29,7 +30,10 @@ vi.mock('react', async original => ({
   ...await original<typeof import('react')>(), useState: mocks.useState,
   useEffect: (effect: () => void) => { mocks.mountEffect = effect },
 }))
-vi.mock('@/lib/supabase', () => ({ supabase: {} }))
+vi.mock('@/lib/supabase', () => ({ supabase: { rpc: async () => liveAccountNames('c', 'p', [
+  { id: 'old', code: '100', name: '現金', type: 'ASSET', parent_id: null },
+  { id: 'new', code: '200', name: '預金', type: 'ASSET', parent_id: null },
+]) } }))
 vi.mock('@/contexts/CompanyContext', () => ({ useCompany: () => ({ id: 'c', name: '架空会社' }) }))
 vi.mock('@/contexts/FiscalPeriodContext', () => ({ useCurrentPeriod: () => ({
   period: { id: 'p', name: '試験期', start_date: '2026-01-01', end_date: '2026-12-31', closed_at: null },
@@ -39,7 +43,6 @@ vi.mock('@/lib/account-master', () => ({ fetchAccountMaster: async () => [
   { id: 'new', code: '200', name: '預金', parent_id: null, account_aliases: [] },
 ] }))
 vi.mock('@/lib/tax-codes', () => ({ getAllTaxCodes: async () => [], getTaxMethod: async () => 'EXEMPT' }))
-vi.mock('@/lib/ledger-counterparts', () => ({ readLedgerCounterparts: async () => new Map() }))
 vi.mock('@/lib/reports/ledger', () => ({ getLedgerReport: mocks.read }))
 
 function elements(node: ReactNode): ReactElement<{ children?: ReactNode; className?: string; id?: string; disabled?: boolean }>[] {

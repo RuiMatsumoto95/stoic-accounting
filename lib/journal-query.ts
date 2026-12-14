@@ -6,13 +6,15 @@ import { assertJournalSearch, matchesJournalDescription, type SearchParams } fro
 import { classifyJournalEntry, type EntryCycleResult } from '@/lib/entry-cycle'
 import { readCompanyEntryCycles, readJournalEntryOrigins } from '@/lib/entry-cycle-rpc'
 import type { JournalLateEntrySummary } from '@/lib/journal-late-entry'
+import { assertPeriodAccountNamesCurrent, migrationAccountNames, periodAccountNamesDigest, readPeriodAccountNames, requireDisplayAccount } from '@/lib/period-account-names'
 
 export const JOURNAL_HEADER_COLUMNS = 'id, date, created_at, description, reference_number, supplement, is_opening_balance'
-export const JOURNAL_LINE_COLUMNS = 'id, line_number, side, account_id, amount, tax_code, description, accounts(id, name, parent_id)'
+const JOURNAL_DISPLAY_LINE_COLUMNS = 'id, line_number, side, account_id, amount, tax_code, description'
+export const JOURNAL_LINE_COLUMNS = `${JOURNAL_DISPLAY_LINE_COLUMNS}, accounts(id, name, parent_id)`
 
 type Header = Omit<JournalEntryWithLines, 'journal_lines'>
 type Line = JournalEntryWithLines['journal_lines'][number]
-type EntryLine = Line & { entry_id: string }
+type EntryLine = Omit<Line, 'accounts'> & { entry_id: string }
 export type JournalAccount = NonNullable<Line['accounts']>
 
 export function journalAccountName(account: JournalAccount, accounts: ReadonlyMap<string, JournalAccount>): string {
@@ -29,8 +31,9 @@ export async function queryJournalEntries(companyId: string, periodId: string, p
     throw new ValidationError('INVALID_AMOUNT_RANGE', '金額の範囲を数値で指定してください。')
   }
 
-  const [allHeaders, accounts] = await Promise.all([
-    readAllCountedPages<Header>((from, to) => {
+  const display = await readPeriodAccountNames(companyId, periodId)
+  const { accounts, accountMap } = display
+  const allHeaders = await readAllCountedPages<Header>((from, to) => {
       let query = supabase.from('journal_entries').select(JOURNAL_HEADER_COLUMNS, { count: 'exact' })
         .eq('company_id', companyId).eq('period_id', periodId)
       if (dateFrom) query = query.gte('date', dateFrom)
@@ -41,15 +44,10 @@ export async function queryJournalEntries(companyId: string, periodId: string, p
         .order('reference_number', { ascending: true, nullsFirst: false })
         .order('created_at', { ascending: true }).order('id', { ascending: true })
         .range(from, to)
-    }),
-    readAllCountedPages<JournalAccount>((from, to) => supabase.from('accounts')
-      .select('id, name, parent_id', { count: 'exact' }).eq('company_id', companyId)
-      .order('id', { ascending: true }).range(from, to)),
-  ])
+  })
 
   // 空白だけの摘要はPostgRESTで判定できないため、明細を取りに行く前にヘッダーで絞る。
   const headers = allHeaders.filter(header => matchesJournalDescription(params, header.description))
-  const accountMap = new Map(accounts.map(account => [account.id, account]))
   const selectedAccount = accountMap.get(accountId)
   if (accountId && !selectedAccount) {
     throw new NotFoundError(ERROR_CODES.ACCOUNT_NOT_FOUND.code, ERROR_CODES.ACCOUNT_NOT_FOUND.message)
@@ -85,7 +83,7 @@ export async function queryJournalEntries(companyId: string, periodId: string, p
   for (const chunk of chunkItems(candidates, 100)) {
     const ids = chunk.map(({ header }) => header.id)
     const lines = await readAllCountedPages<EntryLine>((from, to) => supabase
-      .from('journal_lines').select(`entry_id, ${JOURNAL_LINE_COLUMNS}`, { count: 'exact' })
+      .from('journal_lines').select(`entry_id, ${JOURNAL_DISPLAY_LINE_COLUMNS}`, { count: 'exact' })
       .eq('company_id', companyId).in('entry_id', ids)
       .order('entry_id', { ascending: true }).order('line_number', { ascending: true }).order('id', { ascending: true })
       .range(from, to).overrideTypes<EntryLine[], { merge: false }>())
@@ -94,7 +92,7 @@ export async function queryJournalEntries(companyId: string, periodId: string, p
     for (const { entry_id, ...line } of lines) {
       const entryLines = linesByEntry.get(entry_id)
       if (!entryLines) throw incompleteJournal()
-      entryLines.push(line)
+      entryLines.push({ ...line, accounts: requireDisplayAccount(accountMap, line.account_id) })
     }
     for (const { header, result } of chunk) {
       const journalLines = linesByEntry.get(header.id) ?? []
@@ -116,7 +114,12 @@ export async function queryJournalEntries(companyId: string, periodId: string, p
       }
     }
   }
-  return { entries, accounts, accountName: selectedAccount ? journalAccountName(selectedAccount, accountMap) : '', lateEntrySummary }
+  await assertPeriodAccountNamesCurrent(display)
+  return {
+    entries, accounts, accountName: selectedAccount ? journalAccountName(selectedAccount, accountMap) : '', lateEntrySummary,
+    accountNamesNotice: display.source === 'BASELINE' ? migrationAccountNames : undefined,
+    accountNamesDigest: await periodAccountNamesDigest(display),
+  }
 }
 
 function countLateEntryResult(summary: JournalLateEntrySummary, result: EntryCycleResult) {

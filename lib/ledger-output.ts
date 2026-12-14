@@ -1,7 +1,7 @@
 import { buildCsv } from './csv-export'
 import { formatJournalTimestamp } from './journal-metadata'
 import { describeLedgerSearch, hasLedgerSearch, ledgerAmountCents, ledgerSearchParams } from './ledger-search'
-import type { LedgerKind, LedgerReport } from './reports/ledger'
+import type { LedgerKind, LedgerReport, LedgerRow } from './reports/ledger'
 
 export const ledgerBalanceNote = '残高は期首からの通し'
 export const ledgerPdfMismatch = '表示後にデータが変更されました。再検索してください。'
@@ -44,14 +44,20 @@ export function ledgerTaxLabel(code: string | null, names: ReadonlyMap<string, s
   return code ? names.get(code) ?? code : ''
 }
 
+export function ledgerCounterAccountName(row: LedgerRow): string {
+  return [row.counter_account_name, row.counter_sub_name].filter(Boolean).join('/')
+}
+
 export async function ledgerReportDigest(report: LedgerReport, taxNames: ReadonlyMap<string, string>): Promise<string> {
   const data = [
     report.kind, report.companyId, report.periodId, report.periodName, report.periodStartDate, report.periodEndDate,
     report.accountId, report.accountCode, report.accountName, report.parentName,
+    report.accountDisplay?.source, report.accountDisplay?.version, report.accountDisplay?.capturedAt,
     ledgerSearchParams(report.search).toString(), report.isDebitNormal, report.openingBalance, ledgerReportSummary(report),
     report.rows.map(row => [
       row.id, row.entry_id, row.line_number, row.account_id, row.account_name, row.date, row.reference_number,
-      row.entry_description, row.counter_account_name, row.side, row.amount, row.balance,
+      row.entry_description, row.counter_account_name, row.counter_sub_name, row.counter_tax_code,
+      ledgerTaxLabel(row.counter_tax_code ?? null, taxNames), row.side, row.amount, row.balance,
       row.tax_code, ledgerTaxLabel(row.tax_code, taxNames),
     ]),
   ]
@@ -60,7 +66,7 @@ export async function ledgerReportDigest(report: LedgerReport, taxNames: Readonl
 }
 
 export function buildLedgerCsv({
-  reports, companyName, periodName, kind, annual, taxNames, now = new Date(),
+  reports, companyName, periodName, kind, annual, taxNames, now = new Date(), accountNamesNotice = reports[0]?.accountNamesNotice,
 }: {
   reports: readonly LedgerReport[]
   companyName: string
@@ -69,6 +75,7 @@ export function buildLedgerCsv({
   annual: boolean
   taxNames: ReadonlyMap<string, string>
   now?: Date
+  accountNamesNotice?: string
 }): string {
   const first = reports[0]
   const search = annual ? {} : first.search
@@ -81,19 +88,21 @@ export function buildLedgerCsv({
     ['繰越行の扱い', ledgerOpeningRule(kind, hasLedgerSearch(search))],
     ['残高', ledgerBalanceNote],
   ]
+  if (accountNamesNotice) metadata.push(['科目名の出典', accountNamesNotice])
   const rows: string[][] = []
   for (const report of reports) {
     const { showOpening, openingDebit, openingCredit } = ledgerReportSummary(report)
-    const account = annual ? [report.accountCode, report.accountName] : []
+    const accountName = [report.parentName, report.accountName].filter(Boolean).join('/')
+    const account = annual ? [report.accountCode, accountName] : []
     if (!showOpening && !report.rows.length && annual) {
-      metadata.push(['明細・繰越のない科目', report.accountCode, report.accountName])
+      metadata.push(['明細・繰越のない科目', report.accountCode, accountName])
     }
     if (showOpening) {
       rows.push(['繰越', ...account, report.periodStartDate, '', '前期繰越', '',
         openingDebit ? String(openingDebit) : '', openingCredit ? String(openingCredit) : '', String(Math.abs(report.openingBalance)), '', ''])
     }
     for (const row of report.rows) {
-      rows.push(['明細', ...account, row.date, String(row.reference_number ?? ''), row.entry_description ?? '', row.counter_account_name ?? '',
+      rows.push(['明細', ...account, row.date, String(row.reference_number ?? ''), row.entry_description ?? '', ledgerCounterAccountName(row),
         row.side === 'DEBIT' ? String(row.amount) : '', row.side === 'CREDIT' ? String(row.amount) : '',
         String(row.balance), ledgerTaxLabel(row.tax_code, taxNames), row.entry_id])
     }

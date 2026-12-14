@@ -37,7 +37,9 @@ function getTaxCodeLabel(allTaxCodes: TaxCode[], taxCodeId: string | null | unde
   return found?.short_name ?? found?.name ?? taxCodeId
 }
 
-function getParentName(accounts: SimpleAccount[], parentId: string | null): string | null {
+type DisplayAccount = Pick<SimpleAccount, 'id' | 'name'>
+
+function getParentName(accounts: DisplayAccount[], parentId: string | null): string | null {
   if (!parentId) return null
   return accounts.find(a => a.id === parentId)?.name ?? null
 }
@@ -54,6 +56,7 @@ type Props = {
   lastPageRequest: number
   reloadViewportRequest: ReloadViewportRequest | null
   accounts: SimpleAccount[]
+  displayAccounts?: DisplayAccount[]
   allTaxCodes: TaxCode[]
   taxMethod: TaxMethod
   onDelete: (entry: JournalEntry) => void
@@ -73,7 +76,7 @@ type Props = {
 
 const JournalList = forwardRef<JournalListHandle, Props>(
   function JournalList(
-    { entries, lastPageRequest, reloadViewportRequest, accounts, allTaxCodes, taxMethod, onDelete, onDuplicate, onRetryInputTimestamp, inlineFormRows, showInlineForm,
+    { entries, lastPageRequest, reloadViewportRequest, accounts, displayAccounts = accounts, allTaxCodes, taxMethod, onDelete, onDuplicate, onRetryInputTimestamp, inlineFormRows, showInlineForm,
       showForm, onInlineEditSave, onInlineEditStart, onInlineEditEnd, onNavigateToInlineForm,
       selectedIds, onToggleSelect, onToggleAll, readOnly = false },
     ref
@@ -435,7 +438,7 @@ const JournalList = forwardRef<JournalListHandle, Props>(
                 if (!line) return ''
                 const account = line.accounts
                 if (!account) return '（削除済み科目）'
-                return account.parent_id ? getParentName(accounts, account.parent_id) ?? account.name : account.name
+                return account.parent_id ? getParentName(displayAccounts, account.parent_id) ?? account.name : account.name
               }
               const subName = (line: typeof rows[number]['debitLine']) => line?.accounts?.parent_id ? line.accounts.name : ''
               return (

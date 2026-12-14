@@ -83,3 +83,12 @@ it('画面が使う全版の版数と明細数をCSVでも保ち、明細のな�
   expect(csv.data[1]).toMatchObject({ 科目ID: 'missing', 科目名: 'missing', 税区分: '課税', 生成元: '手入力' })
   expect(csv.data[3]).toMatchObject({ 操作: '削除', 生成元: `CSV取込（${entryId}）` })
 })
+
+it('改称後も版に記録された名称とコードを使い、旧い版は現在名を参考表示する', () => {
+  const names = { accounts: new Map([[line.account_id, '現在の親/現在の補助']]), taxCodes: new Map<string, string>() }
+  const saved = { ...line, account_name: '当時の補助', account_code: '100-1',
+    parent_account_id: 'parent', parent_account_name: '当時の親', parent_account_code: '100' }
+  const csv = Papa.parse<Record<string, string>>(buildJournalHistoryCsv(entryId, [version(1), version(2, 'UPDATE', [saved])], names), { header: true })
+  expect(csv.data[0]).toMatchObject({ 科目名: '現在の親/現在の補助', 科目コード: '', 親科目コード: '', 科目名の出典: '当時の名称なし' })
+  expect(csv.data[1]).toMatchObject({ 科目名: '当時の親/当時の補助', 科目コード: '100-1', 親科目コード: '100', 科目名の出典: '記録時点の名称' })
+})

@@ -13,7 +13,7 @@ import {
 // kind: 例外クラスの種類。showDetail: DETAIL が利用者向けの日本語（「2行目: …」など）なので画面に出してよい
 const DOMAIN_ERRORS: Record<
   string,
-  { def: { code: string; message: string }; kind: 'accounting' | 'validation' | 'notfound' | 'conflict'; showDetail: boolean }
+  { def: { code: string; message: string }; kind: 'accounting' | 'validation' | 'notfound' | 'conflict' | 'db'; showDetail: boolean }
 > = {
   PERIOD_CLOSED: { def: ERROR_CODES.PERIOD_CLOSED, kind: 'accounting', showDetail: true },
   PERIOD_CLOSE_PREVIOUS_OPEN: { def: ERROR_CODES.PERIOD_CLOSE_PREVIOUS_OPEN, kind: 'accounting', showDetail: true },
@@ -83,6 +83,8 @@ const DOMAIN_ERRORS: Record<
   INVALID_DATE:                   { def: ERROR_CODES.INVALID_DATE,                   kind: 'validation', showDetail: true },
   ENTRY_NOT_FOUND:                { def: ERROR_CODES.ENTRY_NOT_FOUND,                kind: 'notfound',   showDetail: false },
   PERIOD_NOT_FOUND:               { def: ERROR_CODES.PERIOD_NOT_FOUND,               kind: 'notfound',   showDetail: false },
+  PERIOD_ACCOUNT_NAMES_INCOMPLETE: { def: ERROR_CODES.PERIOD_ACCOUNT_NAMES_INCOMPLETE, kind: 'db', showDetail: false },
+  PERIOD_ACCOUNT_NAMES_ISOLATION_REQUIRED: { def: ERROR_CODES.PERIOD_ACCOUNT_NAMES_ISOLATION_REQUIRED, kind: 'validation', showDetail: false },
 }
 
 export function translateSupabaseError(error: Pick<PostgrestError, 'code' | 'message' | 'details'>): AppError {
@@ -110,6 +112,7 @@ export function translateSupabaseError(error: Pick<PostgrestError, 'code' | 'mes
       if (domain.kind === 'accounting') return new AccountingError(domain.def.code, message, raw)
       if (domain.kind === 'notfound') return new NotFoundError(domain.def.code, message, raw)
       if (domain.kind === 'conflict') return new ConflictError(domain.def.code, message, raw)
+      if (domain.kind === 'db') return new DatabaseError(domain.def.code, message, raw)
       return new ValidationError(domain.def.code, message, raw)
     }
   }

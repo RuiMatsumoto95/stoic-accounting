@@ -39,6 +39,13 @@ describe('仕訳日記帳PDFの検索条件', () => {
     expect(mocks.report).toHaveBeenCalledWith(expect.objectContaining({ keyword: '家賃', descriptionMode: '' }))
   })
 
+  it('画面で使用した科目名の照合値が変わったときはPDFを生成しない', async () => {
+    mocks.report.mockResolvedValue({ periodName: '検証期', filters: {}, rows: [], accountNamesDigest: 'b'.repeat(64) })
+    expect((await request('periodId=p&accountNamesDigest=' + 'a'.repeat(64))).status).toBe(409)
+    expect(mocks.render).not.toHaveBeenCalled()
+    expect((await request('periodId=p&accountNamesDigest=' + 'b'.repeat(64))).status).toBe(200)
+  })
+
   it.each([
     ['descriptionMode=empty&keyword=%E5%AE%B6%E8%B3%83', '摘要のキーワードと空欄は同時に指定できません。'],
     ['descriptionMode=contains', '摘要の検索方法を指定し直してください。'],

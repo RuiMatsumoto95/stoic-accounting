@@ -7,7 +7,8 @@ let fixture: ReturnType<typeof companyDb>
 const rendered = vi.hoisted(() => [] as ReactElement<{ report: { kind?: string; periodName: string; data?: unknown } }>[])
 vi.mock('@/lib/supabase', () => ({ supabase: {
   from: (table: string) => fixture.client.from(table),
-  rpc: (_name: string, _args: unknown, options?: { count?: string }) => {
+  rpc: (name: string, args: Record<string, unknown>, options?: { count?: string }) => {
+    if (name === 'get_period_account_names') return fixture.client.rpc(name, args)
     const result = Promise.resolve({ data: [], error: null })
     return options?.count ? countedRpc(result) : result
   },

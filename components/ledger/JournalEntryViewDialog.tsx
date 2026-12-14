@@ -9,11 +9,12 @@ type Props = {
   view: LedgerJournalViewState | null
   accounts: ReadonlyMap<string, JournalAccount>
   taxNames: ReadonlyMap<string, string>
+  accountNamesNotice?: string
   onClose: () => void
   onCloseAutoFocus: (event: Event) => void
 }
 
-export default function JournalEntryViewDialog({ view, accounts, taxNames, onClose, onCloseAutoFocus }: Props) {
+export default function JournalEntryViewDialog({ view, accounts, taxNames, accountNamesNotice, onClose, onCloseAutoFocus }: Props) {
   return <Dialog open={view !== null} onOpenChange={open => { if (!open) onClose() }}>
     <DialogContent className="no-print max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-4xl" overlayClassName="no-print"
       showCloseButton={false} onCloseAutoFocus={onCloseAutoFocus}>
@@ -21,6 +22,7 @@ export default function JournalEntryViewDialog({ view, accounts, taxNames, onClo
         <DialogTitle>仕訳全体</DialogTitle>
         <DialogDescription>読み取り専用</DialogDescription>
       </DialogHeader>
+      {accountNamesNotice && <p className="text-sm">{accountNamesNotice}</p>}
       {view?.status === 'loading' && <p role="status">仕訳を取得中…</p>}
       {view?.status === 'error' && <p role="alert" className="text-destructive">{view.message}</p>}
       {view?.status === 'missing' && <p role="status">{view.message}</p>}
