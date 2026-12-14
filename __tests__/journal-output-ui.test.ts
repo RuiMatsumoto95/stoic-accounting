@@ -83,7 +83,7 @@ function entry(id: string, description = '対象取引'): JournalEntryWithLines 
 const matching = entry('matching')
 const revised = entry('revised')
 const params = { ...EMPTY_SEARCH, keyword: '対象取引' }
-const success = (entries: JournalEntryWithLines[]) => ({ ok: true, entries, accounts: [], accountName: '' })
+const success = (entries: JournalEntryWithLines[]) => ({ ok: true, entries, accounts: [], accountName: '', accountNamesDigest: 'a'.repeat(64) })
 
 beforeEach(() => {
   mocks.reset()
@@ -143,7 +143,8 @@ describe('画面と出力が共有する確定検索結果', () => {
     expect(mocks.read).toHaveBeenLastCalledWith('p', blank, 'c')
     expect(mocks.replace).toHaveBeenLastCalledWith('/journals?descriptionMode=empty&referenceNumber=none', { scroll: false })
     const pdf = new URL(page.props(PDFButton).href, 'http://localhost')
-    expect([...pdf.searchParams.keys()]).toEqual(['periodId', 'descriptionMode', 'referenceNumber'])
+    expect([...pdf.searchParams.keys()]).toEqual(['periodId', 'accountNamesDigest', 'descriptionMode', 'referenceNumber'])
+    expect(pdf.searchParams.get('accountNamesDigest')).toBe('a'.repeat(64))
     expect(page.props(JournalPrint).data?.conditions).toBe('摘要: 空欄　伝票番号なし')
     page.props(JournalSearch).onClear()
     expect(mocks.replace).toHaveBeenLastCalledWith('/journals', { scroll: false })

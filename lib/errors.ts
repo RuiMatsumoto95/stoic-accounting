@@ -75,6 +75,8 @@ export const ERROR_CODES = {
   CSV_IMPORT_TIMEOUT_RESULT_UNKNOWN: { code: 'CSV_IMPORT_TIMEOUT_RESULT_UNKNOWN', message: '本登録が制限時間を超え、確定結果を確認できませんでした。本登録結果を再取得してください。' },
   INVALID_DATE:                   { code: 'INVALID_DATE',                    message: '日付が不正です' },
   PERIOD_NOT_FOUND:               { code: 'PERIOD_NOT_FOUND',                message: '会計期間が見つかりません' },
+  PERIOD_ACCOUNT_NAMES_INCOMPLETE: { code: 'PERIOD_ACCOUNT_NAMES_INCOMPLETE', message: '会計期の科目名を完全に取得できませんでした。再取得してください。' },
+  PERIOD_ACCOUNT_NAMES_ISOLATION_REQUIRED: { code: 'PERIOD_ACCOUNT_NAMES_ISOLATION_REQUIRED', message: '年度の確定・解除を標準の接続設定でやり直してください。' },
   PERIOD_HAS_OUTSIDE_ENTRIES:     { code: 'PERIOD_HAS_OUTSIDE_ENTRIES',      message: '変更後の期間の範囲外になる仕訳があります' },
   // マスタ
   NO_CURRENT_PERIOD:              { code: 'NO_CURRENT_PERIOD',               message: '現在の会計期間が設定されていません' },

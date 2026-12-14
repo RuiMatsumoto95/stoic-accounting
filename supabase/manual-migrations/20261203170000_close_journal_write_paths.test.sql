@@ -30,8 +30,16 @@ begin
 
   create function pg_temp.stage2_snapshot(p_id uuid) returns jsonb language sql stable as $fn$
     select jsonb_build_object('entry', to_jsonb(e), 'lines', (
-      select jsonb_agg(to_jsonb(l) order by l.line_number, l.id)
-      from public.journal_lines l where l.entry_id = e.id
+      -- 科目表示の段階2b適用後も、全明細と記録時点の科目情報を比較する。
+      select jsonb_agg((to_jsonb(l) || case
+        when to_regprocedure('public.get_period_account_names(uuid,uuid)') is not null then jsonb_build_object(
+          'account_name', a.name, 'account_code', a.code,
+          'parent_account_id', a.parent_id, 'parent_account_name', p.name, 'parent_account_code', p.code
+        ) else '{}'::jsonb end) order by l.line_number, l.id)
+      from public.journal_lines l
+      left join public.accounts a on (a.company_id, a.id) = (l.company_id, l.account_id)
+      left join public.accounts p on (p.company_id, p.id) = (a.company_id, a.parent_id)
+      where l.entry_id = e.id
     )) from public.journal_entries e where e.id = p_id;
   $fn$;
 

@@ -7,7 +7,8 @@ let fixture: ReturnType<typeof companyDb>
 const rpc = vi.fn()
 vi.mock('@/lib/supabase', () => ({ supabase: {
   from: (table: string) => fixture.client.from(table),
-  rpc: (...args: unknown[]) => args[2] ? countedRpc(rpc(...args)) : rpc(...args),
+  rpc: (fn: string, args: Record<string, unknown>, options?: unknown) => fn === 'get_period_account_names'
+    ? fixture.client.rpc(fn, args) : options ? countedRpc(rpc(fn, args, options)) : rpc(fn, args),
 } }))
 vi.mock('@/lib/pdf/fonts', () => ({ registerFonts: vi.fn() }))
 vi.mock('@react-pdf/renderer', async importOriginal => ({ ...await importOriginal<typeof import('@react-pdf/renderer')>(), renderToBuffer: vi.fn() }))

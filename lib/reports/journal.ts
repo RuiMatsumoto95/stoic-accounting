@@ -44,6 +44,8 @@ export interface JournalReport {
   }
   rows: JournalDisplayRow[]
   lateEntrySummary?: JournalLateEntrySummary
+  accountNamesNotice?: string
+  accountNamesDigest?: string
 }
 
 export async function getJournalReport({
@@ -73,7 +75,7 @@ export async function getJournalReport({
 }): Promise<JournalReport> {
   const companyId = await getCompanyIdByPeriod(periodId)
   periodName = (await getReportPeriod(periodId)).name
-  const [taxCodes, { entries, accounts, accountName, lateEntrySummary }] = await Promise.all([
+  const [taxCodes, { entries, accounts, accountName, lateEntrySummary, accountNamesNotice, accountNamesDigest }] = await Promise.all([
     getAllTaxCodes(),
     queryJournalEntries(companyId, periodId, { dateFrom, dateTo, keyword, accountId, amountMin, amountMax, descriptionMode, referenceNumber, lateEntry }),
   ])
@@ -98,5 +100,5 @@ export async function getJournalReport({
       creditTaxCode: resolveTaxCodeLabel(taxCodes, creditLine?.tax_code ?? null),
     })))
 
-  return { periodName, filters: { dateFrom, dateTo, keyword, descriptionMode, referenceNumber, accountName }, rows, lateEntrySummary }
+  return { periodName, filters: { dateFrom, dateTo, keyword, descriptionMode, referenceNumber, accountName }, rows, lateEntrySummary, accountNamesNotice, accountNamesDigest }
 }

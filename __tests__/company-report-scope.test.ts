@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { companyDb } from './helpers/company-supabase'
 let fixture: ReturnType<typeof companyDb>
-vi.mock('@/lib/supabase', () => ({ supabase: { from: (table: string) => fixture.client.from(table), rpc: async () => ({ data: [], error: null }) } }))
+vi.mock('@/lib/supabase', () => ({ supabase: {
+  from: (table: string) => fixture.client.from(table),
+  rpc: (fn: string, args: Record<string, unknown>) => fn === 'get_period_account_names'
+    ? fixture.client.rpc(fn, args) : Promise.resolve({ data: [], error: null }),
+} }))
 import { getCompanyIdByPeriod } from '@/lib/company-scope'
 import { getLedgerReport } from '@/lib/reports/ledger'
 import { getSubsidiaryLedgerReport } from '@/lib/reports/subsidiary-ledger'

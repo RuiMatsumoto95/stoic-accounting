@@ -8,7 +8,6 @@ import { ERROR_CODES, isAppError } from '@/lib/errors'
 import type { FiscalPeriod } from '@/lib/fiscal-period'
 import { readJournalEntryForEdit, type JournalEntryForEdit } from '@/lib/journal-fetch'
 import FixedJournalId from '@/components/journals/FixedJournalId'
-import { ledgerCounterpartKey, type LedgerCounterparts } from '@/lib/ledger-counterparts'
 import { ledgerTaxLabel, type ledgerReportSummary } from '@/lib/ledger-output'
 import { createLedgerJournalRequest, type LedgerJournalViewState } from '@/lib/ledger-journal-view'
 import { buildLedgerEditSave, prepareLedgerEdit, type LedgerChange, type LedgerEdit, type LedgerScope } from '@/lib/ledger-edit'
@@ -39,7 +38,6 @@ type Props = {
   accounts: AccountWithAliases[]
   taxCodes: TaxCode[]
   taxMethod: TaxMethod
-  counterparts: LedgerCounterparts
   reload: () => Promise<Row[] | null>
   onBusyChange: (busy: boolean) => void
 }
@@ -63,7 +61,7 @@ function cellTabStops(cell: HTMLTableCellElement): HTMLElement[] {
 }
 
 export default function LedgerTable({
-  report, total, period, companyId, scope, accounts, taxCodes, taxMethod, counterparts, reload, onBusyChange,
+  report, total, period, companyId, scope, accounts, taxCodes, taxMethod, reload, onBusyChange,
 }: Props) {
   const { rows, openingBalance } = report
   const closed = isPeriodClosed(period)
@@ -305,7 +303,7 @@ export default function LedgerTable({
               event.stopPropagation()
               setFocusRequest(null)
               journalOrigin.current = { lineId: row.id, button: event.currentTarget }
-              void journalRequest.open({ entryId: row.entry_id, lineId: row.id, periodId: period.id, companyId })
+              void journalRequest.open({ entryId: row.entry_id, lineId: row.id, periodId: period.id, companyId }, report.accountDisplay)
             }}>仕訳を表示</button>
         </div>}
       </td>)}
@@ -313,14 +311,12 @@ export default function LedgerTable({
   }
 
   const taxLabels = new Map(taxCodes.map(code => [code.id, code.short_name ?? code.name]))
-  const accountLabels = new Map(accounts.map(account => [account.id, account]))
+  const accountLabels = report.accountDisplay?.accountMap ?? new Map(accounts.map(account => [account.id, account]))
   function rowValues(row: Row): Record<LedgerColumn, ReactNode> {
-    const counterpart = counterparts.get(ledgerCounterpartKey(row))
-    const counterAccount = counterpart && accountLabels.get(counterpart.account_id)
     return {
       date: row.date, reference: row.reference_number ?? '-', account: row.account_name,
-      counter: row.counter_account_name ?? '-', counterSub: counterAccount?.parent_id ? counterAccount.name : '',
-      description: row.entry_description, counterTax: counterpart?.tax_code ? taxLabels.get(counterpart.tax_code) ?? counterpart.tax_code : '',
+      counter: row.counter_account_name ?? '-', counterSub: row.counter_sub_name ?? '',
+      description: row.entry_description, counterTax: row.counter_tax_code ? taxLabels.get(row.counter_tax_code) ?? row.counter_tax_code : '',
       tax: ledgerTaxLabel(row.tax_code, taxLabels),
       debit: row.side === 'DEBIT' ? formatAmount(row.amount) : '', credit: row.side === 'CREDIT' ? formatAmount(row.amount) : '',
       balance: formatAmount(row.balance),
@@ -381,7 +377,7 @@ export default function LedgerTable({
   </div>
   return <>
     {ledger}
-    <JournalEntryViewDialog view={journalView} accounts={accountLabels} taxNames={taxLabels}
+    <JournalEntryViewDialog view={journalView} accounts={accountLabels} taxNames={taxLabels} accountNamesNotice={report.accountNamesNotice}
       onClose={journalRequest.close} onCloseAutoFocus={returnFromJournal} />
   </>
 }

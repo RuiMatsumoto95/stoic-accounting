@@ -41,6 +41,11 @@ type SnapshotLine = {
   line_number: number
   side: 'DEBIT' | 'CREDIT'
   account_id: string
+  account_name?: string | null
+  account_code?: string | null
+  parent_account_id?: string | null
+  parent_account_name?: string | null
+  parent_account_code?: string | null
   amount: number
   tax_code: string | null
   description: string | null
@@ -145,6 +150,16 @@ export function historyTaxLabel(code: string | null, names: HistoryNames): strin
   return code ? names.taxCodes.get(code) ?? code : ''
 }
 
+export function historyAccountDisplay(line: SnapshotLine, names: HistoryNames) {
+  const { account_name: name, account_code: code, parent_account_id: parentId,
+    parent_account_name: parentName, parent_account_code: parentCode } = line
+  if (typeof name === 'string' && typeof code === 'string'
+    && (parentId === null || (typeof parentId === 'string' && typeof parentName === 'string' && typeof parentCode === 'string'))) {
+    return { name: parentId ? `${parentName}/${name}` : name, code, parentCode: parentId ? parentCode ?? '' : '', source: '記録時点の名称' }
+  }
+  return { name: names.accounts.get(line.account_id) ?? line.account_id, code: '', parentCode: '', source: '当時の名称なし' }
+}
+
 export function historyOriginLabel(entry: JournalHistoryVersion['snapshot']['entry']): string {
   if (entry.entry_origin === 'MANUAL') return '手入力'
   if (entry.entry_origin !== 'CSV_IMPORT') return '不明（既存）'
@@ -153,17 +168,21 @@ export function historyOriginLabel(entry: JournalHistoryVersion['snapshot']['ent
 
 export function buildJournalHistoryCsv(entryId: string, versions: readonly JournalHistoryVersion[], names: HistoryNames): string {
   const headers = ['固定ID', '版番号', '操作', '記録日時', '入力日時', '取引日', '伝票番号', '摘要', '補足',
-    '期ID', '明細行', '借貸', '科目ID', '科目名', '金額', '税区分', '生成元']
+    '期ID', '明細行', '借貸', '科目ID', '科目名', '金額', '税区分', '生成元', '科目コード', '親科目コード', '科目名の出典']
   const rows = versions.flatMap(({ version_no, op, recorded_at, period_id, snapshot: { entry, lines } }) =>
-    (lines.length ? lines : [null]).map(line => [
+    (lines.length ? lines : [null]).map(line => {
+      const account = line ? historyAccountDisplay(line, names) : null
+      return [
       entryId, String(version_no), historyOperationLabel(op), formatJournalTimestamp(recorded_at),
       formatJournalTimestamp(entry.created_at), entry.date, String(entry.reference_number ?? ''),
       entry.description, entry.supplement ?? '', period_id,
       ...(line ? [String(line.line_number), historySideLabel(line.side), line.account_id,
-        names.accounts.get(line.account_id) ?? line.account_id, String(line.amount), historyTaxLabel(line.tax_code, names)]
+        account?.name ?? '', String(line.amount), historyTaxLabel(line.tax_code, names)]
         : ['', '', '', '', '', '']),
       historyOriginLabel(entry),
-    ]),
+      account?.code ?? '', account?.parentCode ?? '', account?.source ?? '',
+      ]
+    }),
   )
   return buildCsv(headers, rows)
 }

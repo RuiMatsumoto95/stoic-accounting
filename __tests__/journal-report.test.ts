@@ -1,9 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn() } }))
+vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn(), rpc: vi.fn() } }))
 
 import { getJournalReport, resolveTaxCodeLabel } from '@/lib/reports/journal'
 import { supabase } from '@/lib/supabase'
+import { liveAccountNames } from './helpers/company-supabase'
 
 const taxCodes = [
   { id: 'PROP_PURCHASE_10', short_name: '課対仕入10%', name: '課税対応仕入10%' },
@@ -33,14 +34,18 @@ const params = { periodId: 'fixture-period', periodName: '架空の会計期間'
 let taxError: { message: string } | null
 let referenceNumber: number | null
 const lines = [
-  { id: 'debit', entry_id: 'fixture-entry', line_number: 1, side: 'DEBIT', amount: 11000, tax_code: 'PROP_PURCHASE_10', accounts: null },
-  { id: 'credit', entry_id: 'fixture-entry', line_number: 2, side: 'CREDIT', amount: 11000, tax_code: 'OUT_OF_SCOPE', accounts: null },
+  { id: 'debit', entry_id: 'fixture-entry', line_number: 1, side: 'DEBIT', amount: 11000, tax_code: 'PROP_PURCHASE_10', account_id: 'expense' },
+  { id: 'credit', entry_id: 'fixture-entry', line_number: 2, side: 'CREDIT', amount: 11000, tax_code: 'OUT_OF_SCOPE', account_id: 'cash' },
 ]
 let linesResult: { data: typeof lines | null; count: number | null; error: { message: string } | null }
 const orders: [string, unknown][] = []
 const entryInCalls: [string, string[]][] = []
 
 beforeEach(() => {
+  vi.mocked(supabase.rpc).mockResolvedValue(liveAccountNames('fixture-company', params.periodId, [
+    { id: 'cash', name: '現金', code: '100', type: 'ASSET', parent_id: null },
+    { id: 'expense', name: '消耗品費', code: '500', type: 'EXPENSE', parent_id: null },
+  ]) as never)
   taxError = null
   referenceNumber = null
   linesResult = { data: lines, count: lines.length, error: null }

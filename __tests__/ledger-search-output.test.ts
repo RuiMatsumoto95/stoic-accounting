@@ -6,12 +6,15 @@ import { buildLedgerCsv, ledgerPdfMismatch, ledgerReportDigest, ledgerReportSumm
 import { ledgerSearchParams, readLedgerSearch } from '@/lib/ledger-search'
 import { getAnnualLedgerReports, getLedgerReport, type LedgerKind, type LedgerReport } from '@/lib/reports/ledger'
 import { amountToRpcString } from '@/lib/journal-save'
-import { companyDb } from './helpers/company-supabase'
+import { companyDb, liveAccountNames, type Row } from './helpers/company-supabase'
 
 let fixture: ReturnType<typeof companyDb>
+let snapshot: Row | null
 const rendered = vi.hoisted(() => vi.fn(async (_document: { props: { report: LedgerReport } }) => Buffer.from('%PDF-fixture')))
 vi.mock('@/lib/supabase', () => ({ supabase: {
-  from: (table: string) => fixture.client.from(table), rpc: (fn: string) => fixture.client.rpc(fn),
+  from: (table: string) => fixture.client.from(table),
+  rpc: (fn: string, args: Row) => fn === 'get_period_account_names' && snapshot
+    ? Promise.resolve({ data: structuredClone(snapshot), error: null }) : fixture.client.rpc(fn, args),
 } }))
 vi.mock('@/lib/pdf/fonts', () => ({ registerFonts: vi.fn() }))
 vi.mock('@react-pdf/renderer', async importOriginal => ({
@@ -46,6 +49,7 @@ const entries = {
 
 beforeEach(() => {
   rendered.mockClear()
+  snapshot = null
   const lines = Object.values(entries).flat().reverse()
   fixture = companyDb({
     fiscal_periods: [period],
@@ -59,6 +63,30 @@ beforeEach(() => {
     tax_codes: [{ id: 'fixture-tax', short_name: '課税', name: '課税区分', sort_order: 1 }],
     get_opening_balances_for_period: [{ account_id: 'cash', balance: 100 }, { account_id: 'sub', balance: 200 }, { account_id: 'carry', balance: 300 }],
   }, 500)
+})
+
+it('確定版の科目・親科目・相手明細と出典を保持し、解除後は画面の旧版でPDFを作らない', async () => {
+  const accounts = fixture.tables.accounts
+  accounts.find(a => a.id === 'cash')!.name = '確定時の親'
+  Object.assign(accounts.find(a => a.id === 'sub')!, { name: '確定時の補助', code: '100-old' })
+  snapshot = { ...liveAccountNames(company, periodId, accounts).data, source: 'BASELINE', version_no: 1,
+    closed_at: '2026-12-14T01:00:00Z', captured_at: '2026-12-14T02:00:00Z' }
+  Object.assign(accounts.find(a => a.id === 'cash')!, { name: '改称後の親' })
+  Object.assign(accounts.find(a => a.id === 'sub')!, { name: '改称後の補助', code: '100-new' })
+
+  const sub = await getLedgerReport({ periodId, accountId: 'sub' }, 'subsidiary')
+  expect(sub).toMatchObject({ accountName: '確定時の補助', accountCode: '100-old', parentName: '確定時の親', accountNamesNotice: '移行時点の名称' })
+  expect(csv(sub)).toContain('科目名の出典,移行時点の名称')
+  const ledger = await getLedgerReport({ periodId, accountId: 'sales' })
+  expect(ledger.rows.find(row => row.entry_id === 'fixed-01')?.counter_account_name).toBe('確定時の親/確定時の補助 ほか')
+  expect(csv(ledger)).toContain('確定時の親/確定時の補助 ほか')
+  const request = await pdfRequest(ledger)
+  expect((await ledgerPdf(request)).status).toBe(200)
+  expect(rendered.mock.calls.at(-1)?.[0].props.report.rows).toEqual(ledger.rows)
+
+  snapshot = null
+  expect((await getLedgerReport({ periodId, accountId: 'sub' }, 'subsidiary')).accountName).toBe('改称後の補助')
+  expect((await ledgerPdf(request)).status).toBe(409)
 })
 
 const cases = [
@@ -148,14 +176,14 @@ describe.each([
       ? ['cash', 'empty', 'receive', 'sales', 'other'] : ['sub', 'carry'])
     const annual = buildLedgerCsv({ reports, companyName: '架空会社', periodName, kind, annual: true, taxNames })
     expect(annual).toContain('抽出条件,条件なし')
-    expect(annual).toContain(kind === 'ledger' ? '繰越,100,cash,' : '繰越,100-2,carry,')
+    expect(annual).toContain(kind === 'ledger' ? '繰越,100,cash,' : '繰越,100-2,cash/carry,')
     if (kind === 'ledger') {
       expect(annual).toContain('明細・繰越のない科目,101,empty')
       expect(annual).not.toContain('繰越,110,receive')
       expect(annual).not.toContain(',100-1,sub,')
     }
     for (const report of reports) {
-      const prefix = '明細,' + report.accountCode + ',' + report.accountName + ','
+      const prefix = '明細,' + report.accountCode + ',' + [report.parentName, report.accountName].filter(Boolean).join('/') + ','
       expect(annual.split('\r\n').filter(line => line.startsWith(prefix)).map(line => line.slice(prefix.length)))
         .toEqual(csv(report).split('\r\n').filter(line => line.startsWith('明細,')).map(line => line.slice(3)))
     }

@@ -12,17 +12,18 @@ import PDFButton from '@/components/pdf/PDFButton'
 import { fetchAccountMaster } from '@/lib/account-master'
 import type { AccountWithAliases } from '@/lib/account-search'
 import { createRequestGeneration } from '@/lib/company'
+import { assertActiveCompany } from '@/lib/company-guard'
 import { downloadCsv } from '@/lib/csv-export'
 import type { FiscalPeriod } from '@/lib/fiscal-period'
-import { readLedgerCounterparts, type LedgerCounterparts } from '@/lib/ledger-counterparts'
 import { buildLedgerCsv, ledgerBalanceNote, ledgerReportDigest, ledgerReportSummary } from '@/lib/ledger-output'
 import { ledgerSearchParams, type LedgerSearch } from '@/lib/ledger-search'
 import { getAnnualLedgerReports, getLedgerReport, type LedgerKind, type LedgerReport } from '@/lib/reports/ledger'
 import { getAllTaxCodes, getTaxMethod, type TaxCode, type TaxMethod } from '@/lib/tax-codes'
+import { migrationAccountNames, readPeriodAccountNames, type PeriodAccount, type PeriodAccountNames } from '@/lib/period-account-names'
 
 type Selection = { accountId: string; search: LedgerSearch }
-type ReportData = { report: LedgerReport; counterparts: LedgerCounterparts; digest: string }
-type Master = { accounts: AccountWithAliases[]; taxCodes: TaxCode[]; taxMethod: TaxMethod; taxNames: Map<string, string> }
+type ReportData = { report: LedgerReport; digest: string }
+type Master = { accounts: AccountWithAliases[]; display: PeriodAccountNames; taxCodes: TaxCode[]; taxMethod: TaxMethod; taxNames: Map<string, string> }
 
 function message(error: unknown, fallback: string) {
   return error instanceof Error && error.message ? error.message : fallback
@@ -33,7 +34,7 @@ export default function LedgerPage({ kind }: { kind: LedgerKind }) {
   const { period } = useCurrentPeriod()
   const title = kind === 'ledger' ? '総勘定元帳' : '補助元帳'
   if (!period) return <div className="mx-auto max-w-5xl p-6"><h1 className="text-2xl font-bold">{title}</h1></div>
-  return <LedgerForPeriod key={company.id + ':' + period.id} kind={kind} companyId={company.id} companyName={company.name} period={period} title={title} />
+  return <LedgerForPeriod key={company.id + ':' + period.id + ':' + (period.closed_at ?? '')} kind={kind} companyId={company.id} companyName={company.name} period={period} title={title} />
 }
 
 function LedgerForPeriod({ kind, companyId, companyName, period, title }: {
@@ -57,20 +58,22 @@ function LedgerForPeriod({ kind, companyId, companyName, period, title }: {
 
   useEffect(() => {
     let current = true
-    void Promise.all([fetchAccountMaster(companyId), getAllTaxCodes(), getTaxMethod(companyId)]).then(([accounts, taxCodes, taxMethod]) => {
-      if (!current) return
-      setMaster({
-        accounts: accounts.map(account => ({
-          ...account,
-          account_aliases: account.account_aliases.map(alias => ({ ...alias, account_id: account.id })),
-        })),
-        taxCodes, taxMethod, taxNames: new Map(taxCodes.map(code => [code.id, code.short_name ?? code.name])),
+    void Promise.all([fetchAccountMaster(companyId), readPeriodAccountNames(companyId, period.id), getAllTaxCodes(), getTaxMethod(companyId)])
+      .then(([accounts, display, taxCodes, taxMethod]) => {
+        if (!current) return
+        assertActiveCompany(companyId)
+        setMaster({
+          accounts: accounts.map(account => ({
+            ...account,
+            account_aliases: account.account_aliases.map(alias => ({ ...alias, account_id: account.id })),
+          })),
+          display, taxCodes, taxMethod, taxNames: new Map(taxCodes.map(code => [code.id, code.short_name ?? code.name])),
+        })
+      }).catch(error => {
+        if (current) setMasterError(message(error, '科目・税区分を取得できませんでした。'))
       })
-    }).catch(error => {
-      if (current) setMasterError(message(error, '科目・税区分を取得できませんでした。'))
-    })
     return () => { current = false; request.invalidate() }
-  }, [companyId, request, masterRetry])
+  }, [companyId, period.id, request, masterRetry])
 
   async function load(next: Selection) {
     if (!master) return null
@@ -80,15 +83,15 @@ function LedgerForPeriod({ kind, companyId, companyName, period, title }: {
     setError('')
     setLoading(true)
     try {
+      assertActiveCompany(companyId)
       const report = await getLedgerReport({ periodId: period.id, accountId: next.accountId, search: next.search }, kind)
       if (!request.isCurrent(generation)) return null
       if (report.companyId !== companyId) throw new Error('表示中の会社と会計期の会社が一致しません。')
-      const [counterparts, digest] = await Promise.all([
-        readLedgerCounterparts(companyId, report.rows.map(row => row.entry_id)),
-        ledgerReportDigest(report, master.taxNames),
-      ])
+      const digest = await ledgerReportDigest(report, master.taxNames)
       if (!request.isCurrent(generation)) return null
-      setData({ report, counterparts, digest })
+      assertActiveCompany(companyId)
+      if (report.accountDisplay) setMaster({ ...master, display: report.accountDisplay })
+      setData({ report, digest })
       return report.rows
     } catch (failure) {
       if (!request.isCurrent(generation)) return null
@@ -138,9 +141,11 @@ function LedgerForPeriod({ kind, companyId, companyName, period, title }: {
     setAnnualLoading(true)
     setAnnualError('')
     try {
-      const { periodName, reports } = await getAnnualLedgerReports(companyId, period.id, kind)
+      assertActiveCompany(companyId)
+      const { periodName, reports, accountNamesNotice } = await getAnnualLedgerReports(companyId, period.id, kind)
       if (!request.isCurrent(generation)) return
-      downloadCsv(buildLedgerCsv({ reports, periodName, companyName, kind, annual: true, taxNames: master.taxNames }),
+      assertActiveCompany(companyId)
+      downloadCsv(buildLedgerCsv({ reports, periodName, companyName, kind, annual: true, taxNames: master.taxNames, accountNamesNotice }),
         title + '_' + periodName + '_年度全体.csv')
     } catch (failure) {
       if (request.isCurrent(generation)) setAnnualError(message(failure, '年度全体の元帳を取得できませんでした。'))
@@ -149,13 +154,13 @@ function LedgerForPeriod({ kind, companyId, companyName, period, title }: {
     }
   }
 
-  function accountLabel(account: AccountWithAliases) {
+  function accountLabel(account: PeriodAccount) {
     if (!subsidiary) return account.code + ' ' + account.name
-    const parent = master?.accounts.find(candidate => candidate.id === account.parent_id)
-    return (parent ? parent.name + ' › ' : '') + account.name
+    const parent = account.parent_id ? master?.display.accountMap.get(account.parent_id) : undefined
+    return account.code + ' ' + (parent ? parent.name + ' › ' : '') + account.name
   }
 
-  const choices = master?.accounts.filter(account => subsidiary ? account.parent_id !== null : account.parent_id === null) ?? []
+  const choices = master?.display.accounts.filter(account => subsidiary ? account.parent_id !== null : account.parent_id === null) ?? []
   const report = data?.report
   const total = report ? ledgerReportSummary(report) : null
   const conditions = total && <>
@@ -181,6 +186,7 @@ function LedgerForPeriod({ kind, companyId, companyName, period, title }: {
       </div>
       {report && !outputUnavailable && <div className="print-only mb-3 text-sm">
         <p>{[report.accountCode, report.parentName, report.accountName].filter(Boolean).join(' ')}</p>
+        {report.accountNamesNotice && <p>{report.accountNamesNotice}</p>}
         {conditions}
       </div>}
       <div className="no-print mb-6 flex flex-wrap items-center justify-between gap-2">
@@ -207,6 +213,7 @@ function LedgerForPeriod({ kind, companyId, companyName, period, title }: {
           {choices.map(account => <option key={account.id} value={account.id}>{accountLabel(account)}</option>)}
         </select>
       </div>
+      {master?.display.source === 'BASELINE' && <p role="status" className="no-print mb-3 text-sm">{migrationAccountNames}</p>}
       <LedgerSearchFields draft={draft} onChange={setDraft} period={period} error={searchError} onSearch={applySearch} onClear={clearSearch}
         disabled={!selection || !master || editBusy || annualLoading} />
       {masterError && <div className="no-print mb-3">
@@ -227,7 +234,7 @@ function LedgerForPeriod({ kind, companyId, companyName, period, title }: {
       {data && report && master && total && <div className={reportUnavailable ? 'hidden no-print' : outputUnavailable ? 'no-print' : undefined}>
         <div className="no-print mb-3 text-sm">{conditions}</div>
         <LedgerTable key={report.accountId} companyId={companyId} period={period} report={report} total={total}
-          scope={{ kind, accountId: report.accountId }} counterparts={data.counterparts}
+          scope={{ kind, accountId: report.accountId }}
           accounts={master.accounts} taxCodes={master.taxCodes} taxMethod={master.taxMethod}
           reload={() => load({ accountId: report.accountId, search: report.search })} onBusyChange={setEditBusy} />
       </div>}

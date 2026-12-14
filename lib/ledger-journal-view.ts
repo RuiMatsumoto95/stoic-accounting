@@ -6,6 +6,7 @@ import { readJournalEntryForEdit, type JournalEntryForEdit } from './journal-fet
 import { journalAccountName, type JournalAccount } from './journal-query'
 import { ledgerTaxLabel } from './ledger-output'
 import { ledgerAmountCents } from './ledger-search'
+import { assertPeriodAccountNamesCurrent, requireDisplayAccount, type PeriodAccountNames } from './period-account-names'
 
 type JournalTarget = Parameters<typeof readJournalEntryForEdit>[0] & { lineId: string }
 
@@ -27,12 +28,20 @@ function journalResponse(entry: JournalEntryForEdit | null, lineId: string): Led
 export function createLedgerJournalRequest(setView: (view: LedgerJournalViewState | null) => void) {
   const generation = createRequestGeneration()
   return {
-    async open({ lineId, ...target }: JournalTarget) {
+    async open({ lineId, ...target }: JournalTarget, display?: PeriodAccountNames) {
       const request = generation.next()
       setView({ status: 'loading' })
       try {
         assertActiveCompany(target.companyId)
         const entry = await readJournalEntryForEdit(target)
+        if (!generation.isCurrent(request)) return
+        if (entry && display) {
+          if (display.companyId !== target.companyId || display.periodId !== target.periodId) {
+            throw new Error('表示中の科目と仕訳の会社・会計期が一致しません。')
+          }
+          for (const line of entry.journal_lines) requireDisplayAccount(display.accountMap, line.account_id)
+          await assertPeriodAccountNamesCurrent(display)
+        }
         if (!generation.isCurrent(request)) return
         assertActiveCompany(target.companyId)
         setView(journalResponse(entry, lineId))
@@ -67,7 +76,7 @@ export function ledgerJournalDetails(
     .map(line => {
       const amount = ledgerAmountCents(line.amount)
       totals[line.side] += amount
-      const account = line.accounts ?? accounts.get(line.account_id)
+      const account = accounts.get(line.account_id) ?? line.accounts
       return {
         id: line.id, number: line.line_number, side: line.side === 'DEBIT' ? '借方' : '貸方',
         account: account ? journalAccountName(account, accounts) : line.account_id,

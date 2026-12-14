@@ -10,15 +10,16 @@ import { getJournalReport } from '@/lib/reports/journal'
 import { supabase } from '@/lib/supabase'
 import { JournalDocument } from '@/components/pdf/documents/JournalDocument'
 import { registerFonts } from '@/lib/pdf/fonts'
+import { accountNamesRpc, liveAccountNames } from './helpers/company-supabase'
 
 vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn(), rpc: vi.fn() } }))
 
 const companyId = 'company-a'
 const periodId = 'period-a'
 const createdAt = '2026-12-04T00:00:00Z'
-const parent = { company_id: companyId, id: 'account-0000', name: '売上', parent_id: null }
-const child = { company_id: companyId, id: 'account-9999', name: '国内', parent_id: parent.id }
-const counter = { company_id: companyId, id: 'account-0001', name: '現金', parent_id: null }
+const parent = { company_id: companyId, id: 'account-0000', name: '売上', parent_id: null, code: '400', type: 'REVENUE' }
+const child = { company_id: companyId, id: 'account-9999', name: '国内', parent_id: parent.id, code: '400-1', type: 'REVENUE' }
+const counter = { company_id: companyId, id: 'account-0001', name: '現金', parent_id: null, code: '100', type: 'ASSET' }
 
 function header(number: number, attrs: Record<string, unknown> = {}) {
   return {
@@ -47,6 +48,7 @@ function mockLateEntryRpc(
   settings = [monthEndRule],
 ) {
   vi.mocked(supabase.rpc).mockImplementation((name, args) => {
+    if (name === 'get_period_account_names') return Promise.resolve(accountNamesRpc(tables, args as Row)) as never
     const { data, error, count } = name === 'get_company_entry_cycles'
       ? { data: settings, count: settings.length, error: null }
       : { ...origins((args as { p_entry_ids: string[] }).p_entry_ids), count: null }
@@ -67,6 +69,11 @@ beforeEach(() => {
     journal_entries: [], journal_lines: [], accounts: [parent, child, counter],
     fiscal_periods: [{ id: periodId, company_id: companyId, name: '検証期' }], tax_codes: [],
   }
+  vi.mocked(supabase.rpc).mockImplementation((name, args) => {
+    if (name !== 'get_period_account_names') throw new Error('予期しないRPC')
+    const error = fault('accounts', 0, tables.accounts)?.error
+    return Promise.resolve(error ? { data: null, error } : accountNamesRpc(tables, args as Row)) as never
+  })
   fault = () => undefined
   requests.length = 0
   vi.mocked(supabase.from).mockImplementation(name => {
@@ -138,6 +145,31 @@ function pdfLayoutText(node: PdfLayoutNode): string {
   return node.value ?? (node.children ?? []).map(pdfLayoutText).join('')
 }
 
+it('移行版の補助科目と親科目を現在名より優先し、印刷・PDF・CSVに同じ出典を出す', async () => {
+  const entry = header(1)
+  tables.journal_entries = [entry]
+  tables.journal_lines = [line(entry.id, 1, 'DEBIT', 50), line(entry.id, 2, 'CREDIT', 50, child)]
+  const snapshot = { ...liveAccountNames(companyId, periodId, [counter,
+    { ...parent, name: '移行した親' }, { ...child, name: '移行した子' },
+  ]).data, source: 'BASELINE', version_no: 1, closed_at: createdAt, captured_at: createdAt }
+  vi.mocked(supabase.rpc).mockResolvedValue({ data: snapshot, error: null } as never)
+  const screen = await readJournalEntries(periodId, EMPTY_SEARCH, companyId)
+  if (!screen.ok) throw screen.error
+  expect(screen.entries[0].journal_lines[1].accounts?.name).toBe('移行した子')
+  const report = await getJournalReport({ periodId, periodName: '' })
+  expect(report.rows[0].creditAccountDisplay).toBe('移行した親/移行した子')
+  const print = renderToStaticMarkup(createElement(JournalPrintContent, {
+    data: { ...screen, conditions: screen.accountNamesNotice ?? '' }, periodName: '検証期', taxCodes: [],
+  }))
+  expect(print).toContain('移行した親/移行した子')
+  expect(print).toContain('移行時点の名称')
+  expect(JSON.stringify(JournalDocument({ report }))).toContain('移行時点の名称')
+  const csv = buildJournalsCsv(screen.entries, screen.accounts, false, screen.accountNamesNotice)
+  expect(csv).toContain('移行した親,移行した子')
+  expect(csv).toContain('科目名の出典')
+  expect(csv).toContain('移行時点の名称')
+})
+
 describe('仕訳帳の全件出力', () => {
   it('500行上限で1,001仕訳と上限を超える複合仕訳をすべて照合できる', async () => {
     const headers = Array.from({ length: 1001 }, (_, index) => header(index, { is_opening_balance: index === 0 }))
@@ -173,7 +205,7 @@ describe('仕訳帳の全件出力', () => {
     }))
     expect(csvHeader).toContain('固定ID,入力日時')
     expect(csvHeader).not.toContain('処理期限')
-    expect(supabase.rpc).not.toHaveBeenCalled()
+    expect(vi.mocked(supabase.rpc).mock.calls.every(([name]) => name === 'get_period_account_names')).toBe(true)
     expect(pdf).toEqual(screen)
     expect(csv).toEqual(screen)
     expect(report.rows.at(-1)?.createdAt).toBe(createdAt)
@@ -189,7 +221,7 @@ describe('仕訳帳の全件出力', () => {
 
   it('親科目の読込を完了し、日付・摘要と同一明細上の科目・金額に一致する仕訳をすべて出す', async () => {
     for (let index = 2; index <= 501; index++) {
-      tables.accounts.push({ company_id: companyId, id: `account-${String(index).padStart(4, '0')}`, name: '追加科目', parent_id: null })
+      tables.accounts.push({ company_id: companyId, id: `account-${String(index).padStart(4, '0')}`, name: '追加科目', parent_id: null, code: String(index), type: 'ASSET' })
     }
     const included = header(1, { reference_number: null })
     const first = header(0)
@@ -207,7 +239,7 @@ describe('仕訳帳の全件出力', () => {
     const screen = await readJournalEntries(periodId, params, companyId)
     if (!screen.ok) throw screen.error
     expect(screen.entries.map(entry => [entry.id, entry.journal_lines.length])).toEqual([[first.id, 3], [included.id, 3]])
-    expect(requests.filter(request => request.table === 'accounts').map(request => request.offset)).toEqual([0, 500])
+    expect(screen.accounts).toHaveLength(tables.accounts.length)
     const pdf = await getJournalReport({ periodId, periodName: '', ...params })
     expect(pdf.rows.map(row => row.entryId)).toEqual([first.id, first.id, included.id, included.id])
     expect(pdf.rows[0].debitAccountDisplay).toBe('売上/国内')
@@ -360,7 +392,7 @@ describe('処理期限後の検索と出力', () => {
     const result = await readJournalEntries(periodId, { ...params, accountId: parent.id }, companyId)
     expect(result).toMatchObject({ ok: true, entries: [],
       lateEntrySummary: { late: 0, missingOrigin: 0, missingInputTimestamp: 0, outOfScope: 1, unconfigured: true } })
-    expect(supabase.rpc).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(supabase.rpc).mock.calls.filter(([name]) => name !== 'get_period_account_names')).toHaveLength(1)
   })
 
   it.each(['正常', '別ID', '重複', '欠落', 'RPCエラー'])('当初版を100件ずつ取得し、各要求の集合を照合する（%s）', async kind => {

@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn() } }))
+vi.mock('@/lib/supabase', () => ({ supabase: { from: vi.fn(), rpc: vi.fn() } }))
 vi.mock('@/lib/company-scope', () => ({ getCompanyIdByPeriod: async () => 'company' }))
 vi.mock('@/lib/reports/scope', () => ({ getReportPeriod: async () => ({
   id: 'period', company_id: 'company', name: '検証期', start_date: '2026-01-01', end_date: '2026-12-31',
@@ -10,6 +10,7 @@ vi.mock('@/lib/balance-calculator', () => ({ getOpeningBalancesByType: async () 
 import { supabase } from '@/lib/supabase'
 import { getLedgerReport } from '@/lib/reports/ledger'
 import { getSubsidiaryLedgerReport } from '@/lib/reports/subsidiary-ledger'
+import { liveAccountNames } from './helpers/company-supabase'
 
 const ledgerRows = Array.from({ length: 1001 }, (_, index) => ({
   id: `line-${index}`, entry_id: `entry-${index}`, line_number: 1, account_id: 'sub', date: '2026-11-30',
@@ -22,6 +23,7 @@ const orders: string[] = []
 const filters: [string, unknown][] = []
 const pageFailure = { code: 'TEST', message: '2ページ目の取得失敗' }
 let failOnSecondPage: boolean
+const opposites = new Map(ledgerRows.map(row => [row.entry_id, { ...row, id: row.id + '-opposite', account_id: 'parent', side: 'CREDIT' }]))
 const accounts = [
   { id: 'parent', company_id: 'company', name: '親科目', code: '100', type: 'ASSET', parent_id: null },
   { id: 'sub', company_id: 'company', name: '補助科目', code: '101', type: 'ASSET', parent_id: 'parent' },
@@ -32,14 +34,19 @@ beforeEach(() => {
   orders.length = 0
   filters.length = 0
   failOnSecondPage = false
+  vi.mocked(supabase.rpc).mockResolvedValue(liveAccountNames('company', 'period', accounts) as never)
   vi.mocked(supabase.from).mockImplementation(table => {
+    let entryIds: string[] = []
     const query = {
       select: () => query,
       eq: (column: string, value: unknown) => { filters.push([column, value]); return query },
-      in: (column: string, value: unknown) => { filters.push([column, value]); return query },
+      in: (column: string, value: string[]) => {
+        filters.push([column, value]); if (column === 'entry_id') entryIds = value
+        return query
+      },
       order: (column: string) => { if (table === 'ledger_view') orders.push(column); return query },
       range: async (from: number, to: number) => {
-        if (table === 'accounts') return { data: accounts, count: accounts.length, error: null }
+        if (table === 'journal_lines') return { data: entryIds.map(id => opposites.get(id)), count: entryIds.length, error: null }
         ranges.push([from, to])
         return failOnSecondPage && from === 500 ? { data: null, error: pageFailure, count: null }
           : { data: ledgerRows.slice(from, Math.min(from + 500, to + 1)), count: ledgerRows.length, error: null }

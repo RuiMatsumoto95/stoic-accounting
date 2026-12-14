@@ -3,7 +3,7 @@ import type { LedgerReport } from '@/lib/reports/ledger'
 import { PDFHeader } from '../common/PDFHeader'
 import { PDFFooter } from '../common/PDFFooter'
 import { fmt } from '@/lib/pdf/pdf-utils'
-import { ledgerBalanceNote, ledgerReportSummary, ledgerTaxLabel } from '@/lib/ledger-output'
+import { ledgerBalanceNote, ledgerCounterAccountName, ledgerReportSummary, ledgerTaxLabel } from '@/lib/ledger-output'
 
 const s = StyleSheet.create({
   page: {
@@ -94,8 +94,9 @@ export function LedgerDocument({ report, taxNames }: Props) {
         <PDFHeader title={subsidiary ? '補助元帳' : '総勘定元帳'} periodName={periodName} />
 
         <Text style={s.accountInfoRow}>
-          {subsidiary ? '親科目：' + parentName + '　補助科目：' + accountName : 'コード：' + accountCode + '　科目名：' + accountName}
+          {'コード：' + accountCode + (subsidiary ? '　親科目：' + parentName + '　補助科目：' + accountName : '　科目名：' + accountName)}
         </Text>
+        {report.accountNamesNotice && <Text style={s.condition}>{report.accountNamesNotice}</Text>}
         <Text style={s.condition}>{total.conditions}</Text>
         <Text style={s.condition}>{total.countLabel}　{total.openingRule}　{ledgerBalanceNote}</Text>
 
@@ -145,7 +146,7 @@ export function LedgerDocument({ report, taxNames }: Props) {
               <Text style={s.colDate}>{row.date}</Text>
               <Text style={s.colRef}>{row.reference_number ?? '-'}</Text>
               {!subsidiary && <Text style={s.colAccount}>{row.account_name}</Text>}
-              <Text style={s.colCounter}>{row.counter_account_name ?? '-'}</Text>
+              <Text style={s.colCounter}>{ledgerCounterAccountName(row) || '-'}</Text>
               <View style={s.colDesc}>
                 <Text>{row.entry_description ?? ''}</Text>
                 <Text style={s.fixedId}>固定ID {row.entry_id}</Text>

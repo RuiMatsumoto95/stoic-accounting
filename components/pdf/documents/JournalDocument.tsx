@@ -79,6 +79,7 @@ export function JournalDocument({ report }: Props) {
   filterParts.push(...journalBlankConditionLabels(filters))
   if (accountName) filterParts.push(`科目: ${accountName}`)
   if (report.lateEntrySummary) filterParts.push('処理期限後の入力', ...journalLateEntrySummaryLabels(report.lateEntrySummary))
+  if (report.accountNamesNotice) filterParts.push(report.accountNamesNotice)
 
   // 大きな1ページの再レイアウトを避け、各まとまりの改ページは実際の行の高さに任せる。
   const sections = rows.length ? chunkItems(rows, 250) : [[]]

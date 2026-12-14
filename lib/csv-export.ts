@@ -69,6 +69,7 @@ export function buildJournalsCsv(
   entries: CsvJournalEntry[],
   accounts: CsvAccount[],
   includeDeadline = false,
+  accountNamesNotice?: string,
 ): string {
   function resolveAccountNames(
     line: CsvJournalLine | null
@@ -120,6 +121,7 @@ export function buildJournalsCsv(
       row.entry.id,
       row.entry.inputTimestampStatus ? '入力日時未取得' : formatJournalTimestamp(row.entry.created_at),
       ...(includeDeadline ? deadlineColumns(row.entry.deadlineEvidence) : []),
+      ...(accountNamesNotice ? [accountNamesNotice] : []),
     ]
   })
 
@@ -130,6 +132,7 @@ export function buildJournalsCsv(
     '固定ID', '入力日時',
   ]
   if (includeDeadline) headers.push('当初の取引日', '当初の入力日時', '処理期限', '判定結果')
+  if (accountNamesNotice) headers.push('科目名の出典')
 
   return buildCsv(headers, csvRows)
 }
@@ -143,6 +146,7 @@ export function exportJournalsToCsv(
   entries: CsvJournalEntry[],
   accounts: CsvAccount[],
   includeDeadline = false,
+  accountNamesNotice?: string,
 ): void {
-  downloadCsv(buildJournalsCsv(entries, accounts, includeDeadline), `journals_${todayYYYYMMDD()}.csv`)
+  downloadCsv(buildJournalsCsv(entries, accounts, includeDeadline, accountNamesNotice), `journals_${todayYYYYMMDD()}.csv`)
 }

@@ -1,13 +1,15 @@
 ---
 status: 現行
-verified: 2026-12-07 @ 8944df2 # 段階2のロック競合と遅延制約を隔離DBで確認
-code: [supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close_concurrency.md, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql]
+verified: 2026-12-14 @ 8bf98b1 # 基点の作業ツリーで段階2a適用後の試用DB定義と照合
+code: [supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close_concurrency.md, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql, supabase/manual-migrations/20261214200000_account_display_history.sql]
 related: [README.md, tables.md, functions-rpc.md, security-rls.md, ADR-0021]
 ---
 
 # トリガーと制約
 
-[スキーマ](../../supabase/schema.sql) にある行トリガーは47本。このうち3本は `DEFERRABLE INITIALLY DEFERRED` の制約トリガー。主キー・外部キー・一意制約とインデックスは [テーブルとビュー](tables.md) を参照。
+段階2bでは `trg_fiscal_periods_record_account_names` を試用DBに追加した。確定・解除の既存の `BEFORE UPDATE` が会社の排他ロックを取った後、`AFTER UPDATE` が確定版または解除イベントを同じトランザクションに記録する。改称は会社の共有ロックを取る。確定・解除は `READ COMMITTED` を要求する。両順序の競合は隔離DBの2接続で確認した。以下の `schema.sql` の本数は段階2aまでのダンプによる。 [段階2bのSQLと確認手順](../../supabase/manual-migrations/20261214210000_period_account_names_apply.md#確定と改称の2接続確認)
+
+[スキーマ](../../supabase/schema.sql) にある行トリガーは48本。このうち3本は `DEFERRABLE INITIALLY DEFERRED` の制約トリガー。主キー・外部キー・一意制約とインデックスは [テーブルとビュー](tables.md) を参照。
 
 ## 仕訳の整合性と訂正削除履歴
 
@@ -24,6 +26,7 @@ related: [README.md, tables.md, functions-rpc.md, security-rls.md, ADR-0021]
 
 - 仕訳ヘッダー・明細、テンプレート明細、手動期首残高3表の挿入時には、未指定の `company_id` を親から補う。指定された値は複合外部キーがある参照で照合する。`accounts.company_kind` は会社マスタの値で補う。`company_id` の変更禁止が付いた表と、`companies.kind` の変更禁止は下の一覧を参照。
 - 補助科目は1階層。自分自身・補助科目を親にする操作や、子を持つ科目を補助科目にする操作を拒否する。子は親の `type`・`bs_category`・`pl_category` を継承し、親の区分変更は子へ伝播する。
+- 2026-12-14に追加した `trg_accounts_record_display_history` は、科目の作成・削除と名称・コード・親科目の変更を、科目の書き込みと同じトランザクションで記録する。IDを変更できる未参照科目は旧IDの削除と新IDの作成として記録する。科目行の操作後に会社単位の共有アドバイザリロックを取る。 [適用結果](../../supabase/manual-migrations/20261214200000_account_display_history_apply.md#試用dbへの適用結果2026-12-14)
 - 会社の繰越先には同じ会社の `type = 'EQUITY'`、`bs_category = 'EQUITY'`、`parent_id IS NULL` の科目を使う。繰越先に指定された科目の変更にもこの条件を適用する。
 - 期首残高の明細用科目は、B/S区分のある資産・負債・純資産。個人の事業主貸・事業主借を除く。明細を登録・科目変更するときに科目行を `FOR SHARE` で読み、科目側のガードも既存明細と適格性を確認する。
 - `trg_pob_lines_balanced` は、ヘッダーが残る期の明細の符号付き残高合計が0であることをコミット時に検査する。セットと明細の所属期は変更できない。
@@ -90,7 +93,7 @@ CSVの受付処理（ADR-0021 段階2）は、対象の競合操作が既存ロ�
 
 `UPDATE OF` は指定列の更新を対象とする。制約トリガーの「遅延」は `DEFERRABLE INITIALLY DEFERRED` を表す。
 
-### `accounts`（7本）
+### `accounts`（8本）
 
 | トリガー | 実行条件 | 関数 |
 | --- | --- | --- |
@@ -101,6 +104,7 @@ CSVの受付処理（ADR-0021 段階2）は、対象の競合操作が既存ロ�
 | `trg_accounts_d_guard_closed_periods` | `BEFORE UPDATE OF type, bs_category, pl_category, parent_id` | `guard_account_in_closed_periods` |
 | `trg_accounts_guard_carry_forward` | `BEFORE UPDATE OF type, bs_category, parent_id` | `guard_carry_forward_account` |
 | `trg_accounts_propagate_to_children` | `AFTER UPDATE OF type, bs_category, pl_category`、`new.parent_id IS NULL` の場合 | `propagate_parent_account_attrs` |
+| `trg_accounts_record_display_history` | `AFTER INSERT OR UPDATE OF id, name, code, parent_id OR DELETE` | `record_account_display_history` |
 
 ### `companies`（3本）
 

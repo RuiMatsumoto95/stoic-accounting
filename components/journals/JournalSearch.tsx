@@ -17,7 +17,7 @@ import { EMPTY_SEARCH, type SearchParams } from '@/lib/journal-search'
 export { EMPTY_SEARCH, type SearchParams }
 
 type Props = {
-  accounts: Account[]
+  accounts: Pick<Account, 'id' | 'code' | 'name' | 'parent_id'>[]
   params: SearchParams
   onExportCsv?: () => void
   onSearch: (params: SearchParams) => void

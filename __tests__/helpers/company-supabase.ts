@@ -6,6 +6,23 @@ type Result = { data: Row[] | Row | null; error: DbError | null; count: number |
 type Operation = 'read' | 'insert' | 'update' | 'delete'
 export type Call = { table: string; operation: Operation; filters: [string, string, unknown][]; values?: Row | Row[]; range?: [number, number] }
 
+export function liveAccountNames(companyId: string, periodId: string, accounts: Row[]) {
+  return { data: {
+    company_id: companyId, period_id: periodId, source: 'LIVE', closed_at: null, captured_at: null, version_no: null,
+    accounts: structuredClone(accounts), account_count: accounts.length,
+  }, error: null }
+}
+
+export function accountNamesRpc(tables: Record<string, Row[]>, args: Row) {
+  const companyId = String(args.p_company_id), periodId = String(args.p_period_id)
+  if (!tables.fiscal_periods?.some(row => row.id === periodId && row.company_id === companyId)) {
+    return { data: null, error: { code: 'P0001', message: 'PERIOD_NOT_FOUND' } }
+  }
+  const accounts = (tables.accounts ?? []).filter(row => row.company_id === companyId)
+    .sort((a, b) => String(a.code).localeCompare(String(b.code)) || String(a.id).localeCompare(String(b.id)))
+  return liveAccountNames(companyId, periodId, accounts)
+}
+
 export function companyDb(seed: Record<string, Row[]>, rowCap = Infinity) {
   const tables = structuredClone(seed)
   const calls: Call[] = []
@@ -71,7 +88,10 @@ export function companyDb(seed: Record<string, Row[]>, rowCap = Infinity) {
       return Promise.resolve({ data: error ? null : structuredClone(this.singleRow ? selected[0] : selected), error, count }).then(resolve, reject)
     }
   }
-  const client = { from: (table: string) => new Query(table), rpc: (fn: string) => new Query(fn) } as unknown as SupabaseClient
+  const client = {
+    from: (table: string) => new Query(table),
+    rpc: (fn: string, args: Row) => fn === 'get_period_account_names' ? Promise.resolve(accountNamesRpc(tables, args)) : new Query(fn),
+  } as unknown as SupabaseClient
   return { client, tables, calls, failWith: (callback: (call: Call) => string | undefined) => { fail = callback } }
 }
 
