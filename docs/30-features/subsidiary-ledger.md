@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-07 @ 0a2a3bd # 受付中の保存制限を実装と照合
-code: [app/subsidiary-ledger/page.tsx, app/api/pdf/subsidiary-ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/subsidiary-ledger.ts, lib/reports/ledger.ts, lib/report-pagination.ts, lib/ledger-search.ts, lib/ledger-output.ts, lib/pdf/ledger-route.ts, components/pdf/documents/LedgerDocument.tsx, lib/account-master.ts, lib/balance-calculator.ts, supabase/schema.sql, components/journals/FixedJournalId.tsx, contexts/CsvImportJobsContext.tsx]
+verified: 2026-12-14 @ e441461 # 仕訳の閲覧を実装と照合
+code: [app/subsidiary-ledger/page.tsx, app/api/pdf/subsidiary-ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/subsidiary-ledger.ts, lib/reports/ledger.ts, lib/report-pagination.ts, lib/ledger-search.ts, lib/ledger-output.ts, lib/pdf/ledger-route.ts, components/pdf/documents/LedgerDocument.tsx, lib/account-master.ts, lib/balance-calculator.ts, supabase/schema.sql, components/journals/FixedJournalId.tsx, contexts/CsvImportJobsContext.tsx, lib/ledger-journal-view.ts, components/ui/dialog.tsx]
 related: [README.md, ledger.md, subsidiary-balance.md, opening-balances.md, ../20-database/tables.md]
 ---
 
@@ -14,6 +14,10 @@ related: [README.md, ledger.md, subsidiary-balance.md, opening-balances.md, ../2
 - 候補は補助科目のみ。「親科目 › 補助科目」の形式で表示する。`ledger_view` を期IDと選択した補助科目IDで絞り、日付 → 仕訳ID → 明細番号 → 明細IDの昇順で全ページを取得する。画面とPDFは同じ取得処理を使い、全件取得後に残高を計算する。
 - 画面は総勘定元帳と同じ列で、1明細を1行に表示する。相手科目は現行のビューに従い、相手が複数明細なら「先頭の科目名 ほか」と表示する。資産と費用は借方を加算し、負債・純資産・収益は貸方を加算する。反対側は減算する。
 - 資産・負債・純資産の期首残高は該当の補助科目分を使う。0以外なら、当期仕訳がない場合も「前期繰越」行を表示する。
+
+## 仕訳全体の閲覧
+
+各明細の摘要の下にある「仕訳を表示」から、選択中の補助科目以外の相手科目も含め、仕訳の借方・貸方の全明細と貸借合計を読み取り専用で確認できる。 [総勘定元帳と共通の閲覧操作](ledger.md#仕訳全体の閲覧)
 
 ## 仕訳の編集
 

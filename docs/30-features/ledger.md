@@ -1,7 +1,7 @@
 ---
 status: 現行
-verified: 2026-12-13 @ 629e095 # 空欄判定の共通化を実装と照合
-code: [app/ledger/page.tsx, app/api/pdf/ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/ledger.ts, lib/report-pagination.ts, lib/ledger-search.ts, lib/blank-text.ts, lib/ledger-output.ts, lib/pdf/ledger-route.ts, components/pdf/documents/LedgerDocument.tsx, lib/account-master.ts, lib/balance-calculator.ts, supabase/schema.sql, components/journals/FixedJournalId.tsx, contexts/CsvImportJobsContext.tsx]
+verified: 2026-12-14 @ e441461 # 仕訳の閲覧を実装と照合
+code: [app/ledger/page.tsx, app/api/pdf/ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/ledger.ts, lib/report-pagination.ts, lib/ledger-search.ts, lib/blank-text.ts, lib/ledger-output.ts, lib/pdf/ledger-route.ts, components/pdf/documents/LedgerDocument.tsx, lib/account-master.ts, lib/balance-calculator.ts, supabase/schema.sql, components/journals/FixedJournalId.tsx, contexts/CsvImportJobsContext.tsx, lib/ledger-journal-view.ts, components/ui/dialog.tsx]
 related: [README.md, subsidiary-ledger.md, opening-balances.md, ../20-database/tables.md]
 ---
 
@@ -23,11 +23,20 @@ related: [README.md, subsidiary-ledger.md, opening-balances.md, ../20-database/t
 - 摘要は部分一致または空欄を探す。空文字と空白だけの摘要は空欄と扱う。日付と金額は保存時に必須で、伝票番号の空欄検索は対象外。金額0は有効な検索値で、「と等しい」「以下」では0件、「以上」では全件が金額条件に一致する。
 - 期首からの残高を全明細で計算し、その後で絞り込む。抽出に表示しなかった行の増減も残高に反映する。検索欄を編集中は、直前に適用した条件と結果を表示する。
 
+## 仕訳全体の閲覧
+
+摘要の下の「仕訳を表示」から、借方・貸方の全明細と貸借合計を読み取り専用で開ける。元帳の検索で表示されていない相手科目も含む。日付、伝票No、摘要、補足、固定IDの全桁、入力日時を表示する。入力日時は日本時間で、値がなければ「入力日時不明」と表示する。各明細には科目・税区分・金額と、値がある場合は明細摘要を表示する。
+
+摘要の下に伝票番号と別の「固定ID」を先頭8桁で表示する。ボタンで全桁を確認・コピーできる。印刷とPDFでは同じ行の摘要の下に全桁を載せる。前期繰越の集計行には仕訳の固定IDはない。 [仕訳履歴](journal-history.md)
+
+- 押した行の明細には「元帳で選択した明細」と表示する。再取得した仕訳からその明細が消えている場合は、最新の仕訳と案内を表示する。取得に失敗した場合や仕訳が見つからない場合もダイアログ内に理由を表示する。
+- 確定済みの期、期首残高仕訳、CSV受付中でも閲覧できる。前期繰越の集計行には「仕訳を表示」ボタンがない。
+- Tabは摘要セルから固定IDボタン、「仕訳を表示」ボタン、次のセルの順に進み、Shift+Tabは逆順に進む。ボタンをEnterまたはSpaceで開ける。閉じると押したボタンへ戻り、ボタンが消えている場合は同じ明細のセルか表の先頭へ戻る。
+- 仕訳のダイアログは画面表示用。開いている場合も印刷対象は元帳。
+
 ## 仕訳の編集
 
 対象期に有効なCSV受付がある間は、仕訳編集の保存を停止して理由を表示する。 [CSV本登録の受付](csv-import.md#受付による本登録adr-0021-段階2)
-
-摘要の下に伝票番号と別の「固定ID」を先頭8桁で表示する。ボタンで全桁を確認・コピーできる。印刷とPDFでは同じ行の摘要の下に全桁を載せる。前期繰越の集計行には仕訳の固定IDはない。 [仕訳履歴](journal-history.md)
 
 - 矢印またはTabでセルを移動し、Enter、F2、ダブルクリック、または文字入力で編集を始める。編集中のTabは入力欄を移動する。候補選択や日本語の変換中は、保存・取消より入力欄での操作を優先する。
 - 日付、伝票番号、摘要、補足は仕訳全体の値。補足は編集中に摘要欄の下に表示する。自分の明細の税区分も編集できる。
