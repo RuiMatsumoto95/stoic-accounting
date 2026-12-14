@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import LedgerCellEditor from './LedgerCellEditor'
+import JournalEntryViewDialog from './JournalEntryViewDialog'
 import InlineCompoundEditRow from '@/components/journals/InlineCompoundEditRow'
 import type { AccountWithAliases } from '@/lib/account-search'
 import { createRequestGeneration } from '@/lib/company'
@@ -9,6 +10,7 @@ import { readJournalEntryForEdit, type JournalEntryForEdit } from '@/lib/journal
 import FixedJournalId from '@/components/journals/FixedJournalId'
 import { ledgerCounterpartKey, type LedgerCounterparts } from '@/lib/ledger-counterparts'
 import { ledgerTaxLabel, type ledgerReportSummary } from '@/lib/ledger-output'
+import { createLedgerJournalRequest, type LedgerJournalViewState } from '@/lib/ledger-journal-view'
 import { buildLedgerEditSave, prepareLedgerEdit, type LedgerChange, type LedgerEdit, type LedgerScope } from '@/lib/ledger-edit'
 import { findSavedLedgerRow, ledgerColumns, ledgerEditAction, ledgerHasChanges, ledgerKeyAction, ledgerReadOnlyReason, ledgerSaveFailure, nextLedgerCell, type LedgerColumn, type LedgerFocus, type LedgerHeader } from '@/lib/ledger-edit-ui'
 import { isPeriodClosed } from '@/lib/period-close-state'
@@ -52,6 +54,14 @@ const columnClasses: Partial<Record<LedgerColumn, string>> = {
 }
 const formatAmount = (amount: number) => amount.toLocaleString('ja-JP')
 
+function ledgerCell(table: HTMLTableElement | null, row: number, column: number) {
+  return table?.querySelector<HTMLTableCellElement>(`[data-ledger-row="${row}"][data-ledger-col="${column}"]`)
+}
+
+function cellTabStops(cell: HTMLTableCellElement): HTMLElement[] {
+  return [cell, ...cell.querySelectorAll<HTMLButtonElement>('[data-ledger-actions] button')]
+}
+
 export default function LedgerTable({
   report, total, period, companyId, scope, accounts, taxCodes, taxMethod, counterparts, reload, onBusyChange,
 }: Props) {
@@ -66,6 +76,9 @@ export default function LedgerTable({
   const [active, setActive] = useState<ActiveEdit | null>(null)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState<{ rowId: string; message: string } | null>(null)
+  const [journalView, setJournalView] = useState<LedgerJournalViewState | null>(null)
+  const [journalRequest] = useState(() => createLedgerJournalRequest(setJournalView))
+  const journalOrigin = useRef<{ lineId: string; button: HTMLButtonElement } | null>(null)
   const table = useRef<HTMLTableElement>(null)
   const emptyMessage = useRef<HTMLParagraphElement>(null)
   const [startGeneration] = useState(createRequestGeneration)
@@ -81,8 +94,12 @@ export default function LedgerTable({
 
   useEffect(() => {
     mounted.current = true
-    return () => { mounted.current = false; startGeneration.invalidate() }
-  }, [startGeneration])
+    return () => {
+      mounted.current = false
+      startGeneration.invalidate()
+      journalRequest.invalidate()
+    }
+  }, [startGeneration, journalRequest])
 
   useEffect(() => {
     if (!focusRequest) return
@@ -93,7 +110,7 @@ export default function LedgerTable({
     const index = (opening ? [openingId, ...rows.map(row => row.id)] : rows.map(row => row.id)).indexOf(focusRequest.rowId)
     if (index < 0) return
     const col = ledgerColumns.findIndex(([field]) => field === focusRequest.column)
-    table.current?.querySelector<HTMLElement>('[data-ledger-row="' + index + '"][data-ledger-col="' + col + '"]')?.focus()
+    ledgerCell(table.current, index, col)?.focus()
   }, [focusRequest, opening, rows])
 
   function reportError(rowId: string, message: string, notify = true) {
@@ -204,7 +221,53 @@ export default function LedgerTable({
     }
   }
 
+  function onViewTab(event: KeyboardEvent<HTMLTableCellElement>, index: number, col: number) {
+    if (event.key !== 'Tab') return
+    const action = ledgerKeyAction(event.nativeEvent, pending ? 'pending' : 'view', ledgerColumns[col][0])
+    if (action?.kind !== 'move') return
+    const stops = cellTabStops(event.currentTarget)
+    const focused = stops.indexOf(event.target as HTMLElement)
+    if (focused < 0) return
+
+    const withinCell = stops[focused + (action.backward ? -1 : 1)]
+    if (withinCell) {
+      event.preventDefault()
+      setFocusRequest(null)
+      withinCell.focus()
+      return
+    }
+
+    const next = nextLedgerCell(index, col, rowIds.length, action.key, action.backward)
+    if (!next) return
+    const nextCell = ledgerCell(table.current, next.row, next.column)
+    if (!nextCell) return
+    event.preventDefault()
+    const lastButton = action.backward ? cellTabStops(nextCell).at(-1) : null
+    if (lastButton && lastButton !== nextCell) {
+      setFocusRequest(null)
+      lastButton.focus()
+    } else {
+      requestFocus(rowIds[next.row], ledgerColumns[next.column][0])
+    }
+  }
+
+  function returnFromJournal(event: Event) {
+    event.preventDefault()
+    const origin = journalOrigin.current
+    if (!origin) return
+    journalOrigin.current = null
+    if (origin.button.isConnected) {
+      origin.button.focus()
+      if (document.activeElement === origin.button) return
+    }
+    const row = rowIds.indexOf(origin.lineId)
+    const column = row < 0 ? 0 : ledgerColumns.findIndex(([field]) => field === 'description')
+    const fallback = ledgerCell(table.current, Math.max(row, 0), column) ?? emptyMessage.current
+    fallback?.focus()
+  }
+
   function onViewKey(event: KeyboardEvent<HTMLTableCellElement>, row: Row | null, index: number, col: number) {
+    if (event.key === 'Tab') return
     const column = ledgerColumns[col][0]
     const action = ledgerKeyAction(event.nativeEvent, pending ? 'pending' : 'view', column)
     if (!action) return
@@ -231,10 +294,19 @@ export default function LedgerTable({
         tabIndex={!active && cursor.rowId === rowId && cursor.column === column ? 0 : -1}
         className={'px-2 py-2 outline-offset-[-2px] focus-visible:outline-2 focus-visible:outline-ring ' + (columnClasses[column] ?? '')}
         onFocus={() => setCurrent({ rowId, column })}
-        onDoubleClick={() => void start(row, column)} onKeyDown={event => onViewKey(event, row, index, col)}>
+        onDoubleClick={() => void start(row, column)} onKeyDownCapture={event => onViewTab(event, index, col)}
+        onKeyDown={event => onViewKey(event, row, index, col)}>
         {values[column]}
-        {row && column === 'description' && <div className="mt-0.5 text-xs text-muted-foreground print:text-[8px]">
+        {row && column === 'description' && <div data-ledger-actions className="mt-0.5 text-xs text-muted-foreground print:text-[8px]">
           <FixedJournalId id={row.entry_id} />
+          <button type="button" aria-haspopup="dialog" className="no-print ml-2 rounded underline decoration-dotted"
+            onKeyDown={event => event.stopPropagation()} onDoubleClick={event => event.stopPropagation()}
+            onClick={event => {
+              event.stopPropagation()
+              setFocusRequest(null)
+              journalOrigin.current = { lineId: row.id, button: event.currentTarget }
+              void journalRequest.open({ entryId: row.entry_id, lineId: row.id, periodId: period.id, companyId })
+            }}>仕訳を表示</button>
         </div>}
       </td>)}
     </tr>
@@ -265,10 +337,9 @@ export default function LedgerTable({
     <td colSpan={ledgerColumns.length} role="alert" className="px-2 py-1 text-sm text-destructive">{notice.message}</td>
   </tr> : null
 
-  if (!opening && rows.length === 0) return <p ref={emptyMessage} tabIndex={-1} className="text-sm text-muted-foreground">
+  const ledger = !opening && rows.length === 0 ? <p ref={emptyMessage} tabIndex={-1} className="text-sm text-muted-foreground">
     {total.filtered ? '条件に該当する仕訳がありません。' : 'この科目の仕訳データがありません。'}
-  </p>
-  return <div className="overflow-x-auto print:overflow-visible">
+  </p> : <div className="overflow-x-auto print:overflow-visible">
     <table ref={table} className="w-full border-collapse text-sm print:table-fixed print:text-[9px] [&_td]:print:min-w-0 [&_td]:print:px-0.5 [&_td]:print:wrap-anywhere [&_th]:print:min-w-0 [&_th]:print:px-0.5">
       <thead><tr className="border-b text-left text-muted-foreground">
         {ledgerColumns.map(([column, label]) => <th key={column} scope="col" className={'px-2 py-2 ' + (columnClasses[column] ?? '')}>{label}</th>)}
@@ -308,4 +379,9 @@ export default function LedgerTable({
     {saving && <p className="no-print text-sm" role="status">保存・元帳の再取得中…</p>}
     {csvImportInProgress && <p className="no-print text-sm" role="status">{ERROR_CODES.CSV_IMPORT_IN_PROGRESS.message}</p>}
   </div>
+  return <>
+    {ledger}
+    <JournalEntryViewDialog view={journalView} accounts={accountLabels} taxNames={taxLabels}
+      onClose={journalRequest.close} onCloseAutoFocus={returnFromJournal} />
+  </>
 }
