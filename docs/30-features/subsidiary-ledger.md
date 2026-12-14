@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-14 @ 471e0e9 # 基点からの未コミットの作業ツリーで仕訳の閲覧を照合
+verified: 2026-12-14 @ e441461 # 仕訳の閲覧を実装と照合
 code: [app/subsidiary-ledger/page.tsx, app/api/pdf/subsidiary-ledger/route.ts, components/ledger, components/journals/InlineCompoundEditRow.tsx, lib/ledger-edit.ts, lib/ledger-edit-ui.ts, lib/ledger-counterparts.ts, lib/journal-fetch.ts, lib/use-journal-edit-save.ts, lib/journal-save.ts, lib/reports/subsidiary-ledger.ts, lib/reports/ledger.ts, lib/report-pagination.ts, lib/ledger-search.ts, lib/ledger-output.ts, lib/pdf/ledger-route.ts, components/pdf/documents/LedgerDocument.tsx, lib/account-master.ts, lib/balance-calculator.ts, supabase/schema.sql, components/journals/FixedJournalId.tsx, contexts/CsvImportJobsContext.tsx, lib/ledger-journal-view.ts, components/ui/dialog.tsx]
 related: [README.md, ledger.md, subsidiary-balance.md, opening-balances.md, ../20-database/tables.md]
 ---

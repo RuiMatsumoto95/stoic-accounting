@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-14 @ 471e0e9 # 基点からの未コミットの作業ツリーで両元帳からの仕訳の閲覧を照合
+verified: 2026-12-14 @ e441461 # 両元帳からの仕訳の閲覧を実装と照合
 code: [README.md, SECURITY.md, CONTRIBUTING.md, LICENSE, package.json, .github/workflows/test.yml, app, lib, supabase/schema.sql, supabase/manual-migrations, components/ledger, components/ui/dialog.tsx]
 related: [README.md, ../CHANGELOG.md, 30-features/csv-import.md, 40-decisions/ADR-0015-source-before-hosted-demo.md, 50-operations/release.md, 70-ideas/backlog.md]
 ---
