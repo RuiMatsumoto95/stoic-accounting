@@ -2,7 +2,7 @@
 status: 現行
 verified: 2026-11-24 @ 577ae8c
 code: [scripts/check-docs.mjs]
-related: [roadmap.md, ../CHANGELOG.md, ../CLAUDE.md]
+related: [roadmap.md, 50-operations/denshi-books/README.md, ../CHANGELOG.md, ../CLAUDE.md]
 ---
 
 # Stoic Accounting ドキュメント索引
@@ -16,7 +16,7 @@ related: [roadmap.md, ../CHANGELOG.md, ../CLAUDE.md]
 | [20-database](./20-database/) | 表・関数・トリガー・権限・マイグレーション |
 | [30-features](./30-features/) | 画面・機能ごとの仕様 |
 | [40-decisions](./40-decisions/) | 設計判断の記録（ADR） |
-| [50-operations](./50-operations/) | DB変更・バックアップ・リリースの手順 |
+| [50-operations](./50-operations/) | DB変更・バックアップ・リリースの手順、[優良な電子帳簿のシステム関係書類](50-operations/denshi-books/README.md) |
 | [60-testing](./60-testing/) | テストの考え方・実機確認の範囲 |
 | [70-ideas](./70-ideas/) | 未実装のアイデア |
 | [90-notes](./90-notes/) | 未検証のメモ（公開してよい内容のみ） |
