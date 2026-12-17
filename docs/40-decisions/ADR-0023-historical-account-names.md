@@ -1,7 +1,7 @@
 ---
 status: 採用
 decided: 2026-12-14
-verified: 2026-12-14 @ 8bf98b1 # 作業ツリーで段階2a適用後の定義と照合
+verified: 2026-12-17 @ 2fe6734 # 作業ツリーで段階2b適用後の定義ダンプと照合
 code: [supabase/schema.sql, supabase/manual-migrations, lib/account-master.ts, lib/fiscal-period-operations.ts, lib/journal-query.ts, lib/journal-history.ts, lib/reports/ledger.ts, lib/ledger-counterparts.ts, lib/ledger-output.ts, lib/pdf/ledger-route.ts, lib/csv-export.ts, lib/ledger-journal-view.ts]
 related: [ADR-0009, ADR-0010, ADR-0018, ADR-0019, ADR-0022, ../20-database/triggers-constraints.md, ../20-database/security-rls.md, ../50-operations/db-change-procedure.md, ../50-operations/denshi-books/acceptance.md]
 ---
@@ -71,7 +71,7 @@ related: [ADR-0009, ADR-0010, ADR-0018, ADR-0019, ADR-0022, ../20-database/trigg
 
 ## 承認後の変更範囲とSQLの構成案
 
-段階2a（科目変更履歴と移行時点の登録）、段階2b（期のスナップショット、仕訳の版、読み取りRPC）、段階2c（アプリの表示と出力）の順に進める。各段階の適用と確認は利用者が行い、結果を受け取ってから次の段階に進む。段階2aは2026年12月14日に試用DBへ適用済み。段階2bも隔離DBでの検証後、同日に試用DBへ適用済み。段階2cはアプリに実装済みで、画面確認は2026-12-17に最終状態を照合して一部を残し（[実施結果](../60-testing/manual-verification.md#実施結果2026-12-17)）、その後の定義ダンプの更新が残る。 [段階2aの適用結果](../../supabase/manual-migrations/20261214200000_account_display_history_apply.md#試用dbへの適用結果2026-12-14)・[段階2bの適用結果](../../supabase/manual-migrations/20261214210000_period_account_names_apply.md#試用dbへの適用結果2026-12-14)・[段階2cの画面確認手順](../60-testing/manual-verification.md#改称前の科目名の表示と出力adr-0023-段階2c)
+段階2a（科目変更履歴と移行時点の登録）、段階2b（期のスナップショット、仕訳の版、読み取りRPC）、段階2c（アプリの表示と出力）の順に進める。各段階の適用と確認は利用者が行い、結果を受け取ってから次の段階に進む。段階2aは2026年12月14日に試用DBへ適用済み。段階2bも隔離DBでの検証後、同日に試用DBへ適用済み。段階2cはアプリに実装済みで、画面確認は2026-12-17に最終状態を照合して一部を残した（[実施結果](../60-testing/manual-verification.md#実施結果2026-12-17)）。段階2bまでの定義ダンプは2026-12-17に取得して `schema.sql` に反映済み。 [段階2aの適用結果](../../supabase/manual-migrations/20261214200000_account_display_history_apply.md#試用dbへの適用結果2026-12-14)・[段階2bの適用結果](../../supabase/manual-migrations/20261214210000_period_account_names_apply.md#試用dbへの適用結果2026-12-14)・[段階2cの画面確認手順](../60-testing/manual-verification.md#改称前の科目名の表示と出力adr-0023-段階2c)
 
 | 単位 | 変更候補と適用順 |
 | --- | --- |
@@ -80,7 +80,7 @@ related: [ADR-0009, ADR-0010, ADR-0018, ADR-0019, ADR-0022, ../20-database/trigg
 | 仕訳日記帳・履歴 | `lib/account-master.ts` 近傍の共通モジュール、`lib/journal-query.ts`、`lib/journal-history.ts`、`lib/csv-export.ts`、`lib/reports/journal.ts`、`app/journals/page.tsx`、`app/journal-history/page.tsx`。`components/journals/JournalList.tsx`、`JournalPrint.tsx` と `app/api/pdf/journal/route.ts`・PDF書類に表示経路の漏れがないか確認する。 |
 | 総勘定元帳・補助元帳 | `lib/reports/ledger.ts`、`lib/ledger-counterparts.ts`、`lib/ledger-output.ts`、`lib/pdf/ledger-route.ts`、`lib/ledger-journal-view.ts`、`components/ledger/LedgerPage.tsx`、`LedgerTable.tsx`、`JournalEntryViewDialog.tsx`。既存の編集用科目と閲覧用の名称は用途を区別する。 |
 | エラー・テスト | `lib/errors.ts`、`lib/supabase-error-handler.ts`、`__tests__/journal-history.test.ts`、`journal-report.test.ts`、`journal-full-output.test.ts`、`ledger-journal-view.test.ts`、`ledger-report-pagination.test.ts`、`ledger-search-output.test.ts` 等の関連テスト。 |
-| 適用後の記録 | 利用者による適用後の定義ダンプを `supabase/schema.sql` に反映する。DB仕様・適用履歴と機能仕様、`docs/50-operations/denshi-books/acceptance.md`、`system-overview.md`、`handover/denshi-gap-report.md`、`docs/roadmap.md`、`CHANGELOG.md` を更新する。実装、利用者による適用、別環境での復元を区別する。 |
+| 適用後の記録 | 利用者による適用後の定義ダンプを `supabase/schema.sql` に反映する（段階2bまでは2026-12-17に反映済み）。DB仕様・適用履歴と機能仕様、`docs/50-operations/denshi-books/acceptance.md`、`system-overview.md`、`handover/denshi-gap-report.md`、`docs/roadmap.md`、`CHANGELOG.md` を更新する。実装、利用者による適用、別環境での復元を区別する。 |
 
 ## 検証計画と試験5
 

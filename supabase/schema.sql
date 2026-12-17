@@ -3,7 +3,7 @@
 --
 
 -- Dumped from database version 17.6
--- Dumped by pg_dump version 17.12
+-- Dumped by pg_dump version 17.11
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -2079,6 +2079,65 @@ $$;
 
 
 --
+-- Name: get_period_account_names(uuid, uuid); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.get_period_account_names(p_company_id uuid, p_period_id uuid) RETURNS jsonb
+    LANGUAGE plpgsql STABLE SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+declare
+  v_closed_at timestamptz;
+  v_event public.period_account_name_events%rowtype;
+  v_source text;
+  v_accounts jsonb;
+  v_count integer;
+begin
+  select p.closed_at into v_closed_at from public.fiscal_periods p
+  where p.id = p_period_id and p.company_id = p_company_id;
+  if not found then
+    raise exception using errcode = 'P0001', message = 'PERIOD_NOT_FOUND';
+  end if;
+
+  select e.* into v_event from public.period_account_name_events e
+  where e.company_id = p_company_id and e.period_id = p_period_id
+  order by e.version_no desc limit 1;
+
+  if v_closed_at is null then
+    if v_event.operation = 'CLOSE' then
+      raise exception using errcode = 'P0001', message = 'PERIOD_ACCOUNT_NAMES_INCOMPLETE';
+    end if;
+    v_source := 'LIVE';
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'id', a.id, 'name', a.name, 'code', a.code, 'type', a.type, 'parent_id', a.parent_id
+    ) order by a.code, a.id), '[]'::jsonb), count(*)::integer
+    into v_accounts, v_count from public.accounts a where a.company_id = p_company_id;
+  else
+    if v_event.operation is distinct from 'CLOSE' or v_event.closed_at is distinct from v_closed_at then
+      raise exception using errcode = 'P0001', message = 'PERIOD_ACCOUNT_NAMES_INCOMPLETE';
+    end if;
+    v_source := v_event.source;
+    select coalesce(jsonb_agg(jsonb_build_object(
+      'id', a.account_id, 'name', a.name, 'code', a.code, 'type', a.type, 'parent_id', a.parent_id
+    ) order by a.code, a.account_id), '[]'::jsonb), count(*)::integer
+    into v_accounts, v_count from public.period_account_names a
+    where a.company_id = p_company_id and a.period_id = p_period_id and a.version_no = v_event.version_no;
+    if v_count is distinct from v_event.account_count then
+      raise exception using errcode = 'P0001', message = 'PERIOD_ACCOUNT_NAMES_INCOMPLETE';
+    end if;
+  end if;
+
+  return jsonb_build_object(
+    'company_id', p_company_id, 'period_id', p_period_id, 'closed_at', v_closed_at,
+    'source', v_source, 'version_no', v_event.version_no,
+    'captured_at', case when v_closed_at is not null then v_event.recorded_at end,
+    'account_count', v_count, 'accounts', v_accounts
+  );
+end;
+$$;
+
+
+--
 -- Name: get_period_close_check(uuid); Type: FUNCTION; Schema: public; Owner: -
 --
 
@@ -3523,13 +3582,85 @@ begin
   from public.journal_entry_versions v
   where v.entry_id = p_entry_id;
 
-  select coalesce(jsonb_agg(to_jsonb(l) order by l.line_number, l.id), '[]'::jsonb) into v_lines
+  -- 名称と親を同じSQL文で取得する。汎用プランでも仕訳ごとの科目全表走査を避ける。
+  select coalesce(jsonb_agg(
+    to_jsonb(l) || jsonb_build_object(
+      'account_name', a.name, 'account_code', a.code,
+      'parent_account_id', a.parent_id, 'parent_account_name', p.name, 'parent_account_code', p.code
+    ) order by l.line_number, l.id
+  ), '[]'::jsonb) into v_lines
   from public.journal_lines l
+  left join lateral (
+    select a.name, a.code, a.parent_id from public.accounts a
+    where a.id = l.account_id and a.company_id = l.company_id limit 1
+  ) a on true
+  left join lateral (
+    select p.name, p.code from public.accounts p
+    where p.id = a.parent_id and p.company_id = l.company_id limit 1
+  ) p on true
   where l.entry_id = p_entry_id;
 
   insert into public.journal_entry_versions (entry_id, version_no, company_id, period_id, op, snapshot)
   values (p_entry_id, v_version_no, v_entry.company_id, v_entry.period_id, p_op,
           jsonb_build_object('entry', to_jsonb(v_entry), 'lines', v_lines));
+end;
+$$;
+
+
+--
+-- Name: record_period_account_names(); Type: FUNCTION; Schema: public; Owner: -
+--
+
+CREATE FUNCTION public.record_period_account_names() RETURNS trigger
+    LANGUAGE plpgsql SECURITY DEFINER
+    SET search_path TO 'pg_catalog', 'pg_temp'
+    AS $$
+declare
+  v_previous public.period_account_name_events%rowtype;
+  v_version bigint;
+begin
+  if current_setting('transaction_isolation') <> 'read committed' then
+    raise exception using errcode = 'P0001', message = 'PERIOD_ACCOUNT_NAMES_ISOLATION_REQUIRED',
+      detail = '科目名の確定・解除を READ COMMITTED で実行してください';
+  end if;
+
+  select e.* into v_previous from public.period_account_name_events e
+  where e.company_id = new.company_id and e.period_id = new.id
+  order by e.version_no desc limit 1;
+  v_version := coalesce(v_previous.version_no, 0) + 1;
+
+  if new.closed_at is null then
+    if v_previous.operation is distinct from 'CLOSE'
+       or v_previous.closed_at is distinct from old.closed_at then
+      raise exception using errcode = 'P0001', message = 'PERIOD_ACCOUNT_NAMES_INCOMPLETE';
+    end if;
+    insert into public.period_account_name_events (
+      company_id, period_id, version_no, operation, closed_at, recorded_at, account_count
+    ) values (new.company_id, new.id, v_version, 'REOPEN', old.closed_at, clock_timestamp(), 0);
+    return null;
+  end if;
+
+  if v_previous.operation = 'CLOSE' then
+    raise exception using errcode = 'P0001', message = 'PERIOD_ACCOUNT_NAMES_INCOMPLETE';
+  end if;
+
+  -- ロック取得より後の同一参照で、一覧と期待件数を固定する。科目行を追加ロックしない。
+  with directory as materialized (
+    select a.id, a.name, a.code, a.type, a.parent_id
+    from public.accounts a where a.company_id = new.company_id
+  ), event as (
+    insert into public.period_account_name_events (
+      company_id, period_id, version_no, operation, source, closed_at, recorded_at, account_count
+    )
+    select new.company_id, new.id, v_version, 'CLOSE', 'CLOSE', new.closed_at, clock_timestamp(), count(*)::integer
+    from directory
+    returning company_id, period_id, version_no
+  )
+  insert into public.period_account_names (company_id, period_id, version_no, account_id, name, code, type, parent_id)
+  select e.company_id, e.period_id, e.version_no, a.id, a.name, a.code, a.type, a.parent_id
+  from event e cross join directory a;
+
+  return null;
 end;
 $$;
 
@@ -4857,6 +4988,41 @@ CREATE TABLE public.mapping_rules (
 
 
 --
+-- Name: period_account_name_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.period_account_name_events (
+    company_id uuid NOT NULL,
+    period_id uuid NOT NULL,
+    version_no bigint NOT NULL,
+    operation text NOT NULL,
+    source text,
+    closed_at timestamp with time zone NOT NULL,
+    recorded_at timestamp with time zone NOT NULL,
+    account_count integer NOT NULL,
+    CONSTRAINT period_account_name_events_account_count_check CHECK ((account_count >= 0)),
+    CONSTRAINT period_account_name_events_operation_check CHECK ((((operation = 'CLOSE'::text) AND (source IS NOT NULL) AND (source = ANY (ARRAY['CLOSE'::text, 'BASELINE'::text]))) OR ((operation = 'REOPEN'::text) AND (source IS NULL) AND (account_count = 0)))),
+    CONSTRAINT period_account_name_events_version_no_check CHECK ((version_no > 0))
+);
+
+
+--
+-- Name: period_account_names; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.period_account_names (
+    company_id uuid NOT NULL,
+    period_id uuid NOT NULL,
+    version_no bigint NOT NULL,
+    account_id uuid NOT NULL,
+    name text NOT NULL,
+    code text NOT NULL,
+    type text NOT NULL,
+    parent_id uuid
+);
+
+
+--
 -- Name: period_opening_balance_lines; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -5240,6 +5406,22 @@ ALTER TABLE ONLY public.mapping_rules
 
 
 --
+-- Name: period_account_name_events period_account_name_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.period_account_name_events
+    ADD CONSTRAINT period_account_name_events_pkey PRIMARY KEY (company_id, period_id, version_no);
+
+
+--
+-- Name: period_account_names period_account_names_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.period_account_names
+    ADD CONSTRAINT period_account_names_pkey PRIMARY KEY (company_id, period_id, version_no, account_id);
+
+
+--
 -- Name: period_opening_balance_lines period_opening_balance_lines_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5615,6 +5797,13 @@ CREATE TRIGGER trg_fiscal_periods_closed_insert BEFORE INSERT ON public.fiscal_p
 --
 
 CREATE TRIGGER trg_fiscal_periods_company_immutable BEFORE UPDATE OF company_id ON public.fiscal_periods FOR EACH ROW EXECUTE FUNCTION public.forbid_company_id_change();
+
+
+--
+-- Name: fiscal_periods trg_fiscal_periods_record_account_names; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE TRIGGER trg_fiscal_periods_record_account_names AFTER UPDATE OF closed_at ON public.fiscal_periods FOR EACH ROW WHEN ((old.closed_at IS DISTINCT FROM new.closed_at)) EXECUTE FUNCTION public.record_period_account_names();
 
 
 --
@@ -6091,6 +6280,22 @@ ALTER TABLE ONLY public.mapping_rules
 
 
 --
+-- Name: period_account_names period_account_names_company_id_period_id_version_no_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.period_account_names
+    ADD CONSTRAINT period_account_names_company_id_period_id_version_no_fkey FOREIGN KEY (company_id, period_id, version_no) REFERENCES public.period_account_name_events(company_id, period_id, version_no);
+
+
+--
+-- Name: period_account_names period_account_names_company_id_period_id_version_no_paren_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.period_account_names
+    ADD CONSTRAINT period_account_names_company_id_period_id_version_no_paren_fkey FOREIGN KEY (company_id, period_id, version_no, parent_id) REFERENCES public.period_account_names(company_id, period_id, version_no, account_id);
+
+
+--
 -- Name: period_opening_balance_lines period_opening_balance_lines_account_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6369,6 +6574,32 @@ ALTER TABLE public.journal_lines ENABLE ROW LEVEL SECURITY;
 --
 
 ALTER TABLE public.mapping_rules ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: period_account_name_events; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.period_account_name_events ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: period_account_name_events period_account_name_events_no_direct_access; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY period_account_name_events_no_direct_access ON public.period_account_name_events AS RESTRICTIVE TO authenticated, anon, service_role USING (false) WITH CHECK (false);
+
+
+--
+-- Name: period_account_names; Type: ROW SECURITY; Schema: public; Owner: -
+--
+
+ALTER TABLE public.period_account_names ENABLE ROW LEVEL SECURITY;
+
+--
+-- Name: period_account_names period_account_names_no_direct_access; Type: POLICY; Schema: public; Owner: -
+--
+
+CREATE POLICY period_account_names_no_direct_access ON public.period_account_names AS RESTRICTIVE TO authenticated, anon, service_role USING (false) WITH CHECK (false);
+
 
 --
 -- Name: period_opening_balance_lines; Type: ROW SECURITY; Schema: public; Owner: -
@@ -6794,6 +7025,15 @@ GRANT ALL ON FUNCTION public.get_opening_balances_for_period(target_period_id uu
 
 
 --
+-- Name: FUNCTION get_period_account_names(p_company_id uuid, p_period_id uuid); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.get_period_account_names(p_company_id uuid, p_period_id uuid) FROM PUBLIC;
+GRANT ALL ON FUNCTION public.get_period_account_names(p_company_id uuid, p_period_id uuid) TO anon;
+GRANT ALL ON FUNCTION public.get_period_account_names(p_company_id uuid, p_period_id uuid) TO authenticated;
+
+
+--
 -- Name: FUNCTION get_period_close_check(p_period_id uuid); Type: ACL; Schema: public; Owner: -
 --
 
@@ -7111,6 +7351,13 @@ REVOKE ALL ON FUNCTION public.record_account_display_history() FROM PUBLIC;
 --
 
 REVOKE ALL ON FUNCTION public.record_journal_entry_version(p_entry_id uuid, p_op text) FROM PUBLIC;
+
+
+--
+-- Name: FUNCTION record_period_account_names(); Type: ACL; Schema: public; Owner: -
+--
+
+REVOKE ALL ON FUNCTION public.record_period_account_names() FROM PUBLIC;
 
 
 --
