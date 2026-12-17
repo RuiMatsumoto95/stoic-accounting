@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-14 @ 8bf98b1 # 基点の作業ツリーで段階2a適用後の試用DB定義と照合
+verified: 2026-12-17 @ 2fe6734 # 基点の作業ツリーで段階2b適用後の試用DB定義と照合
 code: [supabase/schema.sql, supabase/manual-migrations/20261129120000_import_staging_compound.sql, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261204120000_journal_history_read.sql, supabase/manual-migrations/20261205120000_csv_import_trace.sql, supabase/manual-migrations/20261206150000_csv_import_rpc_performance.sql, lib/journal-history.ts, lib/journal-save.ts, lib/ledger-edit.ts, lib/csv-import.ts, lib/csv-import-batches.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/company-operations.ts, lib/opening-balances.ts, lib/fiscal-period-operations.ts, lib/errors.ts, lib/supabase-error-handler.ts, supabase/manual-migrations/20261206222500_csv_import_chunked_upload.sql, lib/csv-import-upload.ts, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql, supabase/manual-migrations/20261214200000_account_display_history.sql]
 related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-features/csv-import.md, ADR-0016, ADR-0017, ADR-0018, ADR-0019, ADR-0021]
 ---
@@ -9,7 +9,7 @@ related: [README.md, triggers-constraints.md, security-rls.md, tables.md, ../30-
 
 ## 会計期の科目名
 
-`get_period_account_names(p_company_id, p_period_id)` は対象の期が指定会社に属することを検査し、現行一覧 `LIVE`、確定版 `CLOSE`、または移行版 `BASELINE` を返す。応答には会社・期・版番号・確定日時・採取日時・科目件数を含む。確定版の欠落は `PERIOD_ACCOUNT_NAMES_INCOMPLETE`。段階2bで試用DBに適用し、専用SQLテストを確認した。定義ダンプは段階2a時点。 [変更SQL](../../supabase/manual-migrations/20261214210000_period_account_names.sql)・[試用DBの適用結果](../../supabase/manual-migrations/20261214210000_period_account_names_apply.md#試用dbへの適用結果2026-12-14)
+`get_period_account_names(p_company_id, p_period_id)` は対象の期が指定会社に属することを検査し、現行一覧 `LIVE`、確定版 `CLOSE`、または移行版 `BASELINE` を返す。応答には会社・期・版番号・確定日時・採取日時・科目件数を含む。確定版の欠落は `PERIOD_ACCOUNT_NAMES_INCOMPLETE`。段階2bで試用DBに適用し、専用SQLテストを確認した。定義ダンプは2026-12-17に取得し、本体・付与権限を変更SQLと照合した。 [変更SQL](../../supabase/manual-migrations/20261214210000_period_account_names.sql)・[試用DBの適用結果](../../supabase/manual-migrations/20261214210000_period_account_names_apply.md#試用dbへの適用結果2026-12-14)
 
 [スキーマ](../../supabase/schema.sql) の `public` には101関数がある。以下の一覧は主な関数を記載する。仕訳の書き込みRPC、履歴の読み取りRPC、科目変更履歴の記録トリガーなどは所有者の権限で動く（`SECURITY DEFINER`）。 [RLSと権限](security-rls.md#関数の実行権限)
 

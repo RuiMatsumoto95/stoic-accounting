@@ -1,15 +1,15 @@
 ---
 status: 現行
-verified: 2026-12-14 @ 8bf98b1 # 基点の作業ツリーで段階2a適用後の試用DB定義と照合
-code: [supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close_concurrency.md, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql, supabase/manual-migrations/20261214200000_account_display_history.sql]
+verified: 2026-12-17 @ 2fe6734 # 基点の作業ツリーで段階2b適用後の試用DB定義と照合
+code: [supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close_concurrency.md, supabase/manual-migrations/20261130223000_journal_edit_version.sql, supabase/manual-migrations/20261203150000_journal_entry_versions.sql, supabase/manual-migrations/20261203170000_close_journal_write_paths.sql, supabase/manual-migrations/20261207170000_csv_import_background.sql, supabase/manual-migrations/20261207170000_csv_import_background_cutover.sql, supabase/manual-migrations/20261214200000_account_display_history.sql, supabase/manual-migrations/20261214210000_period_account_names.sql]
 related: [README.md, tables.md, functions-rpc.md, security-rls.md, ADR-0021]
 ---
 
 # トリガーと制約
 
-段階2bでは `trg_fiscal_periods_record_account_names` を試用DBに追加した。確定・解除の既存の `BEFORE UPDATE` が会社の排他ロックを取った後、`AFTER UPDATE` が確定版または解除イベントを同じトランザクションに記録する。改称は会社の共有ロックを取る。確定・解除は `READ COMMITTED` を要求する。両順序の競合は隔離DBの2接続で確認した。以下の `schema.sql` の本数は段階2aまでのダンプによる。 [段階2bのSQLと確認手順](../../supabase/manual-migrations/20261214210000_period_account_names_apply.md#確定と改称の2接続確認)
+段階2bでは `trg_fiscal_periods_record_account_names` を試用DBに追加した。確定・解除の既存の `BEFORE UPDATE` が会社の排他ロックを取った後、`AFTER UPDATE` が確定版または解除イベントを同じトランザクションに記録する。改称は会社の共有ロックを取る。確定・解除は `READ COMMITTED` を要求する。両順序の競合は隔離DBの2接続で確認した。以下の `schema.sql` の本数は、段階2bの適用後に取得したダンプ（2026-12-17）による。 [段階2bのSQLと確認手順](../../supabase/manual-migrations/20261214210000_period_account_names_apply.md#確定と改称の2接続確認)
 
-[スキーマ](../../supabase/schema.sql) にある行トリガーは48本。このうち3本は `DEFERRABLE INITIALLY DEFERRED` の制約トリガー。主キー・外部キー・一意制約とインデックスは [テーブルとビュー](tables.md) を参照。
+[スキーマ](../../supabase/schema.sql) にある行トリガーは49本。このうち3本は `DEFERRABLE INITIALLY DEFERRED` の制約トリガー。主キー・外部キー・一意制約とインデックスは [テーブルとビュー](tables.md) を参照。
 
 ## 仕訳の整合性と訂正削除履歴
 
@@ -114,7 +114,7 @@ CSVの受付処理（ADR-0021 段階2）は、対象の競合操作が既存ロ�
 | `trg_companies_guard_closed_carry_forward` | `BEFORE UPDATE OF carry_forward_account_id` | `guard_closed_carry_forward` |
 | `trg_companies_kind_immutable` | `BEFORE UPDATE OF kind` | `forbid_company_kind_change` |
 
-### `fiscal_periods`（6本）
+### `fiscal_periods`（7本）
 
 | トリガー | 実行条件 | 関数 |
 | --- | --- | --- |
@@ -124,6 +124,7 @@ CSVの受付処理（ADR-0021 段階2）は、対象の競合操作が既存ロ�
 | `trg_fiscal_periods_closed_delete` | `BEFORE DELETE` | `guard_fiscal_period_delete` |
 | `trg_fiscal_periods_closed_insert` | `BEFORE INSERT` | `guard_fiscal_period_insert` |
 | `trg_fiscal_periods_company_immutable` | `BEFORE UPDATE OF company_id` | `forbid_company_id_change` |
+| `trg_fiscal_periods_record_account_names` | `AFTER UPDATE OF closed_at`、`old.closed_at IS DISTINCT FROM new.closed_at` の場合 | `record_period_account_names` |
 
 ### `import_staging`（1本）
 
