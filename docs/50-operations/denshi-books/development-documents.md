@@ -2,7 +2,7 @@
 status: 現行
 verified: 2026-12-14 @ 6202bad
 code: [supabase/schema.sql, supabase/manual-migrations, lib/journal-save.ts, lib/journal-query.ts, lib/journal-history.ts, lib/ledger-output.ts, lib/csv-export.ts, lib/reports/ledger.ts, lib/account-master.ts, components/ledger, app/journals/page.tsx, app/journal-history/page.tsx]
-related: [README.md, system-overview.md, operation-manual.md, acceptance.md, ../../20-database/tables.md, ADR-0012, ADR-0018, ADR-0019, ADR-0020, ADR-0022]
+related: [README.md, system-overview.md, operation-manual.md, acceptance.md, ../../20-database/tables.md, ADR-0012, ADR-0018, ADR-0019, ADR-0020, ADR-0022, ADR-0023]
 ---
 
 # 開発に際して作成した書類
@@ -41,5 +41,5 @@ related: [README.md, system-overview.md, operation-manual.md, acceptance.md, ../
 | 通常の処理期間経過後に追加された事実を確認できる | 当初の取引日・入力日時と当時の設定を用いる。判定不能・対象外も確認する。 [処理期限後の入力](../../30-features/journals.md#処理期限後の入力) |
 | 関連する帳簿の記録を相互に特定できる | 両帳簿の固定IDを照合し、元帳から「仕訳を表示」で貸借の全明細を確認できる。 [仕訳全体の閲覧](../../30-features/ledger.md#仕訳全体の閲覧) |
 | 帳簿に応じた基本検索ができる | 仕訳日記帳・元帳で日付・金額や摘要の空欄を検索できる。兼用帳簿の取引先名などは、実際の用途に応じて試験6で確認する。 [仕訳日記帳の検索](../../30-features/journals.md#一覧の検索と並び順)・[元帳の検索](../../30-features/ledger.md#検索)・[受入手順](acceptance.md) |
-| 保存期間中、当時の帳簿を再現できる | 別のPostgreSQLへのDB復元の記録がある。改称前の科目名の再現は未解決。新規Supabaseへの復元と復元先のブラウザー帳票の照合は未実施。 [復元の確認範囲](../backup-restore.md#確認できた範囲)・[受入手順](acceptance.md) |
+| 保存期間中、当時の帳簿を再現できる | 別のPostgreSQLへのDB復元の記録がある。改称前の科目名は記録と表示を実装し、段階2bまでのDB変更を試用DBに適用済み。画面確認は未実施。 [ADR-0023](../../40-decisions/ADR-0023-historical-account-names.md) 新規Supabaseへの復元と復元先のブラウザー帳票の照合は未実施。 [復元の確認範囲](../backup-restore.md#確認できた範囲)・[受入手順](acceptance.md) |
 | システム関係書類を備え付ける | 4種類のひな形を整備。使用版との対応、実際の保存場所での備付け、参照先を含めた表示と書面出力は未確認。 [書類一覧](README.md)・[受入手順](acceptance.md) |
