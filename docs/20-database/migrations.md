@@ -9,7 +9,7 @@ related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md,
 
 [手動マイグレーション](../../supabase/manual-migrations/) に変更SQL、テストSQL、適用手順と検証記録を保管する。
 
-変更SQLは既存DBに対してSupabase SQL Editorで手動適用し、Supabase CLIのマイグレーション履歴には登録しない。[スキーマ](../../supabase/schema.sql) は2026-12-14に科目変更履歴の段階2aを適用した試用DBの `public` 定義ダンプ（`pg_dump` 17.12、サーバー17.6）と照合した。改行をLFに統一し、psql固有のメタコマンドは収録対象から外した。段階2bは試用DBへ適用済み。更新した定義ダンプは段階2cの画面確認後に取得する。 [定義ダンプの更新手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する)
+変更SQLは既存DBに対してSupabase SQL Editorで手動適用し、Supabase CLIのマイグレーション履歴には登録しない。[スキーマ](../../supabase/schema.sql) は2026-12-14に科目変更履歴の段階2aを適用した試用DBの `public` 定義ダンプ（`pg_dump` 17.12、サーバー17.6）と照合した。改行をLFに統一し、psql固有のメタコマンドは収録対象から外した。段階2bは試用DBへ適用済み。更新した定義ダンプは、段階2cの画面確認（2026-12-17に一部実施）の残りを確かめた後に取得する。 [定義ダンプの更新手順](../50-operations/db-change-procedure.md#定義ダンプをリポジトリへ収録する)
 
 ## 変更SQLの順序と本番適用履歴
 

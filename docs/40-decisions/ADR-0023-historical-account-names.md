@@ -71,7 +71,7 @@ related: [ADR-0009, ADR-0010, ADR-0018, ADR-0019, ADR-0022, ../20-database/trigg
 
 ## 承認後の変更範囲とSQLの構成案
 
-段階2a（科目変更履歴と移行時点の登録）、段階2b（期のスナップショット、仕訳の版、読み取りRPC）、段階2c（アプリの表示と出力）の順に進める。各段階の適用と確認は利用者が行い、結果を受け取ってから次の段階に進む。段階2aは2026年12月14日に試用DBへ適用済み。段階2bも隔離DBでの検証後、同日に試用DBへ適用済み。段階2cはアプリに実装済みで、画面確認と、その後の定義ダンプの更新が残る。 [段階2aの適用結果](../../supabase/manual-migrations/20261214200000_account_display_history_apply.md#試用dbへの適用結果2026-12-14)・[段階2bの適用結果](../../supabase/manual-migrations/20261214210000_period_account_names_apply.md#試用dbへの適用結果2026-12-14)・[段階2cの画面確認手順](../60-testing/manual-verification.md#改称前の科目名の表示と出力adr-0023-段階2c)
+段階2a（科目変更履歴と移行時点の登録）、段階2b（期のスナップショット、仕訳の版、読み取りRPC）、段階2c（アプリの表示と出力）の順に進める。各段階の適用と確認は利用者が行い、結果を受け取ってから次の段階に進む。段階2aは2026年12月14日に試用DBへ適用済み。段階2bも隔離DBでの検証後、同日に試用DBへ適用済み。段階2cはアプリに実装済みで、画面確認は2026-12-17に最終状態を照合して一部を残し（[実施結果](../60-testing/manual-verification.md#実施結果2026-12-17)）、その後の定義ダンプの更新が残る。 [段階2aの適用結果](../../supabase/manual-migrations/20261214200000_account_display_history_apply.md#試用dbへの適用結果2026-12-14)・[段階2bの適用結果](../../supabase/manual-migrations/20261214210000_period_account_names_apply.md#試用dbへの適用結果2026-12-14)・[段階2cの画面確認手順](../60-testing/manual-verification.md#改称前の科目名の表示と出力adr-0023-段階2c)
 
 | 単位 | 変更候補と適用順 |
 | --- | --- |
