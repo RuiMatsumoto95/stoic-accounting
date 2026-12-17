@@ -1,5 +1,9 @@
 # 変更履歴
 
+## 2026-12-17（開発時の依存の脆弱性の更新）
+
+- GitHubのDependabot alertsで報告された1件（critical、ネットワークに公開したvite開発サーバーでの任意コード実行）を解消するため、`package-lock.json` だけを更新した。`vite` はvitest経由で入る開発時のみの依存で、8.3.5から8.4.4へ上げた。あわせて `rolldown` など、viteが使う依存も更新した。本番のバンドルに入る依存は変わっていない。`npm test`（80ファイル・1,694件）、`npm run typecheck`、`npm run build` は成功。 `npm audit` には、開発時の依存 `semver`（moderate）が1件残る。 [アドバイザリ](https://github.com/advisories/GHSA-p4f5-76q4-ffq7)
+
 ## 2026-12-14（改称前の科目名・段階2b／2c）
 
 - 段階2bを試用DBに適用した。既存の確定済み4期を移行時点の名称で初期化し、欠落・相違0件、権限と専用SQLテストの通過を確認した。同期CSV本登録1,200仕訳の中央値は適用前2,521.5 ms、適用後2,415.1 ms。隔離DBの中央値は適用前2,055.9 ms、適用後2,512.1 ms。試用DBでの既存回帰と画面操作は未確認。 [適用記録](supabase/manual-migrations/20261214210000_period_account_names_apply.md#試用dbへの適用結果2026-12-14)
