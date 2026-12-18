@@ -1,8 +1,8 @@
 ---
 status: 現行
-verified: 2026-11-26 @ 361f869
+verified: 2026-12-18 @ ae16f71 # 新規Supabaseへの復元手順は未実行
 code: [supabase/schema.sql, supabase/manual-migrations/20261115120000_period_close_apply.md, supabase/manual-migrations]
-related: [README.md, db-change-procedure.md, self-host.md, ../20-database/tables.md, ../60-testing/sql-tests.md]
+related: [README.md, db-change-procedure.md, denshi-books/acceptance.md, denshi-books/test5-preparation.md, self-host.md, ../20-database/tables.md, ../60-testing/sql-tests.md]
 ---
 
 # バックアップと復元
@@ -31,6 +31,108 @@ DB変更前に `public` スキーマを定義・データ込みで取得し、�
    ```
 
 3. 終了コードを確認します。失敗した場合はエラーの原因を調べ、次の試行は空の検証DBからやり直します。成功時は表の件数・内容、制約、RLSポリシー、付与権限を取得時の記録と照合し、仕訳保存、期首残高、年度確定・解除のSQLテストを実行します。 [PostgreSQLの pg_restore](https://www.postgresql.org/docs/17/app-pgrestore.html)・[SQLテスト](../60-testing/sql-tests.md)
+
+## 新しいSupabaseプロジェクトへの復元（未実行）
+
+データを失っても、アプリで帳簿を開ける状態に戻せるかを確かめる手順です。実運用の環境を決めるときに一度実施します。優良な電子帳簿の[受入手順](denshi-books/acceptance.md)の必須項目ではありません。**この手順は一度も実行していません。** 失敗した箇所は、エラーを記録して手順を直します。
+
+準備するものは次のとおりです。
+
+- 本人が作成する、新しい空のSupabaseプロジェクト（作成できる数の上限は作成画面で確認）。実データでの復元は、アクセスを制限できる環境で行います。
+- PostgreSQL 17の `pg_dump`・`pg_restore` と、接続サービス `stoic-trial`（取得元）・`stoic-restore-test`（復元先）。 [接続サービスファイル](db-change-procedure.md#定義ダンプをリポジトリへ収録する)
+- リポジトリの外の、アクセスを制限したダンプの保管先。
+- 取得時と同じコミットのアプリ。
+- 照合用の値。件数と権限は下のSQL、帳簿は[試験5の架空データ](denshi-books/test5-preparation.md)の期待値を使えます。
+
+### ダンプを取得する
+
+取得してから照合が終わるまで、取得元のデータを変えません。以下はPowerShellで、ダンプを置くフォルダーに移動して1つずつ実行します。
+
+```powershell
+& "C:\Program Files\PostgreSQL\17\bin\pg_dump.exe" --dbname="service=stoic-trial" --schema=public --format=custom --password --file=stoic-backup.dump
+```
+
+```powershell
+& "C:\Program Files\PostgreSQL\17\bin\pg_restore.exe" --list stoic-backup.dump | Where-Object { $_ -notmatch ' SCHEMA - public ' -and $_ -notmatch 'COMMENT - SCHEMA public' -and $_ -notmatch 'DEFAULT ACL .* supabase_admin$' } | Set-Content -Encoding ascii stoic-backup.toc
+```
+
+2つ目は、復元先に最初からある `public` の作成と、`postgres` では変更できない `supabase_admin` の既定権限を、復元の対象から外します。
+
+### 復元先を準備する
+
+**新しい復元先のプロジェクトでだけ**実行します。実行前にSQL Editorのプロジェクト名を確認してください。各ブロックは1回ずつ実行し、いずれも `Success. No rows returned` を期待します。
+
+1. 取込ワーカーのロールを作ります。
+
+```sql
+CREATE ROLE csv_import_worker NOLOGIN;
+```
+
+新規プロジェクトの既定権限が残ると、復元した表に取得元より多い権限が付くため、先に取り消します。
+
+2. 表の既定権限。
+
+```sql
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON TABLES FROM anon, authenticated, service_role;
+```
+
+3. シーケンスの既定権限。
+
+```sql
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON SEQUENCES FROM anon, authenticated, service_role;
+```
+
+4. 関数の既定権限。
+
+```sql
+ALTER DEFAULT PRIVILEGES FOR ROLE postgres IN SCHEMA public REVOKE ALL ON FUNCTIONS FROM anon, authenticated, service_role;
+```
+
+### 復元して照合する
+
+```powershell
+& "C:\Program Files\PostgreSQL\17\bin\pg_restore.exe" --single-transaction --no-owner --use-list=stoic-backup.toc --dbname="service=stoic-restore-test" --password stoic-backup.dump
+```
+
+失敗した場合は全体が取り消されます。エラーを記録して、手順を直してからやり直します。
+
+次の3つを、取得元と復元先のSQL Editorでそれぞれ1回ずつ実行し、結果が一致することを確認します。
+
+1. 表ごとの件数。
+
+```sql
+SELECT table_name, (xpath('/row/c/text()', query_to_xml(format('SELECT count(*) AS c FROM public.%I', table_name), false, true, '')))[1]::text::bigint AS n FROM information_schema.tables WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY 1;
+```
+
+2. 表とビューの権限。
+
+```sql
+SELECT table_name, grantee, string_agg(privilege_type, ',' ORDER BY privilege_type) AS privileges FROM information_schema.role_table_grants WHERE table_schema = 'public' AND grantee IN ('anon', 'authenticated', 'service_role', 'csv_import_worker') GROUP BY 1, 2 ORDER BY 1, 2;
+```
+
+3. 関数の権限。
+
+```sql
+SELECT oid::regprocedure::text AS function_name, coalesce(proacl::text, '(default)') AS acl FROM pg_proc WHERE pronamespace = 'public'::regnamespace ORDER BY 1;
+```
+
+拡張機能、定期実行、Supabase側の設定はダンプに含まれません。CSVの受付を使う場合は、定期実行の設定が別に必要です。
+
+### 復元先でアプリを開く
+
+試用環境向けの開発サーバーを止め、同じターミナルで復元先のURLとanonキーを環境変数に設定して起動します。環境変数は `.env.local` より優先され、ターミナルを閉じると消えます。
+
+```powershell
+$env:NEXT_PUBLIC_SUPABASE_URL = '<復元先のURL>'
+```
+
+```powershell
+$env:NEXT_PUBLIC_SUPABASE_ANON_KEY = '<復元先のanonキー>'
+```
+
+```powershell
+npm run dev
+```
 
 ## 確認できた範囲
 
