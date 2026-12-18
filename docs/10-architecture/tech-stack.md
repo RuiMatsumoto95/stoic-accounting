@@ -15,7 +15,7 @@ Next.jsの画面からSupabase上のPostgreSQLを読み書きする。会社や�
 
 | 用途 | 技術・バージョン | 参照元 |
 | --- | --- | --- |
-| 実行環境 | Node.js 22、npm | [CI](../../.github/workflows/test.yml) |
+| 実行環境 | Node.js 24、npm | [CI](../../.github/workflows/test.yml) |
 | Webアプリ | Next.js 16.4.6（App Router）、React／React DOM 19.2.4 | [依存定義](../../package.json)、[ルートレイアウト](../../app/layout.tsx) |
 | 型チェック | TypeScript 5.9.3。`strict`、`@/*` はリポジトリのルートを参照する。 | [TypeScript設定](../../tsconfig.json) |
 | UIとスタイル | Tailwind CSS 4.2.4、shadcn/uiの `radix-nova`、Radix UI 1.4.3、Lucide React 1.14.0 | [UI設定](../../components.json)、[共通CSS](../../app/globals.css) |

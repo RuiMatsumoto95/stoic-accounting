@@ -7,7 +7,7 @@ related: [README.md, sql-tests.md, manual-verification.md, ../10-architecture/pd
 
 # VitestとCI
 
-GitHub Actionsの `test` は、設定ファイルで `main` へのプッシュと `pull_request` をトリガーに指定しています。Ubuntu・Node.js 22で依存をインストールし、Vitestの実行後に型を検査します。
+GitHub Actionsの `test` は、設定ファイルで `main` へのプッシュと `pull_request` をトリガーに指定しています。Ubuntu・Node.js 24で依存をインストールし、Vitestの実行後に型を検査します。
 
 ```sh
 npm ci
