@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-13 @ eef72ff # 仕訳帳の空欄検索をブラウザーで確認
+verified: 2026-12-18 @ cb584cf # 改称前の科目名の画面確認（段階2c）の結果を記録
 code: [app/journals/page.tsx, app/ledger/page.tsx, app/subsidiary-ledger/page.tsx, components/ledger, lib/ledger-edit-ui.ts, app/settings/page.tsx, app/opening-balances/page.tsx, app/csv-import/page.tsx, app/accounts/page.tsx, app/trial-balance/page.tsx, app/pl-trial-balance/page.tsx, app/subsidiary-balance/page.tsx, app/tax-summary/page.tsx, app/income-statement/page.tsx, app/balance-sheet/page.tsx, app/api/pdf, components/journals, components/csv-import, components/layout/NavLinks.tsx, components/financial-statements/FinancialRow.tsx, components/pdf/documents, lib/csv-amount.ts, lib/csv-import.ts, lib/csv-import-yayoi.ts, lib/csv-import-negative.ts, lib/csv-import-groups.ts, lib/csv-upload.ts, lib/csv-export.ts, lib/journal-save.ts, lib/report-pagination.ts, lib/journal-query.ts, lib/reports/tax-summary.ts, lib/reports/trial-balance.ts, __tests__/csv-import-groups.test.ts, __tests__/csv-upload.test.ts, __tests__/report-pagination-by-ids.test.ts, __tests__/trial-balance-net-income.test.ts, supabase/manual-migrations/20261129120000_import_staging_compound.sql, app/journal-history/page.tsx, lib/journal-history.ts, lib/journal-unchanged.ts, __tests__/journal-history.test.ts, __tests__/journal-fixed-id-pdf.test.ts, __tests__/journal-full-output.test.ts, __tests__/journal-output-ui.test.ts, supabase/manual-migrations/20261204120000_journal_history_read.test.sql, lib/ledger-search.ts, lib/ledger-output.ts, lib/reports/ledger.ts, lib/reports/subsidiary-ledger.ts, lib/pdf/ledger-route.ts, lib/ledger-counterparts.ts, lib/account-master.ts, lib/balance-calculator.ts, lib/toast.tsx, __tests__/ledger-output-ui.test.ts, __tests__/ledger-search-output.test.ts, __tests__/ledger-source-pagination.test.ts, lib/csv-import-jobs.ts, contexts/CsvImportJobsContext.tsx, __tests__/csv-import-jobs.test.ts, __tests__/csv-import-jobs-context.test.ts]
 related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, ../30-features/journals.md, ../30-features/ledger.md, ../30-features/subsidiary-ledger.md, ../30-features/csv-import.md, ../30-features/trial-balance.md, ../30-features/pl-trial-balance.md, ../50-operations/self-host.md]
 ---
@@ -9,7 +9,7 @@ related: [README.md, vitest-and-ci.md, sql-tests.md, ../30-features/README.md, .
 
 ## 改称前の科目名の表示と出力（ADR-0023 段階2c）
 
-状態は**一部実施**（2026-12-17。結果は下の「実施結果」）。段階2b適用済みの試用DBと段階2cのアプリを使う。実際の帳簿を編集せず、架空の会社・仕訳で確認する。別DBへの復元を含む試験5は別途実施する。 [試験5](../50-operations/denshi-books/acceptance.md#試験5旧年度の復元と提示提出)
+状態は**一部実施**（2026-12-17・12-18。結果は下の「実施結果」）。段階2b適用済みの試用DBと段階2cのアプリを使う。実際の帳簿を編集せず、架空の会社・仕訳で確認する。別DBへの復元を含む試験5は別途実施する。 [試験5](../50-operations/denshi-books/acceptance.md#試験5旧年度の復元と提示提出)
 
 1. 「設定」の「会社を作成」で確認用の会社と1期を作る。対象の期が「現在期」で未確定であることを確認する。「勘定科目」で架空の親科目と補助科目を用意する。親・子の名称をそれぞれ「検証親A」「検証補助A」にして、科目コードを控える。
 2. 「仕訳日記帳」でAの科目を使った架空の複合仕訳を保存する。例えば借方に現金100円、貸方に検証補助A60円と別科目40円を入力する。固定IDを控える。「仕訳履歴」で固定IDを検索し、新規版が「検証親A/検証補助A」と記録時点のコードを表示することを確認する。
@@ -58,6 +58,42 @@ Claude Codeが、試用DBにつないだローカル起動のアプリ（アプ�
 | 仕訳日記帳の画面とCSV | 画面に「移行時点の名称」。CSVの各行の最終列「科目名の出典」が「移行時点の名称」。 |
 
 未確認：補助元帳と仕訳日記帳のPDF、印刷。補助元帳は総勘定元帳と同じ部品で表示するが、この会社では開いていない。この期の科目は確定操作前の名称が不明なため、名称が移行時点の値と一致するかは照合していない（表示の区別だけを確認）。
+
+### 実施結果（2026-12-18）
+
+**1. 出力の目視（利用者）**。Windows・Chrome・既存の架空の会社「ADR0023画面確認用（架空）」で、利用者が次を確認し、すべて期待どおりだった（個別の所見の記録はない）。
+
+- 仕訳日記帳のPDF、総勘定元帳（現金）のPDF、補助元帳（9100-0003）のPDF。見出し・期名・科目名・日本語の文字・前期繰越行・金額の桁・固定IDの表示。
+- 仕訳日記帳、総勘定元帳、補助元帳、仕訳履歴の印刷プレビュー（紙には出していない）。ナビや操作ボタンがプレビューに出ないこと、科目名が確定時のCであること、履歴が第1版A・第2版Bであること。
+- 開発者ツールのコンソールに、ブラウザー拡張機能のエラー（`A listener indicated an asynchronous response…`）が出た。アプリの失敗ではない。400エラーは出なかった。
+
+**2. 各操作の直後の画面（Claude Codeがアプリ内ブラウザーで操作）**。試用DBに新しい架空の会社「段階2c直後確認（架空）」（法人・免税・2026-01-01〜12-31）を作り、手順1〜4・6に当たる操作を実行して、各操作の直後に画面を確認した。コミットは `cb584cf`、ローカルの開発サーバー。
+
+| 操作 | 直後の画面 |
+| --- | --- |
+| 会社の作成 | 会社が切り替わり、期が1つで現在期・未確定 |
+| 親「検証親A」・補助「検証補助A」（9100-0001、自動採番）の登録 | 科目マスターに反映 |
+| 複合仕訳の保存（借方100、貸方60＋40）。借方の金額は、貸方の変更に自動で連動した | 伝票1。履歴の第1版が「9100/9100-0001 検証親A/検証補助A」 |
+| 親・子をBへ改称、補助コードを0002へ変更（未確定の期） | 日記帳が現行名のBで表示 |
+| 摘要を変えて訂正版を保存 | 履歴が2版。第2版は「訂正」で「9100-0002 検証親B/検証補助B」 |
+| 期を確定 | 「確定済み」の表示。日記帳はB。確定前の確認は理由・注意事項とも「ありません」 |
+| 確定中にCへ改称、補助コードを0003へ変更 | 日記帳・総勘定元帳（現金）が確定時のB（相手科目「検証親B/検証補助B ほか」、科目一覧「9100 検証親B」） |
+| 確定を解除 | 日記帳がCへ切り替わり、確定済みの表示が消える |
+| 再確定し、Dへ改称 | 日記帳はCのまま。科目マスターはD |
+| 仕訳履歴を開く | 第1版A、第2版Bのまま（2版・明細6行） |
+
+この通しの操作中、コンソールの赤いエラーは出なかった（`read_console_messages` で確認。400エラーは再現しなかった）。
+
+**未確認（段階2c）**：
+
+- 上の通しの操作では、PDF・CSV・印刷・補助元帳の画面を確認していない。直後の画面を確認したのは、仕訳日記帳、総勘定元帳（現金）、仕訳履歴。
+- 補助元帳のCSV。
+- 移行時点の名称（会社「ZZOBの法人」）の補助元帳と仕訳日記帳のPDF、印刷。
+- 日本語のPDFの個別の所見（利用者の確認は「期待どおり」の報告のみ）。
+- Edge・Google日本語入力、紙への出力、試用DBでの既存回帰テスト。
+- 2026-12-17のコンソールの400エラーの原因。再現していない。
+
+この確認を、試験5（別環境への復元と照合）の代わりにはしない。試験5は未実施のまま。会社「段階2c直後確認（架空）」は、期が確定済み、科目マスターが「D」、日記帳が「C」の状態で残している。
 
 ## 仕訳帳の空欄検索（2026-12-13）
 
