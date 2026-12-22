@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-12-06 @ 982a45f
-code: [README.md, .env.example, package.json, lib/supabase.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, app/layout.tsx, app/settings/page.tsx, supabase/schema.sql]
-related: [README.md, backup-restore.md, ../10-architecture/security.md, ../20-database/migrations.md, ../60-testing/README.md]
+verified: 2026-12-22 @ eb9d721 # 空のSupabaseへの定義の適用結果を反映
+code: [README.md, .env.example, package.json, lib/supabase.ts, lib/yayoi-tax.ts, lib/tax-codes.ts, scripts/build-new-project-sql.mjs, supabase/seed/tax_codes.sql, app/layout.tsx, app/settings/page.tsx, supabase/schema.sql]
+related: [README.md, new-environment.md, backup-restore.md, ../10-architecture/security.md, ../20-database/migrations.md, ../60-testing/README.md]
 ---
 
 # 自己ホストの前提と確認範囲
 
-空のSupabaseプロジェクトから画面を使える状態まで構築する手順は未整備です。先にコードやテストを確認する場合は、DB接続なしで実行できる手順を使えます。 [VitestとCI](../60-testing/vitest-and-ci.md)
+空のSupabaseプロジェクトから画面を開くまでの手順は [新しいSupabaseに運用環境を作る](new-environment.md) にあります。2026-12-22に会社の作成欄の表示まで確認しました。保存・帳票を含む一連の操作は未確認です。先にコードやテストを確認する場合は、DB接続なしで実行できる手順を使えます。 [VitestとCI](../60-testing/vitest-and-ci.md)
 
 ## 試用DBを用意済みの場合
 
@@ -23,8 +23,8 @@ related: [README.md, backup-restore.md, ../10-architecture/security.md, ../20-da
 
 | 項目 | 残っている確認・整備 |
 | --- | --- |
-| 税区分マスタ | `schema.sql` には表の定義を収録しています。`tax_codes` の初期データの投入は未整備です。マスタが空だと仕訳の候補や消費税集計に出ず、税区分を指定するCSVは参照制約に従って拒否されます。 |
-| スキーマの適用 | `schema.sql` は2026-12-06に取得した、CSV取込RPCの性能改善を適用した後の試用DBの定義ダンプです。空のDBへ全体を適用できるかは未検証です。スキーマの適用はpsqlを前提とします。初期状態の `public`、参照するロール、既定権限の差を考慮し、環境に合った適用方法が必要です。 [適用記録](../20-database/migrations.md#変更sqlの順序と本番適用履歴) [ダンプの収録手順](db-change-procedure.md#定義ダンプをリポジトリへ収録する) |
-| Supabaseでの再確認 | 新規プロジェクトの設定によるRLS・権限の差を確認し、アプリが使うロールから会社作成・保存・帳票を検証する作業が残っています。 |
+| 税区分マスタ | 完了。共通の50件を `supabase/seed/tax_codes.sql` に収録し、2026-12-22に新規プロジェクトへ投入しました。 |
+| スキーマの適用 | 完了。`scripts/build-new-project-sql.mjs` で `schema.sql` から適用用のSQLを組み立て、2026-12-22に新規プロジェクトへ適用しました。 [適用手順](new-environment.md#段階3定義と税区分マスタを入れる) |
+| Supabaseでの再確認 | 定義・RLS・権限は2026-12-22に `schema.sql` との一致を確認しました。アプリからの会社作成・保存・帳票の確認が残っています。 [照合結果](new-environment.md#段階4定義と権限を照合する) |
 
-旧検証記録では、隔離したPostgreSQLとAPI層を使い、会社作成・仕訳保存・主要帳票まで確認しました。新規Supabaseへの適用は未確認です。 [RLSと権限](../20-database/security-rls.md)・[手動マイグレーション](../20-database/migrations.md)
+旧検証記録では、隔離したPostgreSQLとAPI層を使い、会社作成・仕訳保存・主要帳票まで確認しました。新規Supabaseでは、会社の作成以降の操作が未確認です。 [RLSと権限](../20-database/security-rls.md)・[手動マイグレーション](../20-database/migrations.md)
