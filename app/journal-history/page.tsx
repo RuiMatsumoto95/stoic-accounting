@@ -118,8 +118,8 @@ export default function JournalHistoryPage() {
     <header className="space-y-2">
       <h1 className="text-2xl font-bold">仕訳履歴</h1>
       <p className="text-sm text-muted-foreground">
-        段階1で記録済みの版も表示します。履歴の完全性の起点は2026-12-03の段階2適用時点です。
-        旧ログ（journal_entry_logs）は表示しません。
+        仕訳の登録・訂正・削除の記録をすべて表示します。
+        「移行時点の状態」と表示される記録より前の変更は、残っていない場合があります。
       </p>
     </header>
     <form onSubmit={submit} className="no-print space-y-3 rounded-lg border p-4">
