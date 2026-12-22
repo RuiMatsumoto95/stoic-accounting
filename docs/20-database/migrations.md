@@ -47,6 +47,10 @@ related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md,
 - 適用後の中間表は42行（未処理2、処理済み40）。既存行の追加5列はすべてNULL。適用前の件数は記録がなく、前後比較はできない（検証不可のため対象外とした）。
 - `schema.sql` は適用後のDBの `pg_dump` に置き換え済み。取込バッチの破棄・仕訳ごと除外と本登録の同時実行は、2026-12-11に試用DBの2接続で確認した（[同時実行の手順と結果](../../supabase/manual-migrations/20261129120000_import_staging_compound_concurrency.md)）。架空CSVの画面確認は別途実施した。 [ブラウザーでの確認範囲](../60-testing/manual-verification.md#弥生csvの複合仕訳)
 
+### 定義を変えないSQL
+
+- [架空データの消去](../../supabase/manual-migrations/20261222230000_clear_fictional_data.sql)：運用環境で1回だけ使う。定義の変更ではないため、上の適用順には含めない。運用環境では未実行。 [手順と試験結果](../../supabase/manual-migrations/20261222230000_clear_fictional_data_apply.md)
+
 ## 適用順の前提
 
 - ADR-0021 段階2の初回適用では、Cronスキーマの使用権と登録・解除関数の一時付与の可否を事前に確認する。ロールバックは登録したロールでジョブを解除する。 [適用手順](../../supabase/manual-migrations/20261207170000_csv_import_background_apply.md)
