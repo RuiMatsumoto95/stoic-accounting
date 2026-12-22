@@ -21,7 +21,7 @@ Next.jsの画面からSupabase上のPostgreSQLを読み書きする。会社や�
 | UIとスタイル | Tailwind CSS 4.2.4、shadcn/uiの `radix-nova`、Radix UI 1.4.3、Lucide React 1.14.0 | [UI設定](../../components.json)、[共通CSS](../../app/globals.css) |
 | DBクライアント | `@supabase/supabase-js` 2.105.1 | [Supabaseクライアント](../../lib/supabase.ts) |
 | データベース | Supabase（PostgreSQL）。ダンプ元は17.6、`pg_dump` は17.12。 | [スキーマ](../../supabase/schema.sql) |
-| CSV | Papa Parse 5.5.3でブラウザー側の取り込みを解析。出力は共通関数でCSV文字列を組み立てる。 | [取り込み](../../components/csv-import/CsvUploader.tsx)、[出力](../../lib/csv-export.ts) |
+| CSV | Papa Parse 5.7.2でブラウザー側の取り込みを解析。出力は共通関数でCSV文字列を組み立てる。 | [取り込み](../../components/csv-import/CsvUploader.tsx)、[出力](../../lib/csv-export.ts) |
 | PDF | `@react-pdf/renderer` 4.5.1と同梱の日本語フォント | [PDF生成](pdf.md) |
 | 開発時の検証 | Vitest 5.0.5（Node環境）、ESLint 9.39.4、Next.jsのESLint設定 16.4.6 | [Vitest設定](../../vitest.config.mts)、[ESLint設定](../../eslint.config.mjs) |
 
