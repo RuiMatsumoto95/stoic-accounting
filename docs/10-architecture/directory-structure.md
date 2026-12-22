@@ -37,6 +37,7 @@ supabase/
 __tests__/                     Vitestのテストと補助ファイル
 .github/workflows/test.yml     CIのテスト・型チェック
 scripts/check-docs.mjs         文書のヘッダー・リンク・コードのずれを検査
+scripts/build-new-project-sql.mjs  空のSupabaseに適用するSQLを組み立て
 docs/                          仕様・設計・運用などの文書
 ```
 
