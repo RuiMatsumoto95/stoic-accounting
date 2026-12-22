@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-12-22 @ eb9d721 # 段階1〜5を新規Supabaseで実施。段階6以降は未実施
+verified: 2026-12-22 @ eb9d721 # 段階1〜6を新規Supabaseで実施。段階7はローカルへの復元まで
 code: [scripts/build-new-project-sql.mjs, supabase/seed/tax_codes.sql, supabase/schema.sql, .env.example, package.json, lib/supabase.ts]
 related: [README.md, self-host.md, backup-restore.md, db-change-procedure.md, denshi-books/acceptance.md, ../10-architecture/security.md, ../90-notes/production-environment-handoff.md]
 ---
 
 # 新しいSupabaseに運用環境を作る
 
-試用環境とは別の、空のSupabaseプロジェクトにアプリの定義を入れ、手元のPCだけで使う環境を作る手順です。段階1〜5は2026-12-22に、無料プランの新規プロジェクト（東京、PostgreSQL 17.12）で実施しました。段階6以降は未実施です。 [現在地と引継ぎ](../90-notes/production-environment-handoff.md)
+試用環境とは別の、空のSupabaseプロジェクトにアプリの定義を入れ、手元のPCだけで使う環境を作る手順です。段階1〜5は2026-12-22に、無料プランの新規プロジェクト（東京、PostgreSQL 17.12）で実施しました。段階6は同日に架空データで実施し、段階7は同じ版のローカルのPostgreSQLへの復元まで確認しました。段階8以降は未実施です。 [現在地と引継ぎ](../90-notes/production-environment-handoff.md)
 
 ## 前提
 
@@ -64,7 +64,7 @@ node scripts/build-new-project-sql.mjs
 2026-12-22の照合では、表・関数・RLS・権限が一致しました。違いは次の2つです。
 
 - `account_display_history_operation_check` の括弧の書き方。意味は同じ。
-- 全273列の `SET (pg_attver=…)`。PostgreSQLの[属性の版管理](http://www.mail-archive.com/pgsql-committers@lists.postgresql.org/msg51353.html)で、ダンプに出力される。この設定を知らない版のPostgreSQLには復元できない可能性がある。復元の試験は未実施。
+- 全273列の `SET (pg_attver=…)`。PostgreSQLの[属性の版管理](http://www.mail-archive.com/pgsql-committers@lists.postgresql.org/msg51353.html)で、ダンプに出力される。この設定を知らない版のPostgreSQLには復元できない可能性がある。段階7で別のPCの `pg_dump` 17.12が取得したダンプには含まれず、この設定を含むダンプの復元は未確認。 [確認できた範囲](backup-restore.md#確認できた範囲)
 
 ## 段階5　アプリを接続して起動する
 
@@ -79,15 +79,18 @@ npm.cmd run start -- -H 127.0.0.1 -p 3100
 
 5. `http://127.0.0.1:3100` を開きます。会社が0件なら「選択できる会社がありません」と会社の作成欄が出ます。
 
-2026-12-22に、公開用キーで税区分50件と会社0件を読み取り、会社の作成欄が表示されることを確認しました。公開用キーでの保存とPDFの生成は未確認です。
+2026-12-22に、公開用キーで税区分50件と会社0件を読み取り、会社の作成欄が表示されることを確認しました。公開用キーでの保存とPDFの生成は段階6で確認しました。
 
-## 段階6以降（未実施）
+## 段階6　架空データで確認する
 
-1. 架空の会社で、保存・訂正・削除・履歴・帳票・年度確定を確認する。
-2. バックアップを取得し、別の環境への復元を試す。 [バックアップと復元](backup-restore.md)
-3. 架空データを消し、税区分と設定だけの状態に戻す。
-4. 実際の会社、会計期、科目、期首残高、処理サイクルを登録する。
-5. 備付け管理表とシステム関係書類の記入欄を埋め、試験6を行う。 [受入手順](denshi-books/acceptance.md#試験6備付開始前の運用確認)
+架空の会社で、保存・訂正・削除・履歴・帳票・年度確定を確認します。2026-12-22に[試験5の架空データ](denshi-books/test5-preparation.md)で実施し、期待値と一致しました。 [確認記録](../60-testing/manual-verification.md#運用環境での架空データの確認2026-12-22)
+
+## 段階7以降
+
+1. バックアップを取得し、別の環境への復元を試す（ローカルのPostgreSQLへの復元は2026-12-22に実施済み。新規Supabaseへの復元は未実施）。 [バックアップと復元](backup-restore.md)
+2. 架空データを消し、税区分と設定だけの状態に戻す。SQLは使い捨てDBで試験済みで、運用環境では未実行。 [消す手順](../../supabase/manual-migrations/20261222230000_clear_fictional_data_apply.md)
+3. 実際の会社、会計期、科目、期首残高、処理サイクルを登録する。
+4. 備付け管理表とシステム関係書類の記入欄を埋め、試験6を行う。 [受入手順](denshi-books/acceptance.md#試験6備付開始前の運用確認)
 
 ## 必要になったときに設定するもの
 

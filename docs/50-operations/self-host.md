@@ -7,7 +7,7 @@ related: [README.md, new-environment.md, backup-restore.md, ../10-architecture/s
 
 # 自己ホストの前提と確認範囲
 
-空のSupabaseプロジェクトから画面を開くまでの手順は [新しいSupabaseに運用環境を作る](new-environment.md) にあります。2026-12-22に会社の作成欄の表示まで確認しました。保存・帳票を含む一連の操作は未確認です。先にコードやテストを確認する場合は、DB接続なしで実行できる手順を使えます。 [VitestとCI](../60-testing/vitest-and-ci.md)
+空のSupabaseプロジェクトから画面を開くまでの手順は [新しいSupabaseに運用環境を作る](new-environment.md) にあります。2026-12-22に、架空データでの保存・帳票を含む一連の操作まで確認しました。 [確認記録](../60-testing/manual-verification.md#運用環境での架空データの確認2026-12-22)先にコードやテストを確認する場合は、DB接続なしで実行できる手順を使えます。 [VitestとCI](../60-testing/vitest-and-ci.md)
 
 ## 試用DBを用意済みの場合
 
@@ -25,6 +25,6 @@ related: [README.md, new-environment.md, backup-restore.md, ../10-architecture/s
 | --- | --- |
 | 税区分マスタ | 完了。共通の50件を `supabase/seed/tax_codes.sql` に収録し、2026-12-22に新規プロジェクトへ投入しました。 |
 | スキーマの適用 | 完了。`scripts/build-new-project-sql.mjs` で `schema.sql` から適用用のSQLを組み立て、2026-12-22に新規プロジェクトへ適用しました。 [適用手順](new-environment.md#段階3定義と税区分マスタを入れる) |
-| Supabaseでの再確認 | 定義・RLS・権限は2026-12-22に `schema.sql` との一致を確認しました。アプリからの会社作成・保存・帳票の確認が残っています。 [照合結果](new-environment.md#段階4定義と権限を照合する) |
+| Supabaseでの再確認 | 定義・RLS・権限は2026-12-22に `schema.sql` との一致を確認しました。アプリからの会社作成・保存・帳票も同日に確認しました。ローカルのPostgreSQLへの復元も確認しました。新規Supabaseへの復元が残っています。 [復元の確認範囲](backup-restore.md#確認できた範囲) [照合結果](new-environment.md#段階4定義と権限を照合する) |
 
 旧検証記録では、隔離したPostgreSQLとAPI層を使い、会社作成・仕訳保存・主要帳票まで確認しました。新規Supabaseでは、会社の作成以降の操作が未確認です。 [RLSと権限](../20-database/security-rls.md)・[手動マイグレーション](../20-database/migrations.md)
