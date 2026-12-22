@@ -1,13 +1,13 @@
 ---
 status: 現行
-verified: 2026-12-22 @ eb9d721 # 段階1〜6を新規Supabaseで実施。段階7はローカルへの復元まで
+verified: 2026-12-22 @ eb9d721 # 段階1〜6を新規Supabaseで実施。段階7はローカルへの復元まで、段階8は実施済み
 code: [scripts/build-new-project-sql.mjs, supabase/seed/tax_codes.sql, supabase/schema.sql, .env.example, package.json, lib/supabase.ts]
 related: [README.md, self-host.md, backup-restore.md, db-change-procedure.md, denshi-books/acceptance.md, ../10-architecture/security.md, ../90-notes/production-environment-handoff.md]
 ---
 
 # 新しいSupabaseに運用環境を作る
 
-試用環境とは別の、空のSupabaseプロジェクトにアプリの定義を入れ、手元のPCだけで使う環境を作る手順です。段階1〜5は2026-12-22に、無料プランの新規プロジェクト（東京、PostgreSQL 17.12）で実施しました。段階6は同日に架空データで実施し、段階7は同じ版のローカルのPostgreSQLへの復元まで確認しました。段階8以降は未実施です。 [現在地と引継ぎ](../90-notes/production-environment-handoff.md)
+試用環境とは別の、空のSupabaseプロジェクトにアプリの定義を入れ、手元のPCだけで使う環境を作る手順です。段階1〜5は2026-12-22に、無料プランの新規プロジェクト（東京、PostgreSQL 17.12）で実施しました。段階6は同日に架空データで実施し、段階7は同じ版のローカルのPostgreSQLへの復元まで確認しました。段階8の架空データの消去は実施済みで、段階9は未実施です。 [現在地と引継ぎ](../90-notes/production-environment-handoff.md)
 
 ## 前提
 
@@ -88,7 +88,7 @@ npm.cmd run start -- -H 127.0.0.1 -p 3100
 ## 段階7以降
 
 1. バックアップを取得し、別の環境への復元を試す（ローカルのPostgreSQLへの復元は2026-12-22に実施済み。新規Supabaseへの復元は未実施）。 [バックアップと復元](backup-restore.md)
-2. 架空データを消し、税区分と設定だけの状態に戻す。SQLは使い捨てDBで試験済みで、運用環境では未実行。 [消す手順](../../supabase/manual-migrations/20261222230000_clear_fictional_data_apply.md)
+2. 架空データを消し、税区分と設定だけの状態に戻す。2026-12-22に実施済み。 [消す手順と結果](../../supabase/manual-migrations/20261222230000_clear_fictional_data_apply.md)
 3. 実際の会社、会計期、科目、期首残高、処理サイクルを登録する。
 4. 備付け管理表とシステム関係書類の記入欄を埋め、試験6を行う。 [受入手順](denshi-books/acceptance.md#試験6備付開始前の運用確認)
 

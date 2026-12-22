@@ -49,7 +49,7 @@ related: [README.md, functions-rpc.md, triggers-constraints.md, security-rls.md,
 
 ### 定義を変えないSQL
 
-- [架空データの消去](../../supabase/manual-migrations/20261222230000_clear_fictional_data.sql)：運用環境で1回だけ使う。定義の変更ではないため、上の適用順には含めない。運用環境では未実行。 [手順と試験結果](../../supabase/manual-migrations/20261222230000_clear_fictional_data_apply.md)
+- [架空データの消去](../../supabase/manual-migrations/20261222230000_clear_fictional_data.sql)：運用環境で1回だけ使う。定義の変更ではないため、上の適用順には含めない。2026-12-22に実行済み。 [手順と結果](../../supabase/manual-migrations/20261222230000_clear_fictional_data_apply.md)
 
 ## 適用順の前提
 
