@@ -28,7 +28,7 @@ export const JOURNAL_HEADERS = [
 
 export const JOURNAL_GRID_STYLE = {
   '--journal-compact-columns': '2.2em 5em minmax(6em, 1fr) 8em minmax(6em, 1fr) 8em',
-  '--journal-full-columns': '2.2em 7.7em minmax(7em, 1fr) 8em minmax(7em, 1fr) 8em minmax(20em, 1.6fr) 8em',
+  '--journal-full-columns': '2.2em 7.7em minmax(7em, 16em) 8em minmax(7em, 16em) 8em minmax(22em, 1fr) 8em',
 } as CSSProperties
 
 const cellPositions: Record<GridField, { column: string; second?: boolean }> = {

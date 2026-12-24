@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-13 @ f42de59 # 処理期限後の入力の検索・出力を実装と照合
+verified: 2026-12-24 @ 201c732 # 一覧の段組みと列幅を実装と照合
 code: [app/journals/page.tsx, app/globals.css, components/journals, lib/journal-fetch.ts, lib/journal-query.ts, lib/journal-search.ts, lib/blank-text.ts, lib/report-pagination.ts, lib/journal-order.ts, lib/journal-paging.ts, lib/journal-cell-shortcuts.ts, lib/inline-form-navigation.ts, lib/journal-duplicate.ts, lib/journal-lines.ts, lib/ime-free-input.ts, lib/date-input.ts, lib/account-search.ts, lib/amount-sync.ts, lib/reference-number.ts, lib/journal-save.ts, lib/journal-unchanged.ts, lib/csv-export.ts, lib/tax-codes.ts, lib/reports/journal.ts, app/api/pdf/journal/route.ts, components/pdf/documents/JournalDocument.tsx, components/pdf/PDFButton.tsx, components/print/PrintButton.tsx, components/OpeningBalanceImpactNotice.tsx, components/PeriodClosedNotice.tsx, supabase/schema.sql, lib/journal-metadata.ts, contexts/CsvImportJobsContext.tsx, lib/use-journal-edit-save.ts]
 related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/triggers-constraints.md]
 ---
@@ -27,7 +27,8 @@ related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.m
 - 選択中の会社・期の日付と摘要に合う仕訳を全ページ取得し、対象IDを100件ずつに分けて明細も全ページ取得する。取得した一意IDの数をAPIの総件数と照合し、仕訳ごとに借方・貸方を確認したうえで金額・科目を判定する。採用された仕訳は全明細を表示する。
 - DB取得と出力は日付 → 伝票番号（数値順・空欄は最後）→ 作成日時 → IDの昇順。新規保存・編集・一括変更後は現在の条件で再取得し、画面では結果に残る行の位置を可能な範囲で保つ。検索やF5で取得順に並び直す。
 - 通常は最大12表示行を表示する。複合仕訳の明細は、借方・貸方をそれぞれ行番号順にそろえて並べる。1仕訳の明細を表示範囲の境界で分割せず、13行以上の仕訳もまとめて表示する。
-- 一覧の右端のボタンで、仕訳ごとの補足を開閉する。補足は仕訳単位で、検索条件には含まれない。
+- 広い画面では、摘要の下の段の左に補足、右に固定IDと入力日時を並べ、借方・貸方が各1行の仕訳を2段で表示する。長い補足は末尾を省略する。補足の幅が足りないときと、処理期限後の根拠を表示するときは段を増やす。科目の列幅には上限があり、余った幅は摘要に使う。
+- 狭い画面では摘要・固定ID・入力日時を明細の下に表示し、右端のボタンで仕訳ごとの補足を開閉する。補足は仕訳単位で、検索条件には含まれない。
 
 ### 処理期限後の入力
 

@@ -352,7 +352,7 @@
   padding: 0;
 }
 
-/* 列幅の下限は全画面型67.9em／半画面型35.2em。最大化の一覧幅約1215pxは16pxでも約75.9emとなるため、72emで切り替える。 */
+/* 列幅の下限は全画面型69.9em／半画面型35.2em。最大化の一覧幅約1215pxは16pxでも約75.9emとなるため、72emで切り替える。 */
 @container (min-width: 72em) {
   .grid {
     --journal-summary-column: 7;
@@ -384,6 +384,36 @@
   .metadata,
   .continuedId {
     padding-left: 0.5em;
+  }
+
+  /* 2段目に補足（左）と固定ID・入力日時（右）を並べ、1仕訳を2段に収める。補足の幅が足りないときだけ折り返す。 */
+  .summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+  }
+
+  .summary .description {
+    flex: 0 0 100%;
+  }
+
+  .summary .supplement {
+    flex: 1 1 8em;
+  }
+
+  .summary .supplement:empty {
+    display: none;
+  }
+
+  .summary .supplement:has(.deadlineEvidence) {
+    flex-basis: 100%;
+  }
+
+  .summary .metadata {
+    order: 1;
+    margin-left: auto;
+    padding-bottom: 0;
+    line-height: 2.05;
   }
 
   .actions {
