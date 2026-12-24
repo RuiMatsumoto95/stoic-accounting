@@ -6,7 +6,10 @@ import { AccountWithAliases, searchAccounts, normalizeText } from '@/lib/account
 import { isImeInput, shouldReplaceAccountOnKey } from '@/lib/account-combobox-input'
 import { applyImeFreeQueryKey } from '@/lib/ime-free-input'
 
-type DropRect = { top: number; left: number; width: number }
+type DropRect = { top?: number; bottom?: number; left: number; width: number }
+
+// 候補欄の max-h-60 に合わせる。
+const DROPDOWN_HEIGHT = 240
 
 const AccountCombobox = forwardRef<HTMLInputElement, {
   accounts: AccountWithAliases[]
@@ -48,7 +51,8 @@ const AccountCombobox = forwardRef<HTMLInputElement, {
     : ''
 
   useEffect(() => {
-    if (!open) return
+    // 幅が決まる前は行が折り返し、中央寄せの位置を誤る。
+    if (!open || dropRect.width === 0) return
     const list = listRef.current
     const el = list?.children[highlightedIndex] as HTMLElement | undefined
     if (!list || !el) return
@@ -58,15 +62,30 @@ const AccountCombobox = forwardRef<HTMLInputElement, {
     } else {
       el.scrollIntoView({ block: 'nearest' })
     }
-  }, [open, highlightedIndex])
+  }, [open, highlightedIndex, dropRect.width])
 
   useEffect(() => {
-    if (open && inputRef.current) {
-      const r = inputRef.current.getBoundingClientRect()
-      setDropRect({ top: r.bottom, left: r.left, width: Math.max(r.width, 280) })
-      if (centerOnOpen.current || browsing) inputRef.current.select()
+    const input = inputRef.current
+    if (!open || !input) return
+    const place = () => {
+      const r = input.getBoundingClientRect()
+      const below = window.innerHeight - r.bottom
+      const position = { left: r.left, width: Math.max(r.width, 280) }
+      // 画面下端の入力欄では候補が見切れるため、上に開く。
+      setDropRect(below < DROPDOWN_HEIGHT && r.top > below
+        ? { ...position, bottom: window.innerHeight - r.top }
+        : { ...position, top: r.bottom })
     }
-  }, [open])
+    place()
+    if (centerOnOpen.current || browsing) input.select()
+    // scrollはバブリングしないため、一覧内のスクロールはcaptureで受けて追従する。
+    window.addEventListener('scroll', place, true)
+    window.addEventListener('resize', place)
+    return () => {
+      window.removeEventListener('scroll', place, true)
+      window.removeEventListener('resize', place)
+    }
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleSelect = (id: string) => {
     onChange(id)
@@ -164,6 +183,7 @@ const AccountCombobox = forwardRef<HTMLInputElement, {
           style={{
             position: 'fixed',
             top: dropRect.top,
+            bottom: dropRect.bottom,
             left: dropRect.left,
             width: dropRect.width,
             zIndex: 9999,

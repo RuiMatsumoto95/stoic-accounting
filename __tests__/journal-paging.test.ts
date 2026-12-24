@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { JournalEntryWithLines } from '@/components/journals/JournalForm'
-import { expandEntry, getJournalWindow, resolveTopEntryIndex, slideJournalWindow, jumpJournalWindow, fragmentPageRows, findPrevFirstRow, findNextFirstRow, pickFocusRow, restoreJournalViewport } from '@/lib/journal-paging'
+import { cumulativeOffsets, entryIndexAt, estimateEntryHeight, expandEntry, journalRowCount, nearestEntryIndex, pageEntryIndex, renderedEntryIndexes, scrollTopToReveal, visibleEntryRange } from '@/lib/journal-paging'
 
 function entry(id: string, debitCount = 1, creditCount = 1): JournalEntryWithLines {
   const lines = (side: 'DEBIT' | 'CREDIT', count: number, offset: number) => Array.from({ length: count }, (_, i) => ({
@@ -23,58 +23,6 @@ function entry(id: string, debitCount = 1, creditCount = 1): JournalEntryWithLin
     journal_lines: [...lines('DEBIT', debitCount, 0), ...lines('CREDIT', creditCount, debitCount)],
   }
 }
-
-describe('F5後の画面上の位置', () => {
-  const entries = [entry('a', 3, 1), entry('b'), entry('c', 2, 1)]
-  const rows = entries.flatMap(expandEntry)
-
-  it('同じ行が仕訳の1行目ならその行を選ぶ', () => {
-    expect(pickFocusRow(rows, 3)?.entry.id).toBe('b')
-  })
-
-  it('継続行なら最も近い1行目を選ぶ', () => {
-    expect(pickFocusRow(rows, 1)?.entry.id).toBe('a')
-    expect(pickFocusRow(rows, 2)?.entry.id).toBe('b')
-  })
-
-  it('同距離なら同じ位置以前の1行目を優先する', () => {
-    const tied = [entry('before', 2, 1), entry('after')].flatMap(expandEntry)
-    expect(pickFocusRow(tied, 1)?.entry.id).toBe('before')
-  })
-
-  it('範囲を超えたら最後の仕訳の1行目、空ならnull', () => {
-    expect(pickFocusRow(rows, 99)?.entry.id).toBe('c')
-    expect(pickFocusRow(rows, 99)?.isFirstRow).toBe(true)
-    expect(pickFocusRow([], 0)).toBeNull()
-  })
-
-  it('仕訳IDではなく先頭indexと窓内の表示行・列を保つ', () => {
-    const before = Array.from({ length: 30 }, (_, i) => entry(String(i)))
-    const after = [...before].reverse()
-    const restored = restoreJournalViewport(after, { topIndex: 12, cell: { rowOffset: 2, colIndex: 4 } })
-    expect(restored).toEqual({ topEntryId: '17', focusCell: { entryId: '15', colIndex: 4 } })
-  })
-
-  it('件数が減ったら窓を丸め、最後の仕訳へ同じ列で戻す', () => {
-    expect(restoreJournalViewport(entries, { topIndex: 99, cell: { rowOffset: 10, colIndex: 4 } })).toEqual({
-      topEntryId: 'a', focusCell: { entryId: 'c', colIndex: 4 },
-    })
-  })
-
-  it('入力フォームなど一覧セル以外のフォーカスには触れない', () => {
-    expect(restoreJournalViewport(entries, { topIndex: 0, cell: null })).toEqual({ topEntryId: 'a', focusCell: null })
-    expect(restoreJournalViewport([], { topIndex: 20, cell: { rowOffset: 3, colIndex: 4 } })).toEqual({ topEntryId: null, focusCell: null })
-  })
-
-  it('F5後の追加は再び最後の窓に入る', () => {
-    const current = Array.from({ length: 20 }, (_, i) => entry(String(i)))
-    const added = [...current, entry('new', 2, 1)]
-    const last = jumpJournalWindow(added, 0, 'last')
-    const window = getJournalWindow(added, last)
-    expect(window.entries.at(-1)?.id).toBe('new')
-    expect(window.rows.at(-1)?.entry.id).toBe('new')
-  })
-})
 
 describe('expandEntry', () => {
   it('通常の仕訳は借方・貸方を組にした1表示行になる', () => {
@@ -129,193 +77,73 @@ describe('expandEntry', () => {
   })
 })
 
-describe('仕訳単位の窓', () => {
-  const simpleEntries = (count: number) => Array.from({ length: count }, (_, i) => entry(String(i)))
+describe('一覧内スクロールの計算', () => {
+  // 高さ 50・150・50・100 の4仕訳。
+  const offsets = cumulativeOffsets([50, 150, 50, 100])
 
-  it('空の一覧は0行で、移動しても空のまま', () => {
-    expect(getJournalWindow([], 99)).toEqual({
-      entries: [], rows: [], topIndex: 0, endEntryIndex: 0,
-      startRow: 0, endRow: 0, totalRows: 0, lastTopIndex: 0,
-    })
-    for (const direction of ['first', 'prev', 'next', 'last'] as const) {
-      expect(jumpJournalWindow([], 0, direction)).toBe(0)
-    }
-    expect(slideJournalWindow([], 0, 0)).toBe(0)
-    expect(fragmentPageRows(getJournalWindow([]).rows)).toEqual([])
+  it('累計は各仕訳の上端と全体の高さになる', () => {
+    expect(offsets).toEqual([0, 50, 200, 250, 350])
+    expect(cumulativeOffsets([])).toEqual([0])
   })
 
-  it('複合仕訳を途中で切らず、開始・終了の表示行番号を返す', () => {
-    const entries = [...simpleEntries(11), entry('compound', 3, 1), entry('after')]
-    const first = getJournalWindow(entries)
-    expect(first.entries.map(entry => entry.id)).toEqual(simpleEntries(11).map(entry => entry.id))
-    expect(first.rows).toHaveLength(11)
-    expect([first.startRow, first.endRow, first.totalRows]).toEqual([1, 11, 15])
-    const next = getJournalWindow(entries, 3)
-    expect([next.topIndex, next.lastTopIndex, next.startRow, next.endRow]).toEqual([3, 3, 4, 15])
-    const compound = fragmentPageRows(next.rows).find(fragment => fragment.entry.id === 'compound')!
-    expect(compound.hasFirstRow).toBe(true)
-    expect(compound.rows.map(row => row.rowIndex)).toEqual([0, 1, 2])
+  it.each([[0, 0], [1, 3], [3, 1], [13, 2]])('借方%i・貸方%iの行数は展開結果と一致する', (debits, credits) => {
+    const source = entry('count', debits, credits)
+    expect(journalRowCount(source)).toBe(expandEntry(source).length)
   })
 
-  it.each([13, 25, 37])('%i表示行の複合仕訳は全行と全明細を同じ窓に保持する', count => {
-    const source = entry('long', count, count - 1)
-    const entries = [entry('before'), source, entry('after')]
-    const window = getJournalWindow(entries, 1)
-    expect(window.entries).toEqual([source])
-    expect(window.rows).toEqual(expandEntry(source))
-    expect([window.startRow, window.endRow, window.totalRows]).toEqual([2, count + 1, count + 2])
-    const lineIds = window.rows.flatMap(row => [row.debitLine, row.creditLine].filter(line => line !== null).map(line => line.id))
-    expect(lineIds.sort()).toEqual(source.journal_lines.map(line => line.id).sort())
-    expect(getJournalWindow([source], 99).rows).toHaveLength(count)
+  it('高さの見積もりは表示行数に比例し、狭い画面では摘要の段を加える', () => {
+    expect(estimateEntryHeight(1, 10, true)).toBeCloseTo(38)
+    expect(estimateEntryHeight(3, 10, true)).toBeCloseTo(112)
+    expect(estimateEntryHeight(1, 10, false)).toBeCloseTo(75)
   })
 
-  it('最終仕訳を含む12行以内の最長の窓より後ろへは進めない', () => {
-    const entries = [...simpleEntries(15), entry('last', 3, 1)]
-    const window = getJournalWindow(entries, 99)
-    expect([window.topIndex, window.lastTopIndex, window.startRow, window.endRow]).toEqual([6, 6, 7, 18])
-    expect(window.rows).toHaveLength(12)
-    expect(getJournalWindow(entries, -9).topIndex).toBe(0)
-    expect(getJournalWindow(simpleEntries(5), 99).topIndex).toBe(0)
+  it('位置を含む仕訳を返し、範囲外は先頭・末尾に丸める', () => {
+    expect([-10, 0, 49, 50, 199, 200, 349, 999].map(top => entryIndexAt(offsets, top))).toEqual([0, 0, 0, 1, 1, 2, 3, 3])
+    expect(entryIndexAt([0], 10)).toBe(-1)
   })
 
-  it('単純仕訳への下スライドは1件進め、窓内への移動では進めない', () => {
-    const entries = simpleEntries(30)
-    expect(slideJournalWindow(entries, 0, 11)).toBe(0)
-    expect(slideJournalWindow(entries, 0, 12)).toBe(1)
-    expect(slideJournalWindow(entries, 18, 29)).toBe(18)
+  it('F5後は同じ高さに最も近い仕訳へ戻し、同距離なら前を選ぶ', () => {
+    expect([0, 24, 26, 125, 126, 999].map(top => nearestEntryIndex(offsets, top))).toEqual([0, 0, 1, 1, 2, 3])
+    expect(nearestEntryIndex([0], 10)).toBe(-1)
   })
 
-  it('複合仕訳が全部入るまで先頭を複数件進める', () => {
-    const entries = [...simpleEntries(12), entry('compound', 4, 1), ...simpleEntries(8).map(e => ({ ...e, id: 'after-' + e.id }))]
-    const top = slideJournalWindow(entries, 0, 12)
-    expect(top).toBe(4)
-    const window = getJournalWindow(entries, top)
-    expect(window.rows).toHaveLength(12)
-    expect(window.entries.at(-1)?.id).toBe('compound')
-    expect(window.rows.filter(row => row.entry.id === 'compound')).toHaveLength(4)
+  it('一部だけ見えている仕訳も表示範囲に含め、境界の1px未満は含めない', () => {
+    expect(visibleEntryRange(offsets, 0, 60)).toEqual({ start: 0, end: 1 })
+    expect(visibleEntryRange(offsets, 60, 150)).toEqual({ start: 1, end: 2 })
+    expect(visibleEntryRange(offsets, 49.5, 151)).toEqual({ start: 1, end: 1 })
+    expect(visibleEntryRange([0], 0, 100)).toEqual({ start: -1, end: -1 })
   })
 
-  it('13行以上の仕訳へ下スライドするとその仕訳だけを表示する', () => {
-    const entries = [...simpleEntries(12), entry('long', 13, 1), entry('after')]
-    const top = slideJournalWindow(entries, 0, 12)
-    expect(top).toBe(12)
-    expect(getJournalWindow(entries, top).entries.map(e => e.id)).toEqual(['long'])
-    expect(slideJournalWindow(entries, top, 13)).toBe(13)
+  it('見えている仕訳では動かさず、外なら近い端に合わせる', () => {
+    expect(scrollTopToReveal(offsets, 1, 40, 200)).toBe(40)
+    expect(scrollTopToReveal(offsets, 0, 40, 200)).toBe(0)
+    expect(scrollTopToReveal(offsets, 3, 40, 200)).toBe(150)
   })
 
-  it('上スライドは対象仕訳を先頭にする', () => {
-    const entries = simpleEntries(30)
-    expect(slideJournalWindow(entries, 8, 7)).toBe(7)
-    expect(slideJournalWindow(entries, 8, 2)).toBe(2)
+  it('表示域より高い仕訳は上端を合わせる', () => {
+    expect(scrollTopToReveal(offsets, 1, 0, 100)).toBe(50)
+    expect(scrollTopToReveal(offsets, 1, 120, 100)).toBe(50)
   })
 
-  it('次・前・最初・最後の窓へジャンプする', () => {
-    const entries = simpleEntries(30)
-    expect(jumpJournalWindow(entries, 0, 'next')).toBe(12)
-    expect(jumpJournalWindow(entries, 12, 'next')).toBe(18)
-    expect(jumpJournalWindow(entries, 18, 'next')).toBe(18)
-    expect(jumpJournalWindow(entries, 18, 'prev')).toBe(6)
-    expect(jumpJournalWindow(entries, 6, 'prev')).toBe(0)
-    expect(jumpJournalWindow(entries, 0, 'prev')).toBe(0)
-    expect(jumpJournalWindow(entries, 12, 'first')).toBe(0)
-    expect(jumpJournalWindow(entries, 0, 'last')).toBe(18)
+  it('PageUp／PageDownは約1画面動き、必ず1件以上進み、端で止まる', () => {
+    const even = cumulativeOffsets(Array.from({ length: 30 }, () => 50))
+    expect(pageEntryIndex(even, 0, 1, 500)).toBe(10)
+    expect(pageEntryIndex(even, 15, -1, 500)).toBe(5)
+    expect(pageEntryIndex(even, 28, 1, 500)).toBe(29)
+    expect(pageEntryIndex(even, 3, -1, 500)).toBe(0)
+    expect(pageEntryIndex(offsets, 1, 1, 10)).toBe(2)
+    expect(pageEntryIndex(offsets, 1, -1, 10)).toBe(0)
+    expect(pageEntryIndex(offsets, 3, 1, 10)).toBe(3)
   })
 
-  it('前ジャンプは現在の先頭の直前の仕訳までを12行以内に収める', () => {
-    const entries = [entry('a', 5, 1), entry('b', 5, 1), entry('c', 3, 1), ...simpleEntries(20)]
-    const top = jumpJournalWindow(entries, 3, 'prev')
-    expect(top).toBe(1)
-    expect(getJournalWindow(entries, top).entries.map(e => e.id)).toEqual(['b', 'c', '0', '1', '2', '3'])
-    // 前の窓の先頭は、直前の仕訳を終端として逆算する。描画時は後続も入るだけ表示する。
-    expect(getJournalWindow(entries, top).rows.length).toBe(12)
+  it('見えている範囲の前後だけを描画し、端で丸める', () => {
+    expect(renderedEntryIndexes(100, { start: 10, end: 12 }, [], 2)).toEqual([8, 9, 10, 11, 12, 13, 14])
+    expect(renderedEntryIndexes(3, { start: 0, end: 5 }, [], 2)).toEqual([0, 1, 2])
+    expect(renderedEntryIndexes(0, { start: 0, end: 0 }, [undefined])).toEqual([])
   })
 
-  it('前ジャンプの直前が13行以上の複合仕訳なら、その全行を表示する', () => {
-    const entries = [entry('before'), entry('long', 13), ...simpleEntries(20)]
-    const top = jumpJournalWindow(entries, 2, 'prev')
-    expect(top).toBe(1)
-    expect(getJournalWindow(entries, top).rows).toEqual(expandEntry(entries[1]))
-  })
-
-  it('同じ仕訳の連続行だけを断片にまとめ、行配列を変更しない', () => {
-    const rows = [entry('a', 2), entry('b'), entry('c', 1, 2)].flatMap(expandEntry)
-    const original = [...rows]
-    const fragments = fragmentPageRows(rows)
-    expect(fragments.map(fragment => [fragment.entry.id, fragment.startRowIndex, fragment.rows.length, fragment.hasFirstRow])).toEqual([
-      ['a', 0, 2, true], ['b', 2, 1, true], ['c', 3, 2, true],
-    ])
-    expect(rows).toEqual(original)
-    expect(fragments.flatMap(fragment => fragment.rows)).toEqual(rows)
-  })
-
-  it('異なる行数の仕訳をジャンプで巡回しても全仕訳へ到達できる', () => {
-    const entries = [entry('a', 8), entry('b', 5), entry('c', 13), entry('d', 4), entry('e', 9), entry('f')]
-    const visited = new Set<string>()
-    let top = 0
-    for (;;) {
-      const window = getJournalWindow(entries, top)
-      expect(fragmentPageRows(window.rows).every(fragment => fragment.hasFirstRow)).toBe(true)
-      window.entries.forEach(e => visited.add(e.id))
-      if (top === window.lastTopIndex) break
-      const next = jumpJournalWindow(entries, top, 'next')
-      expect(next).toBeGreaterThan(top)
-      top = next
-    }
-    expect([...visited]).toEqual(entries.map(e => e.id))
-  })
-
-  it('先頭IDが再取得・並び替え後も存在すればその位置を使う', () => {
-    const entries = simpleEntries(30)
-    const reordered = [...entries.slice(10), ...entries.slice(0, 10)]
-    const index = resolveTopEntryIndex(reordered, '12', 12)
-    expect(index).toBe(2)
-    expect(getJournalWindow(reordered, index).entries[0].id).toBe('12')
-    expect(resolveTopEntryIndex(reordered, null, 12)).toBe(0)
-  })
-
-  it('先頭IDが見つからない場合は直前のindexを使い、最終窓で丸める', () => {
-    const entries = simpleEntries(30)
-    expect(resolveTopEntryIndex(entries, 'deleted', 5)).toBe(5)
-    expect(getJournalWindow(entries, resolveTopEntryIndex(entries, 'deleted', 29)).topIndex).toBe(18)
-    expect(getJournalWindow([], resolveTopEntryIndex([], 'deleted', 29)).topIndex).toBe(0)
-  })
-
-  it('行数上限を変えても仕訳を分割せず、入力配列も変更しない', () => {
-    const entries = [entry('a', 3), entry('b', 5), entry('c', 2)]
-    const original = [...entries]
-    const window = getJournalWindow(entries, 0, 7)
-    expect(window.entries.map(e => e.id)).toEqual(['a'])
-    expect(window.lastTopIndex).toBe(1)
-    expect(entries).toEqual(original)
-    expect(window.rows).toEqual(expandEntry(entries[0]))
-  })
-})
-
-describe('先頭表示行への移動', () => {
-  const rows = [entry('a', 3, 1), entry('b'), entry('c', 2, 1)].flatMap(expandEntry)
-
-  it('次の仕訳へは継続行を飛ばす', () => {
-    expect(findNextFirstRow(rows, 0)).toBe(3)
-    expect(findNextFirstRow(rows, 1)).toBe(3)
-    expect(findNextFirstRow(rows, 3)).toBe(4)
-  })
-
-  it('前の仕訳へも継続行を飛ばす', () => {
-    expect(findPrevFirstRow(rows, 4)).toBe(3)
-    expect(findPrevFirstRow(rows, 3)).toBe(0)
-    expect(findPrevFirstRow(rows, 2)).toBe(0)
-  })
-
-  it('先頭・末尾の外側には移動先がない', () => {
-    expect(findPrevFirstRow(rows, 0)).toBeNull()
-    expect(findNextFirstRow(rows, 4)).toBeNull()
-    expect(findNextFirstRow([], 0)).toBeNull()
-    expect(findPrevFirstRow([], 0)).toBeNull()
-  })
-
-  it('継続行だけの配列には移動先を作らない', () => {
-    const continuationRows = expandEntry(entry('long', 25, 1)).slice(12, 24)
-    expect(findPrevFirstRow(continuationRows, continuationRows.length - 1)).toBeNull()
-    expect(findNextFirstRow(continuationRows, 0)).toBeNull()
+  it('編集中・フォーカス中の仕訳は画面外でも描画し、重複させず順に並べる', () => {
+    expect(renderedEntryIndexes(100, { start: 50, end: 51 }, [90, 3, undefined, 50], 1)).toEqual([3, 49, 50, 51, 52, 90])
+    expect(renderedEntryIndexes(10, { start: 0, end: 0 }, [10, -1], 0)).toEqual([0])
   })
 })

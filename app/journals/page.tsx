@@ -399,7 +399,7 @@ function JournalsContent() {
     try {
       const ids = [...selectedIds]
       await bulkDeleteJournalEntries(company.id, ids)
-      setEntries(prev => prev.filter(e => !ids.includes(e.id)))
+      setEntries(prev => prev.filter(e => !selectedIds.has(e.id)))
       setSelectedIds(new Set())
       toast.success(`${ids.length}件の仕訳を削除しました`)
       await refreshAfterWriteRef.current(company.id, period?.id)
@@ -438,7 +438,7 @@ function JournalsContent() {
         description: changeDescriptionFlag ? bulkDescription : undefined,
       })
       setEntries(prev => prev.map(e => {
-        if (!ids.includes(e.id)) return e
+        if (!selectedIds.has(e.id)) return e
         return {
           ...e,
           ...(changeDateFlag ? { date: bulkDate } : {}),
@@ -513,8 +513,8 @@ function JournalsContent() {
       // Ctrl+Shift+L: 借方行追加
       // Ctrl+Shift+R: 貸方行追加
       // Ctrl+Shift+S: 保存
-      // Ctrl+↑: 先頭ページへ
-      // Ctrl+↓: 最終ページへ（InlineJournalFormにフォーカス）
+      // Ctrl+↑: 一覧の先頭へ
+      // Ctrl+↓: 一覧の末尾へ（InlineJournalFormにフォーカス）
       if (e.isComposing) return
       if (e.repeat) return
 
@@ -576,6 +576,7 @@ function JournalsContent() {
   const outputReady = output && output.companyId === company.id && output.periodId === period?.id
     && output.params === searchParams && !fetching && !fetchError && pendingWrites === 0 && pendingIdsRef.current.size === 0
   const confirmed = outputReady ? output : null
+  const allResultsSelected = entries.every(entry => entry.is_opening_balance || entry.referenceNumberPending || selectedIds.has(entry.id))
 
   const buildPrintConditions = ({ params, accountName, lateEntrySummary, accountNamesNotice }: JournalOutput): string => {
     const parts: string[] = []
@@ -594,7 +595,8 @@ function JournalsContent() {
   }
 
   return (
-    <div className="mx-auto px-2 py-6 lg:px-6">
+    // 一覧が画面の残りの高さを使い、その中でスクロールする。57pxは上部ナビゲーションの高さ（下線を含む）。
+    <div className="mx-auto flex h-[calc(100dvh-57px)] flex-col px-2 py-3 lg:px-6 print:block print:h-auto [&>*]:shrink-0">
       <datalist id="desc-suggestions">
         {descriptionSuggestions.map(s => <option key={s} value={s} />)}
       </datalist>
@@ -605,7 +607,7 @@ function JournalsContent() {
       />
 
       {/* 画面表示用ヘッダー（印刷時は非表示） */}
-      <div className="flex items-center justify-between mb-6 no-print">
+      <div className="flex items-center justify-between mb-3 no-print">
         <h1 className="text-2xl font-bold">仕訳日記帳</h1>
         <div className="flex items-center gap-2">
           <PrintButton disabled={!confirmed} />
@@ -617,8 +619,8 @@ function JournalsContent() {
         </div>
       </div>
 
-      <div className="mb-4 no-print"><OpeningBalanceImpactNotice companyId={company.id} periodId={period?.id ?? null} /></div>
-      <div className="mb-4 no-print"><PeriodClosedNotice period={period} /></div>
+      <div className="mb-4 empty:hidden no-print"><OpeningBalanceImpactNotice companyId={company.id} periodId={period?.id ?? null} /></div>
+      <div className="mb-4 empty:hidden no-print"><PeriodClosedNotice period={period} /></div>
       {csvImportInProgress && <p role="status" className="mb-3 text-sm no-print">{ERROR_CODES.CSV_IMPORT_IN_PROGRESS.message}</p>}
       {csvImportStatusFailed && <p role="alert" className="mb-3 text-sm no-print">CSV本登録の受付状況を取得できませんでした。再取得します。</p>}
       {showForm && (
@@ -662,7 +664,7 @@ function JournalsContent() {
 
       {selectedIds.size > 0 && !showForm && (
         <div className="no-print flex items-center gap-3 py-2 px-3 bg-muted rounded mb-2 text-sm">
-          <span>{selectedIds.size}件選択中</span>
+          <span>{selectedIds.size}件選択中{allResultsSelected && '（検索結果の全件）'}</span>
           <Button size="sm" variant="outline" disabled={closed} onClick={() => setBulkEditDialogOpen(true)}>
             日付・摘要を変更
           </Button>
@@ -682,7 +684,7 @@ function JournalsContent() {
           <Button size="sm" variant="outline" disabled={fetching} onClick={() => void fetchEntries(requestedParamsRef.current)}>再取得</Button>
         </div>
       )}
-      <div className="no-print">
+      <div className="flex min-h-[26rem] flex-1 flex-col no-print">
         <JournalList
           readOnly={closed}
           ref={journalListRef}
