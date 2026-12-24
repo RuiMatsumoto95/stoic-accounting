@@ -1,6 +1,6 @@
 ---
 status: 現行
-verified: 2026-12-24 @ 201c732 # 一覧の段組みと列幅を実装と照合
+verified: 2026-12-24 @ 5ac05af # 一覧内のスクロールと全選択を、同コミットに続く変更の実装と照合
 code: [app/journals/page.tsx, app/globals.css, components/journals, lib/journal-fetch.ts, lib/journal-query.ts, lib/journal-search.ts, lib/blank-text.ts, lib/report-pagination.ts, lib/journal-order.ts, lib/journal-paging.ts, lib/journal-cell-shortcuts.ts, lib/inline-form-navigation.ts, lib/journal-duplicate.ts, lib/journal-lines.ts, lib/ime-free-input.ts, lib/date-input.ts, lib/account-search.ts, lib/amount-sync.ts, lib/reference-number.ts, lib/journal-save.ts, lib/journal-unchanged.ts, lib/csv-export.ts, lib/tax-codes.ts, lib/reports/journal.ts, app/api/pdf/journal/route.ts, components/pdf/documents/JournalDocument.tsx, components/pdf/PDFButton.tsx, components/print/PrintButton.tsx, components/OpeningBalanceImpactNotice.tsx, components/PeriodClosedNotice.tsx, supabase/schema.sql, lib/journal-metadata.ts, contexts/CsvImportJobsContext.tsx, lib/use-journal-edit-save.ts]
 related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.md, ../20-database/functions-rpc.md, ../20-database/triggers-constraints.md]
 ---
@@ -26,7 +26,9 @@ related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.m
 - 画面のURL・PDFのルート・取得処理は `lib/journal-search.ts` の同じ読み取りと検証を使う。URLには空の条件を載せない。既存の `?keyword=…` だけのURLも有効。未知の値や空欄とキーワードの同時指定は、画面では取得エラーとして理由を表示し、PDFのルートは400で理由を返す。
 - 選択中の会社・期の日付と摘要に合う仕訳を全ページ取得し、対象IDを100件ずつに分けて明細も全ページ取得する。取得した一意IDの数をAPIの総件数と照合し、仕訳ごとに借方・貸方を確認したうえで金額・科目を判定する。採用された仕訳は全明細を表示する。
 - DB取得と出力は日付 → 伝票番号（数値順・空欄は最後）→ 作成日時 → IDの昇順。新規保存・編集・一括変更後は現在の条件で再取得し、画面では結果に残る行の位置を可能な範囲で保つ。検索やF5で取得順に並び直す。
-- 通常は最大12表示行を表示する。複合仕訳の明細は、借方・貸方をそれぞれ行番号順にそろえて並べる。1仕訳の明細を表示範囲の境界で分割せず、13行以上の仕訳もまとめて表示する。
+- 一覧は画面の高さに合わせた枠の中でスクロールする。列見出しは枠の上、入力欄は枠の下に固定する。枠の下に「○〜○ 行目 / 全 N 行」で見えている範囲を示す。ウィンドウが低いときや検索条件を開いたときは、一覧の最低限の高さを保ち、ページ全体もスクロールする。入力欄の明細を増やして高くなった場合は、入力欄の中でスクロールする。
+- 検索結果は全件を取得済みで、描画するのは見えている付近の仕訳だけ。編集中の仕訳とフォーカスのある仕訳は、画面の外に出ても入力とフォーカスを保つ。計算は `lib/journal-paging.ts` にある。
+- 複合仕訳の明細は、借方・貸方をそれぞれ行番号順にそろえて並べる。
 - 広い画面では、摘要の下の段の左に補足、右に固定IDと入力日時を並べ、借方・貸方が各1行の仕訳を2段で表示する。長い補足は末尾を省略する。補足の幅が足りないときと、処理期限後の根拠を表示するときは段を増やす。科目の列幅には上限があり、余った幅は摘要に使う。
 - 狭い画面では摘要・固定ID・入力日時を明細の下に表示し、右端のボタンで仕訳ごとの補足を開閉する。補足は仕訳単位で、検索条件には含まれない。
 
@@ -45,20 +47,21 @@ related: [README.md, settings.md, accounts.md, csv-import.md, opening-balances.m
   - 日付・摘要・補足・伝票番号と、明細の科目・金額・税区分のいずれも開いた時点と同じ場合は、保存せずに編集を終える（`lib/journal-unchanged.ts`）。履歴に同一内容の版を作らない。
   - 行内編集はEscで取り消す。変換中のEnter・Tab・Escは保存・移動・取消に使わない。保存に失敗した場合は入力を残して理由を表示する。税区分プルダウンにフォーカスが移っても編集を続け、プルダウン内のEsc・Enter・Tabはプルダウン側で処理する。
 - 「複製」は日付、明細、摘要、補足を引き継ぐ。単純仕訳は下部の入力欄に反映し、入力途中の内容を上書きして日付欄へ移動する。複合仕訳は上部の `JournalForm` で開く。広い画面では借方を左列、貸方を右列に並べ、狭い画面では借方、貸方の順に上下に並べる。各側に合計と行の追加ボタンがあり、最後の1明細は削除できない。いずれも元の伝票番号は引き継がない。
-- 「日付・摘要を変更」はチェックした仕訳のうち、指定した日付と摘要（片方または両方）を一括更新する。指定できる日付は当期内。単独削除・一括削除には確認ダイアログがある。全選択は表示範囲の仕訳が対象。
+- 「日付・摘要を変更」はチェックした仕訳のうち、指定した日付と摘要（片方または両方）を一括更新する。指定できる日付は当期内。単独削除・一括削除には確認ダイアログがある。見出しのチェックは、画面に見えていない仕訳も含む検索結果の全件を選択する。件数を「N件選択中」と表示し、全件のときは「（検索結果の全件）」を添える。期首残高仕訳と保存中の仮の行は含めない。
 - 期首残高仕訳のフラグが付いた仕訳は画面で編集・削除・複製・一括選択の対象外。確定済みの期は入力・編集・複製・削除を無効にする。後続の会計期の期首残高が自動計算の場合は、仕訳変更の影響を知らせる案内が出る。[期首残高](opening-balances.md) と [年度の確定と解除](settings.md#年度の確定と解除) を参照。
 
 ## キーボード操作
 
 | 操作 | 動作 |
 | --- | --- |
-| 矢印、Tab／Shift+Tab | 一覧のセル間を移動する。 |
+| 矢印、Tab／Shift+Tab | 一覧のセル間を移動する。画面の外へ移ると、その仕訳が見える位置まで一覧をスクロールする。 |
+| PageUp／PageDown | 一覧のセルから、同じ列のまま約1画面分移動する。 |
 | Enter、F2、ダブルクリック | 一覧の仕訳を編集する。日付・金額では数字、科目・摘要では文字を打って編集を始められる。打ち始めた入力を編集欄に引き継ぐのは単純仕訳のみ。 |
 | Alt+↓ | 借方・貸方の科目セルから行内編集を開く。単純仕訳では科目候補も開く。その他のセルでは補足を開閉する。 |
 | Space、Delete | 一覧で仕訳を選択・解除する。または削除の確認を開く。 |
 | Ctrl+Shift+E／L／R／S | 入力欄の日付へ移動／借方行追加／貸方行追加／保存。上部フォームを開いている場合は、保存が上部フォームに作用する。 |
 | Ctrl+↑／Ctrl+↓ | 一覧の先頭側／末尾側へ移動する。Ctrl+↓は上部フォームを開いていなければ下部入力欄の日付に移動する。 |
-| F5 | 現在の検索条件で一覧だけを取り直し、表示範囲と一覧セルの位置を可能な範囲で復元する。インライン編集中・上部フォーム表示中・取得中・IME変換中は取り直さない。修飾キー付きのF5はブラウザーに渡す。 |
+| F5 | 現在の検索条件で一覧だけを取り直し、スクロール位置と一覧セルの位置を可能な範囲で復元する。インライン編集中・上部フォーム表示中・取得中・IME変換中は取り直さない。修飾キー付きのF5はブラウザーに渡す。 |
 
 下部入力欄とインライン編集の日付・科目・金額は、キー入力を直接扱う。科目検索ではコードとローマ字の別名を使い、候補表示中のTabやEnterは候補を確定する。金額欄の `/` または `.` は、値が入っていて全選択中でないときに末尾へ `000` を追加する。これらの欄は物理キーボード向けで、貼り付けやカーソル位置への挿入はできない。摘要と補足は通常のテキスト入力で日本語を入力できる。
 

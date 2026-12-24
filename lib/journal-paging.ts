@@ -10,35 +10,13 @@ export type DisplayRow = {
   creditLine: JournalLine | null
 }
 
+// F5の前後で保つ位置。cell.top は一覧の先頭から見た、フォーカス中の仕訳の上端。
 export type JournalViewport = {
-  topIndex: number
-  cell: { rowOffset: number; colIndex: number } | null
+  scrollTop: number
+  cell: { top: number; colIndex: number } | null
 }
 
 export type ReloadViewportRequest = { seq: number; viewport: JournalViewport }
-
-export function pickFocusRow(rows: DisplayRow[], rowOffset: number): DisplayRow | null {
-  let closest: DisplayRow | null = null
-  let distance = Infinity
-  rows.forEach((row, index) => {
-    const nextDistance = Math.abs(index - rowOffset)
-    // 同距離なら先に見つかった（同じ位置以前の）1行目を優先する。
-    if (row.isFirstRow && nextDistance < distance) {
-      closest = row
-      distance = nextDistance
-    }
-  })
-  return closest
-}
-
-export function restoreJournalViewport(entries: JournalEntryWithLines[], viewport: JournalViewport, maxRows = 12) {
-  const window = getJournalWindow(entries, viewport.topIndex, maxRows)
-  const row = viewport.cell ? pickFocusRow(window.rows, viewport.cell.rowOffset) : null
-  return {
-    topEntryId: window.entries[0]?.id ?? null,
-    focusCell: row && viewport.cell ? { entryId: row.entry.id, colIndex: viewport.cell.colIndex } : null,
-  }
-}
 
 export function expandEntry(entry: JournalEntryWithLines): DisplayRow[] {
   const debitLines = entry.journal_lines
@@ -58,97 +36,72 @@ export function expandEntry(entry: JournalEntryWithLines): DisplayRow[] {
   }))
 }
 
-export function resolveTopEntryIndex(entries: JournalEntryWithLines[], topEntryId: string | null, previousIndex: number): number {
-  if (topEntryId === null) return 0
-  const index = entries.findIndex(entry => entry.id === topEntryId)
-  return index === -1 ? previousIndex : index
+export function journalRowCount(entry: JournalEntryWithLines): number {
+  const debits = entry.journal_lines.filter(line => line.side === 'DEBIT').length
+  return Math.max(debits, entry.journal_lines.length - debits, 1)
 }
 
-export function getJournalWindow(entries: JournalEntryWithLines[], requestedTopIndex = 0, maxRows = 12) {
-  const expanded = entries.map(expandEntry)
-  const rowCounts = expanded.map(rows => rows.length)
-  const totalRows = rowCounts.reduce((sum, count) => sum + count, 0)
-  let lastTopIndex = Math.max(0, entries.length - 1)
-  let lastRows = rowCounts[lastTopIndex] ?? 0
-  while (lastTopIndex > 0 && lastRows + rowCounts[lastTopIndex - 1] <= maxRows) {
-    lastRows += rowCounts[--lastTopIndex]
-  }
-  const topIndex = Math.max(0, Math.min(requestedTopIndex, lastTopIndex))
-  let endEntryIndex = topIndex
-  let rowCount = rowCounts[topIndex] ?? 0
-  while (endEntryIndex + 1 < entries.length && rowCount + rowCounts[endEntryIndex + 1] <= maxRows) {
-    rowCount += rowCounts[++endEntryIndex]
-  }
-  const rows = expanded.slice(topIndex, endEntryIndex + 1).flat()
-  const startIndex = rowCounts.slice(0, topIndex).reduce((sum, count) => sum + count, 0)
-  return {
-    entries: entries.slice(topIndex, endEntryIndex + 1), rows, topIndex, endEntryIndex,
-    startRow: rows.length ? startIndex + 1 : 0, endRow: startIndex + rows.length,
-    totalRows, lastTopIndex,
-  }
+/** i番目に「i番目より前の合計」を持つ累計。末尾は全体の合計。 */
+export function cumulativeOffsets(sizes: readonly number[]): number[] {
+  const offsets = [0]
+  for (const size of sizes) offsets.push(offsets[offsets.length - 1] + size)
+  return offsets
 }
 
-export function slideJournalWindow(entries: JournalEntryWithLines[], topIndex: number, targetIndex: number, maxRows = 12): number {
-  let window = getJournalWindow(entries, topIndex, maxRows)
-  if (targetIndex < window.topIndex) return getJournalWindow(entries, targetIndex, maxRows).topIndex
-  while (targetIndex > window.endEntryIndex && window.topIndex < window.lastTopIndex) {
-    window = getJournalWindow(entries, window.topIndex + 1, maxRows)
+/** 一度も描画していない仕訳の高さの見積もり。描画後は実測値に置き換える。 */
+export function estimateEntryHeight(rowCount: number, fontSize: number, wide: boolean): number {
+  return (rowCount * 3.7 + (wide ? 0 : 3.7)) * fontSize + 1
+}
+
+/** 位置 top を含む仕訳のindex。範囲外は先頭・末尾に丸め、空なら -1。 */
+export function entryIndexAt(offsets: readonly number[], top: number): number {
+  const count = offsets.length - 1
+  if (count === 0) return -1
+  let low = 0
+  let high = count - 1
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2)
+    if (offsets[middle] <= top) low = middle
+    else high = middle - 1
   }
-  return window.topIndex
+  return low
 }
 
-export function jumpJournalWindow(entries: JournalEntryWithLines[], topIndex: number, direction: 'first' | 'prev' | 'next' | 'last', maxRows = 12): number {
-  const window = getJournalWindow(entries, topIndex, maxRows)
-  if (direction === 'first') return 0
-  if (direction === 'last') return window.lastTopIndex
-  if (direction === 'next') return getJournalWindow(entries, window.endEntryIndex + 1, maxRows).topIndex
-  let previousTop = Math.max(0, window.topIndex - 1)
-  let rows = entries[previousTop] ? expandEntry(entries[previousTop]).length : 0
-  while (previousTop > 0) {
-    const count = expandEntry(entries[previousTop - 1]).length
-    if (rows + count > maxRows) break
-    rows += count
-    previousTop--
-  }
-  return previousTop
+/** 上端が top に最も近い仕訳のindex。同距離なら前を選ぶ。 */
+export function nearestEntryIndex(offsets: readonly number[], top: number): number {
+  const index = entryIndexAt(offsets, top)
+  if (index === -1 || index + 2 >= offsets.length) return index
+  return offsets[index + 1] - top < top - offsets[index] ? index + 1 : index
 }
 
-export function findPrevFirstRow(rows: DisplayRow[], fromIdx: number): number | null {
-  for (let i = fromIdx - 1; i >= 0; i--) {
-    if (rows[i].isFirstRow) return i
-  }
-  return null
+/** 少しでも見えている仕訳の範囲（両端を含む）。 */
+export function visibleEntryRange(offsets: readonly number[], scrollTop: number, viewHeight: number): { start: number; end: number } {
+  // 拡大率による1px未満の端数で、隣の仕訳を見えている扱いにしない。
+  const start = entryIndexAt(offsets, scrollTop + 1)
+  return { start, end: Math.max(start, entryIndexAt(offsets, scrollTop + viewHeight - 1)) }
 }
 
-export function findNextFirstRow(rows: DisplayRow[], fromIdx: number): number | null {
-  for (let i = fromIdx + 1; i < rows.length; i++) {
-    if (rows[i].isFirstRow) return i
-  }
-  return null
+/** 仕訳全体が見える最小限のスクロール位置。表示域より高い仕訳は上端を合わせる。 */
+export function scrollTopToReveal(offsets: readonly number[], index: number, scrollTop: number, viewHeight: number): number {
+  const top = offsets[index]
+  const bottom = offsets[index + 1]
+  if (top < scrollTop || bottom - top > viewHeight) return top
+  return bottom > scrollTop + viewHeight ? bottom - viewHeight : scrollTop
 }
 
-export type EntryFragment = {
-  entry: JournalEntryWithLines
-  startRowIndex: number
-  hasFirstRow: boolean
-  rows: DisplayRow[]
+/** PageUp／PageDownの移動先。1画面に満たない高さでも必ず1件は進む。 */
+export function pageEntryIndex(offsets: readonly number[], index: number, direction: -1 | 1, viewHeight: number): number {
+  const last = offsets.length - 2
+  const target = nearestEntryIndex(offsets, offsets[index] + direction * viewHeight)
+  const moved = direction === 1 ? Math.max(target, index + 1) : Math.min(target, index - 1)
+  return Math.max(0, Math.min(last, moved))
 }
 
-// 表示範囲外の明細を混ぜないよう、渡された行だけをまとめる。
-export function fragmentPageRows(rows: DisplayRow[]): EntryFragment[] {
-  const fragments: EntryFragment[] = []
-  rows.forEach((row, localIndex) => {
-    const previous = fragments[fragments.length - 1]
-    if (previous?.entry.id === row.entry.id) {
-      previous.rows.push(row)
-    } else {
-      fragments.push({
-        entry: row.entry,
-        startRowIndex: localIndex,
-        hasFirstRow: row.isFirstRow,
-        rows: [row],
-      })
-    }
-  })
-  return fragments
+/** 描画する仕訳のindex。画面外でも、編集中・フォーカス中の仕訳は入力とフォーカスを失わないよう残す。 */
+export function renderedEntryIndexes(count: number, range: { start: number; end: number }, pinned: readonly (number | undefined)[], overscan = 6): number[] {
+  const indexes = new Set<number>()
+  const end = Math.min(count - 1, range.end + overscan)
+  for (let index = Math.max(0, range.start - overscan); index <= end; index++) indexes.add(index)
+  for (const index of pinned) if (index !== undefined && index >= 0 && index < count) indexes.add(index)
+  return [...indexes].sort((a, b) => a - b)
 }
